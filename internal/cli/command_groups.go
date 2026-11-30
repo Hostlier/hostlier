@@ -17,7 +17,7 @@ var rootCommands = []helpEntry{
 	{"cron", "Manage scheduled K3s jobs and their runs"},
 	{"swarm", "Group K3s applications and manage membership"},
 	{"memory", "Deploy and mount confined host storage"},
-	{"init", "Create an app deployment configuration"},
+	{"init", "Scaffold or extend a .hostlier configuration"},
 	{"app", "Deploy and manage applications"},
 	{"minion", "Build and test deterministic apps"},
 	{"server", "Connect to and manage servers"},
@@ -38,7 +38,7 @@ var rootCommands = []helpEntry{
 // commandGroups route new grouped spellings to the existing command handlers.
 var commandGroups = map[string][]helpEntry{
 	"app": {
-		{"init", "Detect an app and create .hostlier"},
+		{"init", "Scaffold, detect, or extend a .hostlier configuration"},
 		{"deploy", "Deploy an application"},
 		{"update", "Update an application"},
 		{"rollback", "Restore a previous revision"},

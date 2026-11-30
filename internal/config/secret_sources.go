@@ -25,12 +25,27 @@ type ProjectInput struct {
 
 // ReadProjectSources lowers explicit local secret sources before strict model decoding.
 func ReadProjectSources(path, namespace string) (ProjectInput, error) {
-	var input ProjectInput
 	var tree yaml.Node
 	// Reuse bounded, single-document and alias-free YAML loading.
 	if err := readYAML(path, &tree); err != nil {
-		return input, err
+		return ProjectInput{}, err
 	}
+	return decodeProjectSources(&tree, namespace)
+}
+
+// DecodeProjectSources validates an in-memory snapshot using the same secret handling as file input.
+func DecodeProjectSources(data []byte, namespace string) (ProjectInput, error) {
+	var tree yaml.Node
+	// Keep snapshot parsing identical to bounded, strict file parsing.
+	if err := DecodeYAML(data, &tree); err != nil {
+		return ProjectInput{}, err
+	}
+	return decodeProjectSources(&tree, namespace)
+}
+
+// decodeProjectSources separates private source data from a strict typed project.
+func decodeProjectSources(tree *yaml.Node, namespace string) (ProjectInput, error) {
+	var input ProjectInput
 	// An empty document cannot identify an application or its secret namespace.
 	if len(tree.Content) != 1 {
 		return input, invalid("Expected a project document")
@@ -44,7 +59,7 @@ func ReadProjectSources(path, namespace string) (ProjectInput, error) {
 	if err := lowerProjectSecrets(root, namespace, &input.Secrets); err != nil {
 		return input, err
 	}
-	data, err := yaml.Marshal(&tree)
+	data, err := yaml.Marshal(tree)
 	// Encoding errors cannot return a partially lowered deployment.
 	if err != nil {
 		return input, invalid("Cannot decode project configuration")

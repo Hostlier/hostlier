@@ -11,6 +11,48 @@ hostlier package add minion
 hostlier plan
 ```
 
+## Explicit workload scaffolds
+
+Use `--kind service`, `--kind cron`, or `--kind memory` to create a new `.hostlier` directly from supplied settings. Use `--kind sidecar` to create a separate member file. Choose the directory with `--directory DIR` and preview with `--dry-run --json`. Scaffolding is local and refuses to overwrite existing files.
+
+```sh
+# Run each creation command in its own project directory.
+hostlier init --kind service --name api --image registry.example.com/api:1 --port 8080
+hostlier init --kind cron --name report --image registry.example.com/report:1 \
+  --schedule '0 7 * * 1-5' --time-zone Europe/London --command '["/app/report"]'
+hostlier init --kind memory --name library --export workspace \
+  --path /srv/shared/projects --protocols webdav,s3 --read-only
+hostlier init --kind sidecar --name cache --image redis:7.4 \
+  --port 6379 --health-exec '["redis-cli","ping"]'
+```
+
+Services, standalone cron jobs, and sidecars require `--image IMAGE` or `--context DIR`. A service defaults to port 8080 and public exposure. `--route DOMAIN` is optional. Local contexts are relative to the selected project directory and default to `amd64`. Use `--architecture arm64` with `--context` when needed. Registry images use the target server's architecture.
+
+Cron jobs require a schedule and an explicit command. The time zone defaults to `Etc/UTC`. `--command`, `--args`, and `--health-exec` take JSON arrays of literal strings, for example `--command '["/app/report"]' --args '["--format","csv"]'`. Init does not split shell commands or execute them. To use a shell deliberately, provide its argv explicitly.
+
+Memory scaffolds use `version: 3`, `kind: memory` and one named export. `--path` is an absolute path on the **server**, so it need not exist on the laptop. The default protocol is `webdav`. Use `--protocols s3` for S3 or `--protocols webdav,s3` for both. Exports are writable unless `--read-only` is supplied. Add further exports in the generated YAML. See [memory exports](memory.md) for deployment and access.
+
+The sidecar example writes `.hostlier.cache`. To attach it to a deployed app, run `hostlier sidecar attach APP --name cache --file .hostlier.cache`. The member file can sit beside the app's `.hostlier`.
+
+## Add cron jobs and sidecars
+
+Use `--add` to extend an existing `.hostlier` in the selected directory:
+
+```sh
+hostlier init --add cron --name daily-report --schedule '0 7 * * *' \
+  --command '["/app/report"]' --args '["--format","csv"]'
+hostlier init --add sidecar --name cache --image redis:7.4 \
+  --port 6379 --health-exec '["redis-cli","ping"]'
+hostlier init --add sidecar --name worker --context ./worker --workload worker \
+  --command '["/app/worker"]' --health-exec '["test","-f","/tmp/ready"]'
+```
+
+An attached cron job inherits the service's image and inputs. It works with v1 or v2 application services. Sidecars require a v2 application and their own image or build context. Service sidecars use loopback exposure and require a distinct `--port`. Worker sidecars use `--workload worker` and have no port. Every sidecar requires a `--health-exec` readiness command appropriate to its image.
+
+Additions preserve existing fields, package inputs, secret declarations, comments, and file permissions. YAML formatting may be normalized. Duplicate names, malformed manifests, incompatible workloads, and port conflicts fail without writing. The proposed manifest is validated before an atomic update, and concurrent edits are checked before replacement. `--dry-run --json` shows only the new declaration, keeping existing credentials out of the preview.
+
+## Discover an existing app
+
 To generate a deployment from existing files, run `hostlier init --detect`. Discovery recognizes authored Dockerfiles, common container build directories, Minion configs, npm apps with a production start script, plain static sites, Docker Compose, and npm/Yarn/pnpm workspace declarations. It uses an existing packaging contract first. For a conventional npm app or static site without one, it creates a starter Dockerfile and a `.dockerignore` if absent. It never executes app scripts during detection or replaces existing deployment files. Guided Minion setup can update its selected build settings in `minion.json`, preserving unrelated fields. Review the generated recipe before building.
 
 Source and deployment flags also select discovery. For example:

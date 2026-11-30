@@ -14,7 +14,7 @@ type initSetupWrite struct {
 	before, installed             os.FileInfo
 }
 
-// writeInitSetup exclusively creates scaffolds and atomically updates explicitly reviewed Minion configuration.
+// writeInitSetup exclusively creates scaffolds and atomically updates reviewed project configuration.
 func writeInitSetup(root string, files, originals map[string]string) (err error) {
 	root = filepath.Clean(root)
 	writes, err := planInitSetup(root, files, originals)
@@ -53,7 +53,7 @@ func planInitSetup(root string, files, originals map[string]string) ([]*initSetu
 	for path := range originals {
 		// An original without a replacement would authorize an unspecified mutation.
 		if _, ok := files[path]; !ok {
-			return nil, fmt.Errorf("Missing reviewed Minion replacement: %s", path)
+			return nil, fmt.Errorf("Missing reviewed settings replacement: %s", path)
 		}
 	}
 	writes := []*initSetupWrite{}
@@ -69,7 +69,7 @@ func planInitSetup(root string, files, originals map[string]string) ([]*initSetu
 	return writes, nil
 }
 
-// planInitSetupFile admits only new outputs or byte-identical regular minion.json replacements.
+// planInitSetupFile admits only new outputs or regular settings replacements matching their snapshot.
 func planInitSetupFile(root, path, value string, originals map[string]string) (*initSetupWrite, error) {
 	// A file output cannot replace the selected application directory itself.
 	if filepath.Clean(path) == root {
@@ -94,7 +94,7 @@ func planInitSetupFile(root, path, value string, originals map[string]string) (*
 		}
 		return write, nil
 	}
-	// Only Minion settings and the root starter manifest can receive reviewed replacements.
+	// Only Minion settings and the root project manifest can receive reviewed replacements.
 	if (filepath.Base(path) != "minion.json" && path != filepath.Join(root, ".hostlier")) || err != nil || !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("Init replacement must be a regular settings file: %s", path)
 	}

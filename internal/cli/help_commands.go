@@ -1,5 +1,17 @@
 package cli
 
+const initHelpUsage = "init [--detect | --package NAME [--ui]] [--directory DIR] [--service NAME] [--compose FILE] [--dependencies none|apps|sidecars|NAME=MODE,...] [--name NAME] [--port PORT] [--route DOMAIN] [--architecture amd64|arm64] [--dry-run]\n" +
+	"init --kind service|cron|memory|sidecar [--name NAME] [--directory DIR] [--dry-run]\n" +
+	"init --add cron|sidecar --name NAME [--directory DIR] [--dry-run]"
+
+const initHelpNote = "Bare init creates a starter .hostlier. Use package add NAME for inputs, --package NAME for its initializer, or --detect for discovery.\n" +
+	"Services, standalone cron, and sidecars take --image IMAGE or --context DIR. Public services accept --port PORT and --route DOMAIN.\n" +
+	"Cron takes --schedule EXPR --command JSON [--args JSON] [--time-zone ZONE]. Attached cron inherits its service image.\n" +
+	"Memory takes --export NAME --path /server/path [--protocols webdav,s3] [--read-only].\n" +
+	"Sidecars take --port PORT or --workload worker, plus --health-exec JSON. Commands and probes are JSON argv arrays.\n" +
+	"--kind sidecar writes .hostlier.NAME for sidecar attach. --add preserves existing config and rejects duplicate names. --dry-run previews changes.\n" +
+	"Run hostlier-controller init for server setup."
+
 // commandHelp contains human-facing usage; agent instructions live in the skill catalog.
 var commandHelp = map[string]struct{ usage, note string }{
 	"swarm":          {"swarm list\nswarm create NAME\nswarm show NAME\nswarm members NAME\nswarm move APP --from SOURCE --to DESTINATION\nswarm delete NAME", "K3s-only logical grouping; app names remain unique per server. Use --server PROFILE and --on HOST for remote controllers."},
@@ -38,7 +50,7 @@ var commandHelp = map[string]struct{ usage, note string }{
 	"security":       {"security status\nsecurity keygen --key FILE\nsecurity enroll --name OWNER --public-key FILE.pub --socket PATH\nsecurity revoke --fingerprint SHA256:... --socket PATH", "Key generation runs in your trusted terminal. Enrollment is local administration."},
 	"pairing":        {"pairing create [--name DEVICE]\npairing list\npairing cancel ID\npairing code ID --socket PATH [--app APP --for 2h --max-uses 20]", "Omit permission flags for all access, no expiry and unlimited uses. For restricted enrollment: hostlier skills show pairing"},
 	"clients":        {"clients list\nclients revoke ID", "Use --server NAME to select a controller."},
-	"init":           {"init [--detect | --package NAME [--ui]] [--directory DIR] [--service NAME] [--compose FILE] [--dependencies none|apps|sidecars|NAME=MODE,...] [--name NAME] [--port PORT] [--route DOMAIN] [--architecture amd64|arm64] [--dry-run]", "Create the starter .hostlier. Use package add NAME to add package inputs, init --package NAME to run its initializer, or init --detect for app discovery.\nUse --context DIR or --image IMAGE for explicit sources. Server setup: hostlier-controller init."},
+	"init":           {initHelpUsage, initHelpNote},
 	"controller":     {"controller update [--dry-run] [--detach] [--server NAME]\ncontroller update-status ID [--watch] [--server NAME]\ncontroller migrate plan --to k3s --backup-dir NEW_SERVER_DIRECTORY [--server NAME]\ncontroller migrate prepare --backup-dir NEW_PREPARATION_DIRECTORY [--server NAME]\ncontroller status\ncontroller logs [--operation ID] [--follow]\ncontroller backup --output FILE\ncontroller restore --input FILE --state-dir DIR --source-stopped", "Updates and migration previews use your saved login over gRPC; older controllers need one initial administrator upgrade.\nBackup and restore require the separate hostlier-controller executable.\nDaemon configuration: hostlier-controller --help"},
 	"hosts":          {"hosts list\nhosts identity\nhosts enroll NAME --fingerprint SHA256 [--url https://HOST:PORT]\nhosts revoke NAME", ""},
 	"agent":          {"agent run --controller-fingerprint SHA256 --host ADDRESS --port PORT", "Requires the separate hostlier-controller executable."},

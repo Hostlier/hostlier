@@ -24,6 +24,10 @@ func (s *session) init() error {
 	if err != nil {
 		return err
 	}
+	// Explicit scaffolds do not invoke discovery or package hooks.
+	if s.workloadInitRequested() {
+		return s.initWorkload(root)
+	}
 	// A package initializer only runs when it was explicitly selected.
 	if name, selected := s.flags["package"]; selected {
 		return s.initPackage(root, name)
@@ -152,6 +156,15 @@ func (s *session) configureInitSelection(apps map[string]initApp) (string, initA
 
 // validateInitFlags rejects obsolete server options before any project writes.
 func (s *session) validateInitFlags() error {
+	// Workload templates use a separate flag contract from guided discovery.
+	if s.workloadInitRequested() {
+		return s.validateWorkloadInitFlags()
+	}
+	return s.validateDiscoveryInitFlags()
+}
+
+// validateDiscoveryInitFlags preserves the starter, package and guided-discovery contracts.
+func (s *session) validateDiscoveryInitFlags() error {
 	allowed := map[string]bool{"detect": true, "package": true, "directory": true, "service": true, "compose": true, "dependencies": true, "architecture": true, "context": true, "image": true, "name": true, "port": true, "route": true, "dry-run": true, "json": true, "toon": true}
 	// Detect and package setup have separate option sets.
 	if err := s.packageInitFlags(allowed); err != nil {
