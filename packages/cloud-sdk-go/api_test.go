@@ -232,3 +232,62 @@ func containsAPI(calls []string, expected string) bool {
 	}
 	return false
 }
+
+func TestDirectAPIRetainedLifecycleActions(t *testing.T) {
+	for _, test := range []struct {
+		action string
+		purge  bool
+	}{{"start", false}, {"stop", false}, {"delete", false}, {"delete", true}} {
+		t.Run(test.action+map[bool]string{false: "", true: "-purge"}[test.purge], func(t *testing.T) {
+			_, key, err := ed25519.GenerateKey(rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			executed, watched := false, false
+			server := newSDKServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/email/session":
+					_ = json.NewEncoder(w).Encode(map[string]string{"epoch": strings.Repeat("a", 64)})
+				case "/v1/approvals":
+					var request struct {
+						Method string `json:"method"`
+						Path   string `json:"path"`
+						Body   struct {
+							Action string `json:"action"`
+							Purge  *bool  `json:"purge"`
+						} `json:"body"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+						t.Error(err)
+					}
+					if request.Method != "POST" || request.Path != "/v1/apps/acme-app/action" || request.Body.Action != test.action || request.Body.Purge == nil || *request.Body.Purge != test.purge {
+						t.Errorf("incorrect approved action: %+v", request)
+					}
+					_ = json.NewEncoder(w).Encode(map[string]string{"id": "approval-action", "status": "approved"})
+				case "/v1/approvals/approval-action/execute":
+					executed = true
+					_ = json.NewEncoder(w).Encode(map[string]string{"operationId": "operation-action"})
+				case "/v1/operations/operation-action/events":
+					watched = true
+					_ = json.NewEncoder(w).Encode(map[string]string{"id": "operation-action", "status": "succeeded"})
+				default:
+					t.Errorf("unexpected request: %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			runner := &apiRunner{origin: server.URL, http: server.Client(), key: key, token: "test"}
+			args := []string{test.action, "acme-app"}
+			if test.purge {
+				args = append(args, "--purge")
+			}
+			args = append(args, "--server", "production")
+			if _, err := runner.Run(context.Background(), args, t.TempDir()); err != nil {
+				t.Fatal(err)
+			}
+			if !executed || !watched {
+				t.Fatal("action skipped approval execution or operation observation")
+			}
+		})
+	}
+}

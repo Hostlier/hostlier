@@ -23,6 +23,7 @@ import (
 const maxDocument = 1024 * 1024
 
 var appName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+var postgresDatabaseName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 var volumeSize = regexp.MustCompile(`^([1-9][0-9]*)(Ki|Mi|Gi|Ti)$`)
 
@@ -140,8 +141,10 @@ type Compute struct{ CPU, Memory string }
 // CreateOptions supplies customer-specific values over the complete bundled project.
 type CreateOptions struct {
 	Name, Route string
-	Routes      map[string]string
-	Environment map[string]string
+	// DatabaseName overrides the database workflow step in new-database mode.
+	DatabaseName string
+	Routes       map[string]string
+	Environment  map[string]string
 	// Secrets replaces declared bundle bindings with per-instance stored secret names.
 	// Values must be secret:// references; plaintext credentials are never saved here.
 	Secrets        map[string]string
@@ -170,32 +173,166 @@ func (c *Client) Create(ctx context.Context, input CreateOptions) (Result, error
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return Result{}, err
 		}
-		project, err := clone(c.template)
+		project, err := c.createProject(input)
 		if err != nil {
 			return Result{}, err
 		}
-		project["name"] = input.Name
-		if err := setRoutes(project, input.Route, input.Routes); err != nil {
+		result, err := c.apply(ctx, directory, project, "deploy")
+		if err != nil {
+			return result, err
+		}
+		return c.finish(ctx, directory, input.Name, result)
+	})
+}
+
+func (c *Client) createProject(input CreateOptions) (map[string]any, error) {
+	project, err := clone(c.template)
+	if err != nil {
+		return nil, err
+	}
+	project["name"] = input.Name
+	if err := setRoutes(project, input.Route, input.Routes); err != nil {
+		return nil, err
+	}
+	if err := mergeEnvironment(project, input.Environment); err != nil {
+		return nil, err
+	}
+	if err := mergeSecrets(project, input.Secrets); err != nil {
+		return nil, err
+	}
+	if err := mergeSidecarSecrets(project, input.SidecarSecrets); err != nil {
+		return nil, err
+	}
+	if input.Compute != nil {
+		if err := setCompute(project, *input.Compute); err != nil {
+			return nil, err
+		}
+	}
+	if input.Replicas != nil {
+		project["replicas"] = *input.Replicas
+	}
+	if err := setDatabaseName(project, input.DatabaseName); err != nil {
+		return nil, err
+	}
+	return project, nil
+}
+
+// Ensure creates an instance once, or verifies the same retained create intent
+// and controller specification. Pending operations must be recovered first.
+func (c *Client) Ensure(ctx context.Context, input CreateOptions) (ApplicationStatus, error) {
+	directory, err := c.directory(input.Name)
+	if err != nil {
+		return ApplicationStatus{}, err
+	}
+	var status ApplicationStatus
+	_, err = c.locked(directory, func() (Result, error) {
+		if err := noPending(directory); err != nil {
 			return Result{}, err
 		}
-		if err := mergeEnvironment(project, input.Environment); err != nil {
+		if _, err := os.Stat(filepath.Join(directory, "retired.json")); err == nil {
+			return Result{}, errors.New("this instance name was retired; use a new identity")
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return Result{}, err
 		}
-		if err := mergeSecrets(project, input.Secrets); err != nil {
+		project, err := c.createProject(input)
+		if err != nil {
 			return Result{}, err
 		}
-		if err := mergeSidecarSecrets(project, input.SidecarSecrets); err != nil {
-			return Result{}, err
-		}
-		if input.Compute != nil {
-			if err := setCompute(project, *input.Compute); err != nil {
+		data, err := os.ReadFile(filepath.Join(directory, "instance.json"))
+		if errors.Is(err, os.ErrNotExist) {
+			result, err := c.apply(ctx, directory, project, "deploy")
+			if err != nil {
+				return result, err
+			}
+			if _, err := c.finish(ctx, directory, input.Name, result); err != nil {
+				return result, err
+			}
+		} else {
+			if err != nil {
+				return Result{}, err
+			}
+			saved, err := c.load(directory, input.Name)
+			if err != nil {
+				return Result{}, err
+			}
+			var metadata struct {
+				CreateDigest string `json:"createDigest"`
+			}
+			if json.Unmarshal(data, &metadata) != nil || metadata.CreateDigest == "" || metadata.CreateDigest != projectDigest(project) {
+				return Result{}, errors.New("requested instance project differs from the retained create intent")
+			}
+			if err := c.assertCurrent(ctx, directory, input.Name, saved); err != nil {
 				return Result{}, err
 			}
 		}
-		if input.Replicas != nil {
-			project["replicas"] = *input.Replicas
+		status, err = c.readStatus(ctx, directory, input.Name)
+		return Result{}, err
+	})
+	return status, err
+}
+
+func projectDigest(project map[string]any) string {
+	data, err := json.Marshal(project)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func setDatabaseName(project map[string]any, name string) error {
+	if name == "" {
+		return nil
+	}
+	if !postgresDatabaseName.MatchString(name) {
+		return errors.New("invalid PostgreSQL database name")
+	}
+	workflow, _ := project["workflow"].(map[string]any)
+	steps, _ := workflow["steps"].([]any)
+	var database map[string]any
+	matches := 0
+	for _, raw := range steps {
+		step, _ := raw.(map[string]any)
+		if step["id"] == "database" {
+			database = step
+			matches++
 		}
-		result, err := c.apply(ctx, directory, project, "deploy")
+	}
+	config, _ := database["config"].(map[string]any)
+	if matches != 1 || database["package"] != "postgres" || config["mode"] != "new-database" {
+		return errors.New("bundle does not declare a PostgreSQL new-database workflow step named database")
+	}
+	config["database"] = name
+	return nil
+}
+
+// Upgrade explicitly replaces an instance with this client's bundle and the
+// supplied customer settings. Supply all overrides to retain; omitted settings
+// use the new bundle defaults. Only this method allows a changed bundle digest.
+func (c *Client) Upgrade(ctx context.Context, input CreateOptions) (Result, error) {
+	directory, err := c.directory(input.Name)
+	if err != nil {
+		return Result{}, err
+	}
+	return c.locked(directory, func() (Result, error) {
+		if err := noPending(directory); err != nil {
+			return Result{}, err
+		}
+		previous, err := c.loadBundle(directory, input.Name, "")
+		if err != nil {
+			return Result{}, err
+		}
+		if err := c.assertCurrent(ctx, directory, input.Name, previous); err != nil {
+			return Result{}, err
+		}
+		project, err := c.createProject(input)
+		if err != nil {
+			return Result{}, err
+		}
+		if project["kind"] != previous["kind"] {
+			return Result{}, errors.New("upgrade cannot change workload kind")
+		}
+		result, err := c.apply(ctx, directory, project, "update")
 		if err != nil {
 			return result, err
 		}
@@ -408,6 +545,110 @@ func (c *Client) RecoverPending(ctx context.Context, name, expectedImageDigest s
 	return err
 }
 
+// Stop suspends an instance without deleting its data or SDK state.
+func (c *Client) Stop(ctx context.Context, name string) (Result, error) {
+	return c.lifecycle(ctx, name, "stop")
+}
+
+// Start resumes a stopped or retained-deleted instance.
+func (c *Client) Start(ctx context.Context, name string) (Result, error) {
+	return c.lifecycle(ctx, name, "start")
+}
+
+// Delete removes the deployment while retaining its data, controller history,
+// and SDK state. Use Purge for permanent deletion.
+func (c *Client) Delete(ctx context.Context, name string) (Result, error) {
+	return c.lifecycle(ctx, name, "delete")
+}
+
+func (c *Client) lifecycle(ctx context.Context, name, action string) (Result, error) {
+	directory, err := c.directory(name)
+	if err != nil {
+		return Result{}, err
+	}
+	return c.locked(directory, func() (Result, error) {
+		if err := noPending(directory); err != nil {
+			return Result{}, err
+		}
+		project, err := c.load(directory, name)
+		if err != nil {
+			return Result{}, err
+		}
+		if project["kind"] == "cron" {
+			return Result{}, errors.New("use cron lifecycle methods for scheduled workloads")
+		}
+		if err := c.assertCurrent(ctx, directory, name, project); err != nil {
+			return Result{}, err
+		}
+		inventory, err := c.readInventory(ctx, directory)
+		if err != nil {
+			return Result{}, err
+		}
+		known := make([]string, 0, len(inventory.Operations))
+		for _, operation := range inventory.Operations {
+			known = append(known, operation.ID)
+		}
+		data, err := json.Marshal(map[string]any{"action": action, "project": project, "bundleDigest": c.digest, "knownOperations": known})
+		if err != nil {
+			return Result{}, err
+		}
+		if err := atomicWrite(filepath.Join(directory, "pending.json"), data); err != nil {
+			return Result{}, err
+		}
+		result, err := c.invoke(ctx, directory, action, name)
+		if err != nil {
+			return result, err
+		}
+		return c.finish(ctx, directory, name, result)
+	})
+}
+
+// ConfirmLifecycle clears an interrupted Start, Stop, or Delete only after the
+// exact new controller operation succeeded and the saved spec is unchanged.
+// It never resubmits an action.
+func (c *Client) ConfirmLifecycle(ctx context.Context, name, operationID string) error {
+	if operationID == "" || len(operationID) > 128 || strings.ContainsAny(operationID, "/ \\ \t\r\n") {
+		return errors.New("invalid Hostlier operation ID")
+	}
+	directory, err := c.directory(name)
+	if err != nil {
+		return err
+	}
+	_, err = c.locked(directory, func() (Result, error) {
+		data, err := os.ReadFile(filepath.Join(directory, "pending.json"))
+		if err != nil {
+			return Result{}, err
+		}
+		var pending struct {
+			Action          string         `json:"action"`
+			Project         map[string]any `json:"project"`
+			BundleDigest    string         `json:"bundleDigest"`
+			KnownOperations []string       `json:"knownOperations"`
+		}
+		if json.Unmarshal(data, &pending) != nil || pending.BundleDigest != c.digest || pending.Project["name"] != name || pending.KnownOperations == nil || (pending.Action != "start" && pending.Action != "stop" && pending.Action != "delete") {
+			return Result{}, errors.New("no matching pending lifecycle action")
+		}
+		for _, known := range pending.KnownOperations {
+			if known == operationID {
+				return Result{}, errors.New("operation predates the pending lifecycle action")
+			}
+		}
+		result, err := c.invoke(ctx, directory, "operation", operationID, "--json")
+		if err != nil {
+			return result, err
+		}
+		var operation OperationStatus
+		if json.Unmarshal([]byte(result.Stdout), &operation) != nil || operation.ID != operationID || operation.Name != name || operation.Kind != "action" || operation.Action != pending.Action || operation.Status != "succeeded" || operation.Purge {
+			return Result{}, errors.New("controller did not confirm this lifecycle action")
+		}
+		if err := c.assertCurrent(ctx, directory, name, pending.Project); err != nil {
+			return Result{}, err
+		}
+		return c.finish(ctx, directory, name, result)
+	})
+	return err
+}
+
 // Purge permanently deletes an instance and its owned data through Hostlier's
 // delete --purge lifecycle action. An owner-authorized service credential can
 // execute it unattended. An interrupted result leaves pending.json until the
@@ -456,24 +697,66 @@ func (c *Client) Purge(ctx context.Context, name string) (Result, error) {
 	})
 }
 
-type operationRecord struct {
-	ID, Kind, Name, Action, Status string
-	Purge                          bool
+// OperationStatus is the retained controller operation summary.
+type OperationStatus struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`
+	Name   string `json:"name"`
+	Action string `json:"action"`
+	Status string `json:"status"`
+	Purge  bool   `json:"purge"`
 }
 
-type controllerInventory struct {
-	Applications []struct{ Name string } `json:"applications"`
-	Operations   []operationRecord       `json:"operations"`
+// ControllerInventory contains persisted controller state. It excludes deleted
+// applications and does not include live runtime readiness probes.
+type ControllerInventory struct {
+	Generation   int64               `json:"generation"`
+	Runtime      string              `json:"runtime"`
+	Hostname     string              `json:"hostname"`
+	Applications []ApplicationStatus `json:"applications"`
+	Operations   []OperationStatus   `json:"operations"`
 }
 
-func (c *Client) readInventory(ctx context.Context, directory string) (controllerInventory, error) {
+// Inventory reads all visible applications and operations in one request.
+func (c *Client) Inventory(ctx context.Context) (ControllerInventory, error) {
+	return c.readInventory(ctx, c.bundleDirectory)
+}
+
+// GetBatch returns the requested applications from one inventory request.
+// Missing or retained-deleted names are omitted; use StatusSnapshot for live
+// runtime readiness diagnostics or a retained-deleted application.
+func (c *Client) GetBatch(ctx context.Context, names []string) (map[string]ApplicationStatus, error) {
+	out := make(map[string]ApplicationStatus)
+	wanted := make(map[string]bool)
+	for _, name := range names {
+		if _, err := c.directory(name); err != nil {
+			return nil, err
+		}
+		wanted[name] = true
+	}
+	if len(wanted) == 0 {
+		return out, nil
+	}
+	inventory, err := c.Inventory(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, app := range inventory.Applications {
+		if wanted[app.Name] {
+			out[app.Name] = app
+		}
+	}
+	return out, nil
+}
+
+func (c *Client) readInventory(ctx context.Context, directory string) (ControllerInventory, error) {
 	result, err := c.invoke(ctx, directory, "status", "--json")
 	if err != nil {
-		return controllerInventory{}, err
+		return ControllerInventory{}, err
 	}
-	var inventory controllerInventory
+	var inventory ControllerInventory
 	if json.Unmarshal([]byte(result.Stdout), &inventory) != nil || inventory.Operations == nil || inventory.Applications == nil {
-		return controllerInventory{}, errors.New("Hostlier returned invalid controller operation inventory")
+		return ControllerInventory{}, errors.New("Hostlier returned invalid controller operation inventory")
 	}
 	return inventory, nil
 }
@@ -716,14 +999,39 @@ func (c *Client) saveObserved(directory, name string, project map[string]any) er
 	if err := atomicWrite(filepath.Join(directory, ".hostlier"), data); err != nil {
 		return err
 	}
-	metadata, err := json.Marshal(struct {
-		Name         string `json:"name"`
-		BundleDigest string `json:"bundleDigest"`
-	}{name, c.digest})
+	var pending struct {
+		Action  string         `json:"action"`
+		Project map[string]any `json:"project"`
+	}
+	pendingData, err := os.ReadFile(filepath.Join(directory, "pending.json"))
 	if err != nil {
 		return err
 	}
-	if err := atomicWrite(filepath.Join(directory, "instance.json"), metadata); err != nil {
+	if err := json.Unmarshal(pendingData, &pending); err != nil {
+		return err
+	}
+	metadata := struct {
+		Name         string `json:"name"`
+		BundleDigest string `json:"bundleDigest"`
+		CreateDigest string `json:"createDigest,omitempty"`
+	}{Name: name, BundleDigest: c.digest}
+	if pending.Action == "deploy" {
+		metadata.CreateDigest = projectDigest(pending.Project)
+	}
+	if pending.Action == "start" || pending.Action == "stop" || pending.Action == "delete" {
+		old, err := os.ReadFile(filepath.Join(directory, "instance.json"))
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(old, &metadata); err != nil {
+			return err
+		}
+	}
+	metadataData, err := json.Marshal(metadata)
+	if err != nil {
+		return err
+	}
+	if err := atomicWrite(filepath.Join(directory, "instance.json"), metadataData); err != nil {
 		return err
 	}
 	if err := os.Remove(filepath.Join(directory, "pending.json")); err != nil {
@@ -764,8 +1072,14 @@ func matchesPending(want, actual map[string]any, expectedImageDigest string) boo
 	if source, ok := copy["source"].(map[string]any); ok {
 		source["image"] = image
 	}
+	// Plans lower secret:// references to controller secret names. Compare
+	// their canonical bindings without changing the retained create intent.
+	observed, err := clone(actual)
+	if err != nil || lowerStoredReferences(copy, true) != nil || lowerStoredReferences(observed, true) != nil {
+		return false
+	}
 	left, leftErr := json.Marshal(copy)
-	right, rightErr := json.Marshal(actual)
+	right, rightErr := json.Marshal(observed)
 	return leftErr == nil && rightErr == nil && bytes.Equal(left, right)
 }
 
@@ -789,6 +1103,10 @@ func (c *Client) assertCurrent(ctx context.Context, directory, name string, proj
 }
 
 func (c *Client) load(directory, name string) (map[string]any, error) {
+	return c.loadBundle(directory, name, c.digest)
+}
+
+func (c *Client) loadBundle(directory, name, digest string) (map[string]any, error) {
 	data, err := os.ReadFile(filepath.Join(directory, "instance.json"))
 	if err != nil {
 		return nil, err
@@ -797,8 +1115,8 @@ func (c *Client) load(directory, name string) (map[string]any, error) {
 		Name         string `json:"name"`
 		BundleDigest string `json:"bundleDigest"`
 	}
-	if json.Unmarshal(data, &metadata) != nil || metadata.Name != name || metadata.BundleDigest != c.digest {
-		return nil, errors.New("instance bundle differs from this SDK release; use its pinned bundle")
+	if json.Unmarshal(data, &metadata) != nil || metadata.Name != name || metadata.BundleDigest == "" || (digest != "" && metadata.BundleDigest != digest) {
+		return nil, errors.New("instance bundle differs from this SDK release; use its pinned bundle or an explicit upgrade")
 	}
 	data, err = os.ReadFile(filepath.Join(directory, ".hostlier"))
 	if err != nil {

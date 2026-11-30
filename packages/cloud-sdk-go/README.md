@@ -56,6 +56,30 @@ If the same controller identity repeats an instance-secret registration with the
 
 `StatusSnapshot(ctx, name)` returns typed controller status, public URL, and `Ready()` for a running deployment. Interrupted operations retain `pending.json`; `RecoverPending(ctx, name, expectedImageDigest)` can clear it only after the controller reports a ready application with the exact desired project and a separately reviewed image digest. It never resubmits a mutation. If the project differs or the digest cannot be verified, reconcile manually.
 
+`Ensure(ctx, CreateOptions{...})` returns an `ApplicationStatus` and provides create-or-verify semantics for generation-1 retries. It deploys once, then requires the same create intent and unchanged controller specification on subsequent calls. `Create` also saves that intent. Desired-state changes invalidate it; older state without a create fingerprint cannot be adopted by `Ensure`. Pending operations must be recovered first with `RecoverPending`. Use `status.Ready()` to check the returned status.
+
+For a bundle with a workflow step named `database`, package `postgres`, and `config.mode: new-database`, set `CreateOptions.DatabaseName` to the customer's database name. Names must match `[a-z][a-z0-9_]{0,47}`. This setting does not modify `dependencies.database`.
+
+`Stop(ctx, name)` suspends an instance; `Start(ctx, name)` starts it again. `Delete(ctx, name)` performs **non-purge deletion**, retaining data, controller history, and local SDK state for a later start or purge. These methods use the normal approval and operation flow. An interrupted call leaves pending intent; use `ConfirmLifecycle(ctx, name, operationID)` with the exact successful new operation to reconcile it without replaying the action. Use the cron methods for scheduled workloads.
+
+To upgrade an image or bundle, open a client with the target bundle and the same state directory, then call `Upgrade(ctx, CreateOptions{...})`. Supply all customer settings to retain, including routes, environment, database name, compute, replicas, and secret bindings: omitted settings use the **target bundle defaults**. Upgrade verifies the current saved specification before applying the target project and records the new bundle identity only after success. Ordinary mutations still reject a changed bundle digest. Recover an interrupted upgrade using the target-bundle client and `RecoverPending` with the independently reviewed resolved image digest.
+
+```go
+next, err := cloudsdk.Open(cloudsdk.Options{
+    BundlePath: "./vendor/v2/.hostlier",
+    StateDirectory: "./state/hostlier-instances",
+    CredentialFile: "/run/secrets/hostlier-sdk.json",
+})
+if err != nil { return err }
+_, err = next.Upgrade(ctx, cloudsdk.CreateOptions{
+    Name: "acme-app", Route: "acme.apps.example.com",
+    Environment: map[string]string{"CUSTOMER_ID": "acme"},
+    Secrets: map[string]string{"API_KEY": "secret://acme-api-key"},
+})
+```
+
+`Inventory(ctx)` exposes typed controller applications and operation summaries from one `/v1/status` request. `GetBatch(ctx, []string{"acme-app", "other-app"})` filters that snapshot into a map keyed by name without polling each app. Missing and retained-deleted applications are omitted. Inventory contains persisted status, **not live runtime readiness probes**; use `StatusSnapshot` for readiness diagnostics or to inspect a retained-deleted application.
+
 `Purge(ctx, name)` submits a permanent delete through the controller API. An enrolled service device with an owner-approved all-access grant can run scheduled expiry cleanup unattended. The SDK retires local state only after the controller reports success. If the result is interrupted, the pending intent blocks further changes; `ConfirmPurge(ctx, name, operationID)` requires the controller to report that exact application's `delete` operation succeeded with `purge: true`. A retired instance name cannot be reused in the same state store.
 
 `RecoverPendingPurge(ctx, name)` supports automatic worker recovery: it compares the controller's operation inventory with IDs saved before the original request. It completes state retirement only for one new successful purge and an absent app. If no operation was accepted and the unchanged app still exists, it retries the purge through the controller API. Other ambiguous outcomes stay pending.

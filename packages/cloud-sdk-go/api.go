@@ -170,11 +170,28 @@ func (a *apiRunner) Run(ctx context.Context, args []string, directory string) (R
 			return Result{}, errors.New("operation ID is required")
 		}
 		return a.result(ctx, "GET", "/v1/operations/"+url.PathEscape(args[1]), nil)
-	case "delete":
-		if len(args) < 3 || args[2] != "--purge" || !appName.MatchString(args[1]) {
-			return Result{}, errors.New("explicit application purge is required")
+	case "start", "stop", "delete":
+		if len(args) < 2 || !appName.MatchString(args[1]) || strings.HasSuffix(args[1], "-") {
+			return Result{}, errors.New("invalid application name")
 		}
-		return a.approveAndWait(ctx, "POST", "/v1/apps/"+url.PathEscape(args[1])+"/action", map[string]any{"action": "delete", "purge": true})
+		purge := false
+		for i := 2; i < len(args); i++ {
+			switch args[i] {
+			case "--purge":
+				if args[0] != "delete" {
+					return Result{}, errors.New("only delete supports purge")
+				}
+				purge = true
+			case "--server":
+				if i+1 >= len(args) {
+					return Result{}, errors.New("server is required")
+				}
+				i++
+			default:
+				return Result{}, errors.New("unsupported lifecycle argument")
+			}
+		}
+		return a.approveAndWait(ctx, "POST", "/v1/apps/"+url.PathEscape(args[1])+"/action", map[string]any{"action": args[0], "purge": purge})
 	case "secret":
 		if len(args) >= 3 && args[1] == "delete" && appName.MatchString(args[2]) {
 			return a.approve(ctx, "DELETE", "/v1/secrets/"+url.PathEscape(args[2]), map[string]any{})

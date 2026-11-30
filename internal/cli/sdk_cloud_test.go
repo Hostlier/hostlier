@@ -77,7 +77,31 @@ func TestBundledCloudGoSDKInstall(t *testing.T) {
 	if sums, err := os.ReadFile(filepath.Join(project, "go.sum")); err != nil || !strings.Contains(string(sums), "gopkg.in/yaml.v3 v3.0.1 h1:") {
 		t.Fatal("Go YAML dependency was not pinned", err)
 	}
-	cmd := exec.Command("go", "build", "-mod=readonly", "./hostliercloud/...")
+	consumer := `package backend
+import (
+    "context"
+    cloud "example.com/backend/hostliercloud"
+)
+func sdkCapabilities(ctx context.Context, client *cloud.Client) {
+    input := cloud.CreateOptions{Name: "customer", DatabaseName: "customer_db"}
+    var status cloud.ApplicationStatus
+    status, _ = client.Ensure(ctx, input)
+    _ = status.Ready()
+    _, _ = client.Start(ctx, input.Name)
+    _, _ = client.Stop(ctx, input.Name)
+    _, _ = client.Delete(ctx, input.Name)
+    _, _ = client.Upgrade(ctx, input)
+    _ = client.ConfirmLifecycle(ctx, input.Name, "operation-id")
+    var inventory cloud.ControllerInventory
+    inventory, _ = client.Inventory(ctx)
+    _ = inventory.Operations
+    _, _ = client.GetBatch(ctx, []string{input.Name})
+}
+`
+	if err := os.WriteFile(filepath.Join(project, "consumer.go"), []byte(consumer), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", "build", "-mod=readonly", "./...")
 	cmd.Dir = project
 	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOWORK=off")
 	if output, err := cmd.CombinedOutput(); err != nil {

@@ -114,6 +114,9 @@ func (f *fakeRunner) Run(_ context.Context, args []string, _ string) (Result, er
 				return Result{}, err
 			}
 			image := "ghcr.io/acme/tool@sha256:" + strings.Repeat("a", 64)
+			if f.deployed["source"].(map[string]any)["image"] == "ghcr.io/acme/tool:2.0.0" {
+				image = "ghcr.io/acme/tool@sha256:" + strings.Repeat("b", 64)
+			}
 			f.deployed["image"] = image
 			f.deployed["source"].(map[string]any)["image"] = image
 		}
