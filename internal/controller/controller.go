@@ -62,7 +62,7 @@ func New(o Options) (*Controller, error) {
 		return nil, err
 	}
 	// Reject this path: State version or runtime incompatible.
-	if (c.state.Version < 2 || c.state.Version > 5) || c.state.Runtime != o.Runtime.Name() {
+	if (c.state.Version < 2 || c.state.Version > 6) || c.state.Runtime != o.Runtime.Name() {
 		c.store.Close()
 		return nil, model.Err("INCOMPATIBLE_STATE", "State version or runtime incompatible")
 	}
@@ -106,7 +106,12 @@ func (c *Controller) initializeServices() error {
 	}
 	c.migrateEventSequences()
 	c.interruptPendingOperations()
+	// Deployment recovery shares execution history while retaining inspection requirements.
+	if err := c.recoverDeploymentWorkflows(); err != nil {
+		return err
+	}
 	c.initializePlanning()
+	c.initializeProvisioning()
 	c.initializeRecovery()
 	c.log("Controller initialized", "", "info")
 	// Require durable state persistence before reporting success or scheduling side effects.
@@ -124,7 +129,8 @@ func (c *Controller) initializeServices() error {
 	c.startTunnelExpiry()
 	c.startCleanupMonitor()
 	c.startSandboxMonitor()
-	return nil
+	c.startProvisioning()
+	return c.startWorkflowRuns()
 }
 
 // Handler exposes the authenticated remote API.
@@ -659,6 +665,11 @@ func (c *Controller) interruptPendingOperations() {
 	// Inspect accepted operations as well as active state before allowing conflicting work.
 	for _, op := range c.state.Operations {
 		// Turn unfinished accepted work into an operator-visible recovery state.
+		if op.Status == "queued" && op.JobID != "" {
+			if job := c.state.ProvisioningJobs[op.JobID]; job != nil && job.OperationID == op.ID && provisioningActive(job.Status) {
+				continue
+			}
+		}
 		if op.Status == "queued" || op.Status == "running" {
 			op.Status = "interrupted"
 			c.log("Interrupted operation requires operator recovery", op.ID, "warn")

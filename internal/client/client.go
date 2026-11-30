@@ -162,6 +162,11 @@ type errorEnvelope struct {
 
 // responseLimit reserves larger replies for approved execution and backup exports.
 func responseLimit(path string) int64 {
+	// Shared deployment histories wrap legacy four-MiB receipts with event metadata.
+	if strings.HasPrefix(path, "/v1/workflow-runs/") {
+		return 8 << 20
+	}
+	// Approved actions and metadata backups already have their own larger bounded response contract.
 	if strings.HasSuffix(path, "/export") || strings.HasSuffix(path, "/execute") {
 		return 90 << 20
 	}

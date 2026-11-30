@@ -17,6 +17,7 @@ type HumanIdentity struct {
 
 // HumanApproval binds a durable authorization to one actor and exact request.
 type HumanApproval struct {
+	JobID           string          `json:"jobId,omitempty"`
 	AuthorizationID string          `json:"authorizationId,omitempty"`
 	ID              string          `json:"id"`
 	Code            string          `json:"code"`

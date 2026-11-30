@@ -55,7 +55,7 @@ var commandGroups = map[string][]helpEntry{
 		{"usage", "Show resource usage"},
 		{"sidecar", "Manage sidecars"},
 		{"product", "Plan or deploy a product"},
-		{"workflow", "Inspect or recover workflow steps"},
+		{"workflow", "Run, inspect or recover workflows"},
 	},
 	"server": {
 		{"ssh", "Open a shell or run a Linux command over SSH"},

@@ -1,6 +1,6 @@
 # Automatic detection and Nginx coexistence
 
-`hostlier-controller init` installs K3s on a fresh Hostlier server. Host-installed Nginx determines the default proxy independently of whether Docker is present.
+`hostlier-controller init` installs K3s on a fresh Hostlier server. Detected host-installed Nginx automatically selects `nginx-existing`; otherwise Caddy is the default, independently of whether Docker is present. Omitted `--proxy` and `--proxy auto` retain the recorded proxy on existing Hostlier installations.
 
 | Existing setup | Default selection |
 | --- | --- |
@@ -9,14 +9,16 @@
 | Nginx only | Install K3s and reuse Nginx |
 | Both | Install K3s and reuse Nginx |
 
+The default commands automatically select the appropriate proxy:
+
 ```sh
 sudo hostlier-controller init --domain apps.example.com --dry-run
 sudo hostlier-controller init --domain apps.example.com
 ```
 
-`--runtime k3s` explicitly selects K3s on a fresh install. `--runtime docker` is accepted on an existing Hostlier installation that records Docker. Use `--proxy caddy|nginx|nginx-existing` to select a proxy during initial installation. Host Nginx can route to the new cluster's private services.
+`--runtime k3s` explicitly selects K3s on a fresh install. `--runtime docker` is accepted on an existing Hostlier installation that records Docker. Use `--proxy caddy|nginx|nginx-existing` to select a proxy during initial installation. Host Nginx can route to the new cluster's private services. An explicit `--proxy caddy` overrides detection but never takes over occupied TCP 80/443 listeners.
 
-Detection considers configuration files, sockets, binaries, packages and systemd units, including evidence of stopped installations. Compatibility is then checked against the actual running daemon and Nginx configuration. An incompatible or inactive existing component stops preflight; Hostlier never falls back to overwriting it. The approval preview records detected components and each resolved ownership choice. Repeated init preserves previously recorded choices, including legacy installations.
+Detection considers configuration files, sockets, binaries, packages and systemd units, including evidence of stopped installations. When Nginx reuse is selected, compatibility is checked against the actual running daemon and Nginx configuration. An incompatible or inactive selected Nginx installation stops preflight; Hostlier never falls back to overwriting it. The approval preview records detected components and each resolved ownership choice. Repeated init preserves previously recorded choices, including legacy installations.
 Use the normal release bundle, including `collector-image`. The controller hostname defaults to `hostlier.apps.example.com`. Configure its DNS and the new application hostnames before initialization or deployment. After initialization, pairing and application deployment work as usual.
 
 ## Ownership

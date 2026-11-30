@@ -134,6 +134,10 @@ func normalizeSidecars(p model.Project) (model.Project, error) {
 	// Deterministic names also make validation failures reproducible.
 	for _, name := range model.MemberNames(p) {
 		m := p.Sidecars[name]
+		// Shared networking belongs to the parent namespace rather than an independently connected sidecar.
+		if len(m.Networks) > 0 {
+			return p, invalid("Sidecar networks must be declared on the owning application")
+		}
 		// A sidecar cannot create another ownership or scheduling hierarchy.
 		if invalidMember(name, m) {
 			return p, invalid("Invalid sidecar identity or nested deployment")

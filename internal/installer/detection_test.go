@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// TestAutomaticInstallationChoices checks independent detection and explicit k3s selection across host layouts.
+// TestAutomaticInstallationChoices checks automatic coexistence and explicit proxy selection across host layouts.
 func TestAutomaticInstallationChoices(t *testing.T) {
 	// Each case names the expected runtime ownership and edge without installing anything.
 	cases := []struct {
@@ -22,6 +22,8 @@ func TestAutomaticInstallationChoices(t *testing.T) {
 		{"nginx only", "", "", false, true, "k3s", "nginx-existing", ""},
 		{"both", "", "", true, true, "k3s", "nginx-existing", ""},
 		{"explicit auto", "auto", "auto", true, true, "k3s", "nginx-existing", ""},
+		{"explicit existing nginx", "", "nginx-existing", true, true, "k3s", "nginx-existing", ""},
+		{"explicit gateway", "", "nginx-gateway", true, true, "k3s", "nginx-gateway", ""},
 		{"explicit standalone nginx", "", "nginx", true, false, "k3s", "nginx", ""},
 		{"explicit caddy", "", "caddy", true, true, "k3s", "caddy", ""},
 		{"k3s empty", "k3s", "", false, false, "k3s", "caddy", ""},
@@ -39,6 +41,21 @@ func TestAutomaticInstallationChoices(t *testing.T) {
 				t.Fatalf("got runtime=%s proxy=%s docker=%s", o.Runtime, o.Proxy, o.DockerMode)
 			}
 		})
+	}
+}
+
+// TestExplicitCaddyRejectsOccupiedNginxPorts keeps explicit selection from taking over existing sites.
+func TestExplicitCaddyRejectsOccupiedNginxPorts(t *testing.T) {
+	// Either public listener is enough to block a fresh Caddy installation.
+	for _, ports := range [][]bool{{true, false}, {false, true}, {true, true}} {
+		o := resolveDetectedOptions(Options{Proxy: "caddy"}, nil, hostDetection{Nginx: true})
+		p := Plan{Options: o, Snapshot: Snapshot{DetectedNginx: true, Ports: ports}}
+		inspectCaddyOwnership(&p)
+		message := strings.Join(p.Errors, "\n")
+		// Both the conflict and the explicit coexistence option must reach the preview.
+		if p.Proxy != "caddy" || !strings.Contains(message, "TCP 80/443 is occupied") || !strings.Contains(message, "--proxy nginx-existing") {
+			t.Fatalf("occupied Nginx listeners were not rejected with guidance: %+v", p)
+		}
 	}
 }
 
@@ -103,6 +120,7 @@ func TestAutomaticRetryRetainsOwnership(t *testing.T) {
 		{Runtime: "docker", Proxy: "nginx", DockerMode: "managed"},
 		{Runtime: "docker", Proxy: "nginx-existing", DockerMode: "managed"},
 		{Runtime: "k3s", Proxy: "nginx-existing"},
+		{Runtime: "k3s", Proxy: "nginx-gateway"},
 	}
 	// Persist and reload the same JSON used by installation retries.
 	for _, installed := range records {
@@ -198,9 +216,9 @@ func TestDetectionRecognizesResidualConfiguration(t *testing.T) {
 		t.Fatal("existing configuration ignored")
 	}
 	o := resolveDetectedOptions(Options{}, nil, hostDetection{Nginx: true})
-	// An unsupported or stopped instance is sent to coexistence validation, never a replacement install.
+	// An unsupported or stopped instance requires coexistence validation, never replacement.
 	if o.Proxy != "nginx-existing" {
-		t.Fatal("replacement selected")
+		t.Fatal("detected Nginx was not selected for coexistence")
 	}
 }
 

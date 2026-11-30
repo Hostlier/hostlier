@@ -197,7 +197,7 @@ func resolveDetectedOptions(requested Options, installed *Installation, detected
 			o.Runtime = installed.Runtime
 		}
 	}
-	// Proxy detection does not depend on the selected container runtime.
+	// Fresh installations reuse detected Nginx or default to Caddy; retries retain the recorded proxy.
 	if automatic(requested.Proxy) {
 		o.Proxy = detectedProxy(installed, detected.Nginx)
 	}
@@ -209,7 +209,7 @@ func resolveDetectedOptions(requested Options, installed *Installation, detected
 	return o
 }
 
-// detectedProxy reuses an existing Nginx installation or keeps the durable Hostlier proxy selection.
+// detectedProxy reuses detected Nginx while keeping the durable Hostlier proxy selection.
 func detectedProxy(installed *Installation, nginx bool) string {
 	// Legacy records without a proxy name describe the original Caddy installation.
 	if installed != nil {
@@ -219,7 +219,7 @@ func detectedProxy(installed *Installation, nginx bool) string {
 		}
 		return "caddy"
 	}
-	// Presence selects coexistence even if compatibility checks will subsequently fail.
+	// Presence selects coexistence; compatibility checks must pass before any installation.
 	if nginx {
 		return "nginx-existing"
 	}

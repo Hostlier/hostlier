@@ -154,6 +154,9 @@ func (s *session) controllerSettings(stateDir string) (controllerSettings, error
 	}
 
 	settings := controllerSettings{runtime: runtime, hostname: hostname, host: host, proxy: proxy, port: port}
+	if s.flags["mode"] == "memory" {
+		return settings, nil
+	}
 	return settings, upgradeInstalledNginxEdge(s.ctx, stateDir, settings)
 }
 

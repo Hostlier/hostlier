@@ -13,11 +13,14 @@ import (
 	"hostlier/internal/recovery"
 	"hostlier/internal/store"
 	"hostlier/internal/tunnel"
+	"hostlier/internal/workflowrun"
 	"hostlier/pkg/workflow"
 )
 
 // Options configures runtime dependencies, persistence and bounded controller deadlines.
 type Options struct {
+	// WorkflowConcurrency bounds simultaneous private workflow pods; zero selects four.
+	WorkflowConcurrency int
 	// Maintenance is provided only by the installed server executable.
 	Maintenance model.ControllerMaintenance
 	SSHAccess   model.ControllerSSHAccess
@@ -57,6 +60,7 @@ type ListenOptions struct {
 
 // Controller owns durable state, listener lifecycle and serialized background execution.
 type Controller struct {
+	workflowRuns           *workflowrun.Engine
 	fleetAddress           string
 	fleetSessions          map[string]*fleetSession
 	master                 masterListener

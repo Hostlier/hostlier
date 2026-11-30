@@ -4,26 +4,110 @@ Hostlier deploys containers to servers you control. A controller on the server
 runs apps, routes traffic, and manages HTTPS; a CLI on your laptop validates,
 plans, and deploys each change.
 
-## Quick start
+## Install Hostlier
 
-1. Prepare an [Ubuntu server](docs/guides/install.md), a domain pointed at it,
-   and ports 80 and 443. Download the matching controller bundle from
-   [Releases](https://github.com/Hostlier/hostlier/releases). Verify the published
-   checksum, then extract the controller bundle on the server. Get the CLI from
-   the [CI artifacts or build it from source](docs/guides/build.md).
-2. Install the controller. It shows the proposed changes before applying them:
+### Install the CLI on macOS or Linux
 
-   ```sh
-   sudo ./hostlier-controller init --domain apps.example.com
-   ```
+Choose `darwin` for macOS or `linux` for Linux. Use `arm64` for Apple Silicon
+or ARM64 Linux, and `amd64` for Intel Macs or x86-64 Linux.
 
-3. Connect the CLI from your laptop:
+Download the matching CLI artifact with an authenticated GitHub CLI, or
+download and unzip it from a successful main-branch run. [Build Hostlier CLI](https://github.com/Hostlier/hostlier/actions/workflows/hostlier-cli.yml)
+
+```sh
+os=darwin
+arch=arm64
+artifact="hostlier-cli-$os-$arch"
+run_id=$(gh run list --repo Hostlier/hostlier --workflow hostlier-cli.yml \
+  --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+gh run download "$run_id" --repo Hostlier/hostlier --name "$artifact"
+```
+
+In the directory containing the downloaded archive and checksum, set `archive`
+to the filename you downloaded. Keep the extracted companion directories
+beside the binary.
+
+```sh
+archive=hostlier-cli-darwin-arm64.tar.gz
+cli_dir="$HOME/.local/share/hostlier"
+mkdir -p "$cli_dir" "$HOME/.local/bin"
+if command -v sha256sum >/dev/null 2>&1; then
+  sha256sum -c "$archive.sha256"
+else
+  shasum -a 256 -c "$archive.sha256"
+fi &&
+  tar -xzf "$archive" -C "$cli_dir" &&
+  ln -s "$cli_dir/hostlier" "$HOME/.local/bin/hostlier" &&
+  export PATH="$HOME/.local/bin:$PATH" &&
+  hostlier --help
+```
+
+Add the PATH line to your shell startup file for future sessions. If the
+artifact has expired, run `make cli-release` in a source checkout and use the
+archive and checksum in `dist/releases/`. [Build guide](docs/guides/build.md)
+
+### Install the controller on Ubuntu
+
+Point your deployment domain, controller hostname, and app hostnames at the
+server. Allow inbound TCP 80 and 443. On the server, choose `amd64` or `arm64`
+and download the controller archive and checksum into a fresh directory.
+[Controller releases](https://github.com/Hostlier/hostlier/releases/latest)
+
+```sh
+arch=amd64
+archive="hostlier-controller-linux-$arch.tar.gz"
+release=https://github.com/Hostlier/hostlier/releases/latest/download
+curl -fLO "$release/$archive" &&
+  curl -fLO "$release/$archive.sha256" &&
+  sha256sum -c "$archive.sha256" &&
+  tar -xzf "$archive"
+```
+
+Keep `collector-image/` beside the extracted binary. Replace
+`apps.example.com` with your domain, then preview and apply the installation.
+The installer starts `hostlier.service` and uses K3s for a new install.
+
+```sh
+sudo ./hostlier-controller init --domain apps.example.com --dry-run
+sudo ./hostlier-controller init --domain apps.example.com
+```
+
+### Install the control plane on macOS
+
+Use `arm64` for Apple Silicon or `amd64` for Intel. Run these commands in a
+fresh directory as your logged-in user and replace `apps.example.com` with
+your domain. The installer starts a per-user LaunchAgent. Enrolled Linux
+workers run the workloads.
+
+```sh
+arch=arm64
+binary="hostlier-controller-darwin-$arch"
+release=https://github.com/Hostlier/hostlier/releases/latest/download
+curl -fLO "$release/$binary" &&
+  curl -fLO "$release/$binary.sha256" &&
+  shasum -a 256 -c "$binary.sha256" &&
+  chmod +x "$binary" &&
+  "./$binary" init --domain apps.example.com --dry-run
+```
+
+Apply after reviewing the preview.
+
+```sh
+"./$binary" init --domain apps.example.com
+```
+
+See the setup guides for remote workers or for running a dedicated memory
+controller. [macOS control plane](docs/guides/install.md#install-the-control-plane-on-macos) · [Memory controller](docs/guides/memory.md)
+
+## Deploy your first app
+
+1. Connect the CLI from your laptop:
 
    ```sh
    hostlier connect https://hostlier.apps.example.com --name production
    ```
 
-4. Save this file as `.hostlier` in your app directory:
+2. Save this file as `.hostlier` in your app directory:
 
    ```yaml
    version: 2
@@ -36,7 +120,7 @@ plans, and deploys each change.
      route: https://hello.apps.example.com
    ```
 
-5. Validate, review, and deploy:
+3. Validate, review, and deploy:
 
    ```sh
    hostlier app validate

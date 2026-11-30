@@ -239,7 +239,7 @@ func (c *Controller) reconcileWorkflow(r *http.Request, plan WorkflowPlan, revie
 	}
 	c.state.Generation++
 	// Failed persistence keeps the conservative marker even in the current process.
-	if err := c.store.Save(c.state); err != nil {
+	if err := c.absentDeploymentActivity(plan); err != nil {
 		c.state.WorkflowRecords[plan.Key] = previous
 		return nil, err
 	}

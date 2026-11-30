@@ -67,6 +67,10 @@ func resolveWorkflowValues(bindings map[string]string, outputs map[string]map[st
 func (c *Controller) executeWorkflowStep(plan WorkflowPlan, inputs map[string]string, operationID string) (workflow.Result, error) {
 	c.mu.Lock()
 	req, reused, err := c.beginWorkflowStep(plan, inputs, operationID)
+	// Reused resources still have a completed activity receipt in this deployment.
+	if err == nil && reused != nil {
+		err = c.completeDeploymentActivity(plan, *reused, operationID, true)
+	}
 	c.mu.Unlock()
 	// Completed dependencies are reused without repeating external mutations.
 	if err != nil || reused != nil {
@@ -142,10 +146,22 @@ func (c *Controller) reserveWorkflowStep(plan WorkflowPlan, req workflow.Request
 		return req, nil, err
 	}
 	req.Prepared = json.RawMessage(plain)
+	previous := c.state.WorkflowRecords[plan.Key]
 	c.state.WorkflowRecords[plan.Key] = c.reservedWorkflowRecord(plan)
 	c.state.Generation++
 	c.log("Package step started: "+plan.Step.ID, operationID, "info")
-	return req, nil, c.store.Save(c.state)
+	err = c.reserveDeploymentActivity(plan, req, operationID)
+	// Failed admission restores the previous resource claim before any later snapshot can persist it.
+	if err != nil {
+		c.state.Generation--
+		// Preserve prior resource ownership exactly when reservation fails.
+		if previous == nil {
+			delete(c.state.WorkflowRecords, plan.Key)
+		} else {
+			c.state.WorkflowRecords[plan.Key] = previous
+		} // Preserve prior resource ownership exactly.
+	}
+	return req, nil, err
 }
 
 // completeWorkflowStep encrypts the full private result before exposing it to subsequent steps.
@@ -165,14 +181,15 @@ func (c *Controller) completeWorkflowStep(plan WorkflowPlan, result workflow.Res
 		return workflow.Result{}, err
 	}
 	record := c.state.WorkflowRecords[plan.Key]
+	previous := *record
 	record.Result = sealed
 	record.Status = "succeeded"
 	record.Prior = nil
 	c.state.Generation++
 	c.log("Package step completed: "+plan.Step.ID, operationID, "info")
 	// Failed terminal persistence must not allow in-memory reuse of uncertain external work.
-	if err := c.store.Save(c.state); err != nil {
-		record.Status = "uncertain"
+	if err := c.completeDeploymentActivity(plan, result, operationID, false); err != nil {
+		*record = previous
 		return workflow.Result{}, err
 	}
 	return result, nil

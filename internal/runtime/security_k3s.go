@@ -245,8 +245,47 @@ func (k *K3s) secureK3sManifests(p model.Project, manifests []map[string]any) []
 			k.secureK3sContainer(p.Sidecars[name], name, c, pod, &setup)
 		}
 		pod["initContainers"] = append(setup, init...)
+		applyK3sVolumeFSGroup(p, pod)
 	}
 	return manifests
+}
+
+// applyK3sVolumeFSGroup grants non-root containers write access to persistent claims when the Pod shares one group identity.
+func applyK3sVolumeFSGroup(p model.Project, pod map[string]any) {
+	group, ok := sharedK3sVolumeGroup(p)
+	// Preserve existing Pod ownership semantics when no persistent volume exists or components use distinct groups.
+	if !ok {
+		return
+	}
+	podSecurity, _ := pod["securityContext"].(map[string]any)
+	// Initialize the Pod securityContext map only when adding the shared volume group.
+	if podSecurity == nil {
+		podSecurity = map[string]any{}
+		pod["securityContext"] = podSecurity
+	}
+	podSecurity["fsGroup"] = group
+	podSecurity["fsGroupChangePolicy"] = "OnRootMismatch"
+}
+
+// sharedK3sVolumeGroup resolves one unambiguous RunAsGroup across all components in a persistent-volume Pod.
+func sharedK3sVolumeGroup(p model.Project) (uint32, bool) {
+	hasPersistent := len(p.Volumes) > 0
+	var group uint32
+	for _, component := range append([]model.Project{p}, migrationMembers(p)...) {
+		if len(component.Volumes) > 0 {
+			hasPersistent = true
+		}
+		// Unconfined components omit explicit numeric group ownership and must not receive an inferred Pod fsGroup.
+		if component.Security == nil || component.Security.RunAsGroup == 0 {
+			return 0, false
+		}
+		// Divergent sidecar group IDs stay isolated rather than merging under one supplementary group.
+		if group != 0 && group != component.Security.RunAsGroup {
+			return 0, false
+		}
+		group = component.Security.RunAsGroup
+	}
+	return group, hasPersistent && group != 0
 }
 
 // secureK3sContainer keeps this migration step within its validated recovery boundary.

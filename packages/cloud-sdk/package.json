@@ -18,6 +18,8 @@
     "index.d.ts",
     "README.md",
     "grpc.js",
+    "memory.js",
+    "memory-control.js",
     "controller.proto"
   ],
   "scripts": {

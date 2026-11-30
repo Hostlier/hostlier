@@ -52,6 +52,8 @@ type Plan struct {
 
 // Operation tracks durable accepted work and its terminal or recovery outcome.
 type Operation struct {
+	WorkflowRunID   string                          `json:"workflowRunId,omitempty"`
+	JobID           string                          `json:"jobId,omitempty"`
 	SwarmID         string                          `json:"swarmId,omitempty"`
 	MemorySources   map[string]model.MemoryIdentity `json:"memorySources,omitempty"`
 	Workflow        []WorkflowPlan                  `json:"workflow,omitempty"`

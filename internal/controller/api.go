@@ -72,7 +72,7 @@ func largeManagementBody(r *http.Request) bool {
 	if _, inner, ok := model.FleetPath(path); ok {
 		path = inner
 	}
-	return path == "/v1/plans" || path == "/v1/planning"
+	return path == "/v1/plans" || path == "/v1/planning" || path == "/v1/provisioning"
 }
 
 // dispatchResponse freezes mutable references before releasing the lock for response writes.
@@ -277,7 +277,7 @@ func (c *Controller) routeAPIAction(r *http.Request, p []string, actor string) (
 	if p[1] == "hosts" {
 		return c.apiHosts(r, p, actor)
 	}
-	handlers := map[string]func(*http.Request, []string, string) (any, error){"tunnels": c.apiTunnels, "fused": c.apiFused, "access": c.apiAccess, "packages": c.apiPackages, "package-uploads": c.apiPackageUploads, "backup-ticks": c.apiRecovery, "recovery-review": c.apiRecovery, "backup-destinations": c.apiRecovery, "backup-policies": c.apiRecovery, "recovery-jobs": c.apiRecovery, "upgrades": c.apiRecovery, "backup-imports": c.apiRecovery, "human": c.apiHuman, "approvals": c.apiApprovals, "planning": c.apiPlanning, "workflows": c.apiWorkflows, "artifacts": c.apiArtifacts, "pairing": c.apiPairing, "clients": c.apiClients, "secrets": c.apiSecrets, "backups": c.apiBackups, "resource-plans": c.apiResourcePlans, "resources": c.apiResources, "plans": c.apiPlans, "apps": c.apiApps, "status": c.apiStatus, "operations": c.apiOperations, "doctor": c.apiDoctor, "logs": c.apiLogs, "domains": c.apiDomains}
+	handlers := map[string]func(*http.Request, []string, string) (any, error){"workflow-runs": c.apiWorkflowRuns, "tunnels": c.apiTunnels, "fused": c.apiFused, "access": c.apiAccess, "packages": c.apiPackages, "package-uploads": c.apiPackageUploads, "backup-ticks": c.apiRecovery, "recovery-review": c.apiRecovery, "backup-destinations": c.apiRecovery, "backup-policies": c.apiRecovery, "recovery-jobs": c.apiRecovery, "upgrades": c.apiRecovery, "backup-imports": c.apiRecovery, "human": c.apiHuman, "approvals": c.apiApprovals, "planning": c.apiPlanning, "provisioning": c.apiProvisioning, "workflows": c.apiWorkflows, "artifacts": c.apiArtifacts, "pairing": c.apiPairing, "clients": c.apiClients, "secrets": c.apiSecrets, "backups": c.apiBackups, "resource-plans": c.apiResourcePlans, "resources": c.apiResources, "plans": c.apiPlans, "apps": c.apiApps, "status": c.apiStatus, "operations": c.apiOperations, "doctor": c.apiDoctor, "logs": c.apiLogs, "domains": c.apiDomains}
 	// Dispatch only recognized API resource names.
 	if handler := handlers[p[1]]; handler != nil {
 		return handler(r, p, actor)
@@ -336,17 +336,28 @@ func (c *Controller) acceptOperation(op *Operation) (any, error) {
 	if op.Kind == "deploy" && len(op.Spec.Cron) != 0 {
 		c.state.Version = max(c.state.Version, 5)
 	}
+	var job *ProvisioningJob
+	if op.JobID != "" {
+		job = c.state.ProvisioningJobs[op.JobID]
+		if job == nil || job.Actor != op.Actor || job.Name != op.Name || job.OperationID != "" {
+			return nil, model.Err("IDEMPOTENCY_CONFLICT", "Provisioning operation already accepted or mismatched")
+		}
+		job.OperationID = op.ID
+	}
 	c.state.Operations[op.ID] = op
 	c.state.Generation++
 	// Require durable state persistence before reporting success or scheduling side effects.
-	if err := c.store.Save(c.state); err != nil {
+	if err := c.saveOperationWorkflow(op, "accepted"); err != nil {
 		delete(c.state.Operations, op.ID)
+		if job != nil {
+			job.OperationID = ""
+		}
 		c.state.Generation--
 		c.state.Version = priorVersion
 		return nil, err
 	}
 	c.enqueue(op.ID)
-	return map[string]string{"operationId": op.ID}, nil
+	return map[string]string{"operationId": op.ID, "workflowRunId": op.WorkflowRunID}, nil
 }
 
 // errorStatus maps public error categories to stable HTTP response codes.

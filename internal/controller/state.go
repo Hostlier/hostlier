@@ -5,6 +5,7 @@ import "hostlier/internal/model"
 
 // State contains the versioned durable controller data protected by the state lock.
 type State struct {
+	ProvisioningJobs      map[string]*ProvisioningJob      `json:"provisioningJobs,omitempty"`
 	SwarmVersion          int                              `json:"swarmVersion,omitempty"`
 	Swarms                map[string]model.Swarm           `json:"swarms,omitempty"`
 	MemoryGrants          map[string]*MemoryGrant          `json:"memoryGrants,omitempty"`

@@ -1,6 +1,7 @@
 package cloudsdk
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -133,3 +134,71 @@ func (a *apiRunner) subscribe(ctx context.Context, kind, id, path string, cursor
 }
 
 func operationRoute(id string) string { return "/v1/operations/" + url.PathEscape(id) + "/events" }
+
+// WatchJob observes durable provisioning receipts through native gRPC. A dropped
+// stream reattaches to the same actor-owned job without another submission.
+func (a *apiRunner) WatchJob(ctx context.Context, id string, observe func(Job) error) error {
+	var previous []byte
+	for {
+		terminal, err := a.watchProvisioningOnce(ctx, id, &previous, observe)
+		if err == nil && terminal {
+			return nil
+		}
+		var failure *apiFailure
+		if err != nil && (!errors.As(err, &failure) || failure.Code != "CONNECTION") {
+			return err
+		}
+		if err := sdkPause(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+func (a *apiRunner) watchProvisioningOnce(ctx context.Context, id string, previous *[]byte, observe func(Job) error) (bool, error) {
+	path := "/v1/provisioning/" + id
+	logical, err := http.NewRequestWithContext(ctx, "GET", a.origin+path, nil)
+	if err != nil {
+		return false, err
+	}
+	if err := a.sign(logical, nil); err != nil {
+		return false, err
+	}
+	transport := *a.http
+	transport.Timeout = 0
+	call := connect.NewRequest(&pb.JobRequest{Route: path})
+	for key, values := range logical.Header {
+		call.Header()[key] = values
+	}
+	api := connect.NewClient[pb.JobRequest, pb.Event](&transport, a.origin+rpcPrefix+"WatchJob", connect.WithGRPC(), connect.WithReadMaxBytes(4*maxDocument+1024))
+	stream, err := api.CallServerStream(ctx, call)
+	if err != nil {
+		return false, sdkRPCError(ctx, err)
+	}
+	defer stream.Close()
+	for stream.Receive() {
+		event := stream.Msg()
+		if event.Kind == "heartbeat" || event.Kind == "reset" {
+			continue
+		}
+		var job Job
+		if event.Kind != "receipt" || json.Unmarshal(event.JsonData, &job) != nil {
+			return false, errors.New("invalid provisioning watch event")
+		}
+		if err := validateJob(job, id); err != nil {
+			return false, err
+		}
+		if !bytes.Equal(*previous, event.JsonData) {
+			if err := observe(job); err != nil {
+				return false, err
+			}
+			*previous = append((*previous)[:0], event.JsonData...)
+		}
+		if job.Terminal() {
+			return true, nil
+		}
+	}
+	if err := stream.Err(); err != nil {
+		return false, sdkRPCError(ctx, err)
+	}
+	return false, nil
+}

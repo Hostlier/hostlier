@@ -47,7 +47,7 @@ func (c *Controller) beginOperation(op *Operation) bool {
 	op.Status = "running"
 	c.log("Operation started", op.ID, "info")
 	// Mark the operation failed when running state cannot be durably recorded.
-	if err := c.store.Save(c.state); err != nil {
+	if err := c.saveOperationWorkflow(op, "attempt-started"); err != nil {
 		op.Status = "failed"
 		op.Error = &model.Error{Code: "STATE_WRITE_FAILED", Message: "Unable to persist execution state"}
 		return false
@@ -219,6 +219,7 @@ func (c *Controller) executeResourceAction(op *Operation, onEvent func(model.Eve
 // finishOperation persists the terminal result, retaining a recovery marker if persistence fails.
 // The caller holds the state lock.
 func (c *Controller) finishOperation(op *Operation, result operationResult) {
+	defer c.signalJobChange()
 	// Record a safe terminal failure when runtime work did not succeed.
 	if result.err != nil {
 		// Preserve the observed healthy deployment when a post-readiness hook fails.
@@ -233,7 +234,7 @@ func (c *Controller) finishOperation(op *Operation, result operationResult) {
 		c.log("Operation succeeded", op.ID, "info")
 	}
 	// Retain an actionable recovery marker when the terminal result cannot be saved.
-	if err := c.store.Save(c.state); err != nil {
+	if err := c.saveOperationWorkflow(op, "execution-finished"); err != nil {
 		op.Status = "interrupted"
 		op.Error = &model.Error{Code: "STATE_WRITE_FAILED", Message: "Runtime completed but durable result could not be saved; inspect before retry"}
 	}

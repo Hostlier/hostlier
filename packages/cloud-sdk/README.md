@@ -85,4 +85,65 @@ The state directory must be private and durable. Keep it shared with the backend
 
 `expandSidecarVolume(name, "storage", "data", "10Gi")` submits a complete Hostlier update for a declared sidecar volume. It only accepts expansion and preserves the original bundle identity. Hostlier runtime support varies, and the declared size is not an enforced Docker or local-path Kubernetes storage quota.
 
-For maintainers: after changing this package, run `node scripts/build-cloud-sdk.mjs` from the Hostlier repository to refresh the self-contained asset embedded in the Go CLI. This build uses the checkout's installed esbuild and the dependencies in this package’s lockfile; users installing the finished CLI need neither dependency.
+## Cron jobs
+
+Use `create({ name: 'daily-report' })` with a standalone `kind: cron` bundle, or include a `cron` map in a service bundle and create the service as usual. The controller reviews and deploys the complete project on K3s.
+
+```js
+const job = 'acme-app/daily-report';
+await hosting.pauseCron(job);
+const { runId } = await hosting.runCronNow(job);
+const runs = await hosting.cronHistory(job);
+if (runs.some(run => run.id === runId && ['succeeded', 'failed'].includes(run.status))) {
+  const logs = await hosting.cronLogs(job, runId, { tail: 100 });
+}
+await hosting.resumeCron(job);
+```
+
+Use just the job name for a standalone schedule. `cronStatus` reads its configuration and pause state. `runCronNow` returns when Hostlier accepts the Job. Check history for its outcome. `deleteCron` deletes the schedule and its runs through the approval flow. If a deleted service job remains in the bundle, redeploying the service recreates it. Cron methods act on the controller and preserve the SDK's local instance records.
+
+## Read memory exports
+
+Issue an export grant with `hostlier memory grant library files --allow read --output grant.json --server storage`. The memory reader uses that grant and needs no Cloud SDK device credential or bundle.
+
+```js
+import { openHostlierMemory } from '@hostlier/cloud-sdk';
+
+const memory = await openHostlierMemory({ grantFile: '/run/secrets/grant.json' });
+const bytes = await memory.readFile('reports/daily.json');
+const stream = await memory.openFile('reports/archive.zip');
+```
+
+Supply paths relative to the export. `readFile` returns a Buffer and `openFile` streams the response. Use `protocol: 's3'` for an S3-only export. For a grant issued over a local controller socket, supply its HTTPS `controllerUrl`. The memory controller enforces the grant's expiry, revocation, and export boundary.
+
+## Set up and manage memory from the SDK
+
+Start the installed `hostlier-controller` binary on the storage host under the account that can access the existing files. The SDK creates the default server config if absent, binds the controller to loopback, and waits for startup. Use a separate state directory from compute deployments.
+
+```js
+import { startHostlierMemory, openHostlierMemoryController } from '@hostlier/cloud-sdk';
+
+const process = await startHostlierMemory({
+  memoryRoot: '/srv/shared',
+  stateDirectory: '/var/lib/hostlier-memory',
+  hostname: 'storage.example.com',
+});
+const storage = await openHostlierMemoryController({
+  socketPath: process.socketPath,
+  controllerUrl: 'https://storage.example.com',
+});
+const plan = await storage.plan('/etc/hostlier-memory/library.hostlier');
+await storage.apply(plan);
+const grant = await storage.grant('library', 'files', {
+  output: '/run/secrets/library-grant.json',
+  durationSeconds: 3600,
+});
+```
+
+The local socket runs with local administrator authority. For remote automation, open the client with `credentialFile` from an enrolled owner device. Remote changes use retained approvals. Place the loopback listener behind an HTTPS reverse proxy before using it remotely.
+
+Use `readMemoryProject` or `validateMemoryProject` for offline validation, `deploy` to plan and apply, `list` and `status` to inspect deployments, and `start`, `stop`, `restart` and `delete` to manage them. Deletion retains the host files. `grant` writes credentials to a new mode-0600 file and returns its ID, expiry and filename. Use `grants` and `revoke` to manage access. `mount` invokes the local OS WebDAV client, which uses the OS credential setup or prompts as needed. Direct SDK file reads work headlessly.
+
+Use `storage.close()` to release SDK connections and `process.stop()` to shut down the process started by the SDK. The SDK starts a foreground service process suitable for supervision by the caller.
+
+For maintainers, run `node scripts/build-cloud-sdk.mjs` after changing either Cloud SDK. It refreshes the assets embedded in the Hostlier CLI.

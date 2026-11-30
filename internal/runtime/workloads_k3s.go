@@ -17,6 +17,10 @@ func (k *K3s) extendGroupManifests(spec model.Project, dc model.DeployContext, m
 	if spec.Version != 2 {
 		return manifests, nil
 	}
+	// Reject unrepresentable DNS names before any candidate resources are applied.
+	if _, err := sharedDNSAliases(spec); err != nil {
+		return nil, err
+	}
 	// Missing scoped file credentials cannot produce empty native configuration objects.
 	if err := validateGroupConfigValues(spec, dc.Secrets); err != nil {
 		return nil, err
@@ -59,7 +63,7 @@ func (k *K3s) extendGroupManifests(spec model.Project, dc model.DeployContext, m
 
 // privateAddress uses cluster DNS rather than host-loopback addresses for independent services.
 func (k *K3s) privateAddress(name string, p model.Project) string {
-	return "http://" + net.JoinHostPort("app."+k.namespace(name)+".svc.cluster.local", strconv.Itoa(p.Port))
+	return "http://" + net.JoinHostPort(applicationServiceName(p)+"."+k.namespace(name)+".svc.cluster.local", strconv.Itoa(p.Port))
 }
 
 // groupSecretData uses valid Kubernetes Secret keys while preserving member scope.
@@ -188,6 +192,7 @@ func (k *K3s) extendGroupPolicy(p model.Project, providers []string, m map[strin
 		}
 	}
 	policy["ingress"] = ingress
+	k.extendSharedNetworkPolicy(p, policy)
 }
 
 // namespacePeer selects only one server-owned application's namespace.
@@ -226,7 +231,7 @@ func (k *K3s) appendMemberVolumes(p model.Project, version string, manifests []m
 func (k *K3s) groupService(ctx context.Context, p model.Project, version string) (string, error) {
 	// Remove a prior service when an approved update changes to a worker.
 	if p.Version == 2 && p.Port == 0 {
-		return "", k.remove(ctx, "service", "app", k.namespace(p.Name))
+		return "", k.remove(ctx, "service", applicationServiceName(p), k.namespace(p.Name))
 	}
 	return k.service(ctx, p, version)
 }

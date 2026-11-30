@@ -281,7 +281,7 @@ func (*StatusRequest) Descriptor() ([]byte, []int) {
 	return file_internal_controlrpc_controller_proto_rawDescGZIP(), []int{4}
 }
 
-// Only planning, approvals, and recovery jobs have watchable receipt routes.
+// Planning, approvals, recovery, and provisioning jobs have watchable receipt routes.
 type JobRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Route         string                 `protobuf:"bytes,1,opt,name=route,proto3" json:"route,omitempty"`

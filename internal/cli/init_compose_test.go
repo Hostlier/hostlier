@@ -81,7 +81,7 @@ volumes:
 			t.Fatalf("Candidate %s is invalid: %v", name, err)
 		}
 		// Migration notes must explain the semantic difference from Compose DNS, not invent a same-name route.
-		if !strings.Contains(strings.Join(app.Notes, " "), "localhost") {
+		if !strings.Contains(strings.Join(app.Notes, " "), "DNS aliases") {
 			t.Fatalf("Candidate %s has no shared-namespace note", name)
 		}
 	}
@@ -116,7 +116,7 @@ func assertComposeWeb(t *testing.T, root string, app initApp) {
 		t.Fatalf("Unexpected container source: %#v", web.Source.Container)
 	}
 	// Published host ports never replace the container socket selected for Hostlier routing.
-	if web.Endpoint.Port != 3000 || web.Endpoint.Exposure != "public" {
+	if web.Endpoint.Port != 3000 || web.Endpoint.Exposure != "private" {
 		t.Fatalf("Unexpected candidate listener: %#v", web.Endpoint)
 	}
 	assertComposeProcess(t, app)
@@ -154,13 +154,13 @@ func TestDetectComposeRejectsUnsupportedSemantics(t *testing.T) {
 	cases := map[string]string{
 		"env-file":               "services:\n  web:\n    image: nginx:1\n    expose: [80]\n    env_file: .env\n",
 		"network":                "services:\n  web:\n    image: nginx:1\n    expose: [80]\n    networks: [private]\n",
-		"network-root":           "services: {web: {image: nginx:1, expose: [80]}}\nnetworks: {private: {internal: true}}\n",
+		"network-driver":         "services: {web: {image: nginx:1, expose: [80]}}\nnetworks: {private: {driver: overlay}}\n",
 		"bind":                   "services: {web: {image: nginx:1, expose: [80], volumes: ['./data:/data']}}\n",
 		"shared-volume":          "services:\n  a: {image: redis:7, volumes: ['data:/data']}\n  b: {image: redis:7, volumes: ['data:/data']}\nvolumes: {data: {}}\n",
 		"external-volume":        "services: {web: {image: redis:7, volumes: ['data:/data']}}\nvolumes: {data: {external: true}}\n",
 		"driver-options":         "services: {web: {image: redis:7}}\nvolumes: {data: {driver: local, driver_opts: {type: nfs}}}\n",
 		"read-only-volume":       "services: {web: {image: redis:7, volumes: ['data:/data:ro']}}\nvolumes: {data: {}}\n",
-		"shell-command":          "services: {web: {image: nginx:1, expose: [80], command: 'private-marker-do-not-copy'}}\n",
+		"invalid-command":        "services: {web: {image: nginx:1, expose: [80], command: '\"private-marker-do-not-copy'}}\n",
 		"empty-entrypoint":       "services: {web: {image: nginx:1, expose: [80], entrypoint: []}}\n",
 		"interpolated-image":     "services: {web: {image: '${private-marker-do-not-copy}', expose: [80]}}\n",
 		"interpolated-command":   "services: {web: {image: nginx:1, expose: [80], command: ['echo', '${private-marker-do-not-copy}']}}\n",
@@ -175,8 +175,7 @@ func TestDetectComposeRejectsUnsupportedSemantics(t *testing.T) {
 		"conditional-dependency": "services: {web: {image: redis:7, depends_on: {db: {condition: service_healthy}}}, db: {image: postgres:17}}\n",
 		"missing-dependency":     "services: {web: {image: redis:7, depends_on: [missing]}}\n",
 		"duplicate-key":          "services: {web: {image: redis:7, image: postgres:17}}\n",
-		"duplicate-environment":  "services: {web: {image: redis:7, environment: ['TOKEN=x', 'TOKEN=y']}}\n",
-		"alias":                  "services: {web: &base {image: redis:7}, other: *base}\n",
+		"recursive-alias":        "services: {web: &base {image: redis:7, x-cycle: *base}}\n",
 		"multi-document":         "services: {web: {image: redis:7}}\n---\nservices: {db: {image: postgres:17}}\n",
 	}
 	// Separate fixtures keep each unsupported feature responsible for its own failure.

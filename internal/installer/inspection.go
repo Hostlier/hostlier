@@ -292,6 +292,10 @@ func inspectCaddyOwnership(p *Plan) {
 	// Occupied web ports are safe only for the recorded supported edge.
 	if (p.Snapshot.Ports[0] || p.Snapshot.Ports[1]) && !owned {
 		p.Errors = append(p.Errors, "TCP 80/443 is occupied; review the existing service before installing Hostlier.")
+		// Explicit Caddy selection cannot take over the existing Nginx listeners.
+		if p.Snapshot.DetectedNginx {
+			p.Errors = append(p.Errors, "To reuse existing Nginx, rerun init with --proxy nginx-existing; otherwise free TCP 80/443 for Caddy.")
+		}
 	}
 	// Do not replace an unowned Caddy configuration containing user content.
 	if p.Snapshot.Caddy.Installed && !owned && strings.TrimSpace(read("/etc/caddy/Caddyfile")) != "" {

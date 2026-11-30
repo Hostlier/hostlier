@@ -113,6 +113,8 @@ and workload recovery APIs. There is no Docker or Kubernetes dependency.
 
 ## Define and deploy exports
 
+The Cloud SDKs can start a memory controller on the storage host, validate and deploy project files, change lifecycle state, and issue or revoke scoped grants. [Node SDK](../../packages/cloud-sdk/README.md) · [Go SDK](../../packages/cloud-sdk-go/README.md)
+
 Paths are interpreted on the controller, never on the CLI's laptop. All sources
 must already exist. For a controller whose root is `/srv/shared`:
 

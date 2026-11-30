@@ -40,7 +40,7 @@ func RunWithOptions(ctx context.Context, args []string, in io.Reader, out, errOu
 	if s.command == "agent" {
 		return s.controllerProcess()
 	}
-	local := map[string]func() error{"minion": s.minionCommand, "sdk": s.sdk, "ui": s.ui, "skills": s.skills, "validate": s.validate, "server": s.server, "disconnect": s.disconnect, "connect": s.connect, "reauth": s.reauth, "init": s.init, "package": s.packages, "controller": s.localController}
+	local := map[string]func() error{"workflow": s.localWorkflow, "minion": s.minionCommand, "sdk": s.sdk, "ui": s.ui, "skills": s.skills, "validate": s.validate, "server": s.server, "disconnect": s.disconnect, "connect": s.connect, "reauth": s.reauth, "init": s.init, "package": s.packages, "controller": s.localController}
 	// Run commands whose work is confined to local configuration or enrollment.
 	if handler := local[s.command]; handler != nil {
 		return handler()
@@ -138,7 +138,7 @@ func (s *session) deploymentApproval() bool {
 	case "product": // Product planning is read-only.
 		return s.sub == "deploy"
 	case "workflow": // Inspecting recovery state is read-only.
-		return s.sub == "reconcile"
+		return s.sub == "reconcile" || s.sub == "run" || s.sub == "resume" || s.sub == "cancel"
 	}
 	return false
 }

@@ -116,6 +116,10 @@ jobs:
           git diff --exit-code -- packages/cloud-sdk/controller.proto internal/cli/cloud_sdk_assets
       - name: Verify separate executable dependencies
         run: ./scripts/check-binary-boundaries.sh
+      - name: Verify Docker Compose conversion
+        run: |
+          docker compose version
+          HOSTLIER_COMPOSE_CONFORMANCE=1 go test -mod=readonly ./internal/cli -run '^TestCompose(Extended)?ParserParity$' -count=1
       - name: Static checks and race tests
         run: |
           go vet ./...

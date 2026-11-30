@@ -1,0 +1,205 @@
+package workflowkit
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"regexp"
+)
+
+var portableName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_.-]{0,99}$`)
+
+// Activity is an authored unit of work. ResumeSafe explicitly permits retry from its checkpoint.
+// It promises that effects after the last acknowledged checkpoint can safely repeat.
+type Activity struct {
+	Deployment *DeploymentActivity
+	ResumeSafe bool
+	Run        func(*ActivityContext, json.RawMessage) (any, error)
+}
+
+// Definition separates deterministic orchestration from activity effects.
+type Definition struct {
+	Deployment    *Deployment
+	Name, Version string
+	Activities    map[string]Activity
+	Run           func(*Context, json.RawMessage) (any, error)
+}
+
+// Program is a validated workflow executable, not an HTTP service.
+type Program struct{ definition Definition }
+
+// BuildWorkflow validates the complete executable contract without running user code.
+func BuildWorkflow(definition Definition) (*Program, error) {
+	// Deployment graphs use the same builder while preserving explicit controller planning.
+	if definition.Deployment != nil {
+		return buildDeployment(definition)
+	}
+	// Names and versions remain stable across replay of one executable digest.
+	if !portableName.MatchString(definition.Name) || !portableName.MatchString(definition.Version) || definition.Run == nil {
+		return nil, errors.New("workflow requires a portable name, version and Run function")
+	}
+	// Keep declaration and replay state bounded.
+	if len(definition.Activities) > 256 {
+		return nil, errors.New("too many workflow activities")
+	}
+	activities := make(map[string]Activity, len(definition.Activities))
+	// Copy the registry so later caller changes cannot alter an execution's dispatch.
+	for name, activity := range definition.Activities {
+		// Every registered activity has one named implementation.
+		if !portableName.MatchString(name) || activity.Run == nil || activity.Deployment != nil {
+			return nil, errors.New("invalid workflow activity")
+		}
+		activities[name] = activity
+	}
+	definition.Activities = activities
+	return &Program{definition: definition}, nil
+}
+
+// Serve executes one workflow attempt over private controller-owned pipes.
+// Call it from main using os.Stdin/os.Stdout; stdout is reserved for this protocol.
+func (p *Program) Serve(ctx context.Context, input io.Reader, output io.Writer) error {
+	// Deployment graphs execute only after the controller has reviewed and approved a plan.
+	if p.definition.Deployment != nil {
+		return errors.New("submit DeploymentSpec through the controller deployment plan API")
+	}
+	wire := NewWire(input, output)
+	var start Reply
+	// An executable does nothing until the controller supplies a run identity.
+	if err := wire.Read(&start); err != nil {
+		return err
+	}
+	// Reject accidental standalone execution or a mismatched controller protocol.
+	if start.Action != "start" || start.RunID == "" || !json.Valid(start.Data) {
+		return errors.New("invalid workflow start")
+	}
+	w := &Context{Context: ctx, RunID: start.RunID, wire: wire, activities: p.definition.Activities}
+	// Bind the recorded history to the executable's authored identity before user work.
+	if _, err := w.exchange(Message{Kind: "hello", Name: p.definition.Name, Version: p.definition.Version}); err != nil {
+		return err
+	}
+	result, err := p.definition.Run(w, start.Data)
+	// An activity failure cannot be swallowed to publish a successful workflow.
+	if w.failure != nil {
+		return w.failure
+	}
+	// User diagnostics stay in protected history rather than API error envelopes.
+	if err != nil {
+		_, saveErr := w.exchange(Message{Kind: "failed", Data: diagnostic(err)})
+		return errors.Join(err, saveErr)
+	}
+	data, err := json.Marshal(result)
+	// Nonserializable outputs cannot become durable success.
+	if err != nil {
+		return err
+	}
+	_, err = w.exchange(Message{Kind: "finished", Data: data})
+	return err
+}
+
+// Context exposes only recorded activity calls to deterministic workflow code.
+// Use it sequentially: concurrency, I/O, clocks and randomness belong inside activities.
+type Context struct {
+	context.Context
+	RunID      string
+	wire       *Wire
+	activities map[string]Activity
+	failure    error
+}
+
+// exchange stops further work after any ambiguous or rejected controller response.
+func (c *Context) exchange(message Message) (Reply, error) {
+	var reply Reply
+	// A previous failed acknowledgement invalidates this process's authority.
+	if c.failure != nil {
+		return reply, c.failure
+	}
+	err := c.wire.Write(message)
+	// Read only after the complete request was delivered.
+	if err == nil {
+		err = c.wire.Read(&reply)
+	}
+	// A rejection is a protocol error even when the transport is healthy.
+	if err == nil && reply.Error != "" {
+		err = errors.New(reply.Error)
+	}
+	c.failure = err
+	return reply, err
+}
+
+// Execute returns a completed activity's recorded result or executes it once under controller authority.
+func Execute[I, O any](ctx *Context, id, name string, input I) (O, error) {
+	var result O
+	data, err := json.Marshal(input)
+	// Validate before asking the controller to reserve an effect.
+	if err != nil {
+		return result, err
+	}
+	output, err := ctx.execute(id, name, data)
+	// Decode only a durably acknowledged output.
+	if err == nil {
+		err = json.Unmarshal(output, &result)
+	}
+	return result, err
+}
+
+// execute resolves replay before creating any activity working directory.
+func (c *Context) execute(id, name string, input json.RawMessage) (json.RawMessage, error) {
+	activity, exists := c.activities[name]
+	// Activity identity is explicit, including distinct IDs for iterations of a loop.
+	if !exists || !portableName.MatchString(id) {
+		return nil, errors.New("unknown activity or invalid activity ID")
+	}
+	reply, err := c.exchange(Message{Kind: "activity", ID: id, Name: name, Data: input, ResumeSafe: activity.ResumeSafe})
+	// Completed work returns before invoking user code or allocating temporary resources.
+	if err != nil || reply.Action == "replay" {
+		return reply.Data, err
+	}
+	// Only the explicit execute response grants permission to call an activity.
+	if reply.Action != "execute" {
+		return nil, errors.New("invalid activity response")
+	}
+	return c.runActivity(id, activity, input, reply)
+}
+
+// runActivity confines scratch files to one attempt; persisted checkpoints survive its deletion.
+func (c *Context) runActivity(id string, activity Activity, input json.RawMessage, reply Reply) (json.RawMessage, error) {
+	directory, err := os.MkdirTemp("", "activity-")
+	// Failure to allocate scratch space must never invoke user code.
+	if err != nil {
+		return nil, err
+	}
+	a := &ActivityContext{Context: c.Context, RunID: c.RunID, ExecutionID: reply.Execution, Attempt: reply.Attempt, WorkDir: directory, checkpoint: reply.Checkpoint, workflow: c, id: id}
+	result, runErr := activity.Run(a, input)
+	cleanupErr := os.RemoveAll(directory)
+	runErr = errors.Join(runErr, cleanupErr)
+	// A failed checkpoint acknowledgement prevents publishing success or continuing.
+	if c.failure != nil {
+		return nil, c.failure
+	}
+	// Activity failure remains observable even when the workflow catches its returned error.
+	if runErr != nil {
+		_, err := c.exchange(Message{Kind: "activity-failed", ID: id, Data: diagnostic(runErr)})
+		c.failure = errors.Join(runErr, err)
+		return nil, c.failure
+	}
+	data, err := json.Marshal(result)
+	// Output encoding is part of successful completion, not an incidental log operation.
+	if err != nil {
+		return nil, err
+	}
+	_, err = c.exchange(Message{Kind: "activity-completed", ID: id, Data: data})
+	return data, err
+}
+
+// diagnostic bounds private author errors before sending them to encrypted history.
+func diagnostic(err error) json.RawMessage {
+	message := err.Error()
+	// A runaway error string cannot exhaust the controller's protocol budget.
+	if len(message) > 4096 {
+		message = message[:4096]
+	}
+	data, _ := json.Marshal(message)
+	return data
+}

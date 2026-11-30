@@ -62,6 +62,10 @@ func (s *session) initDependencyOwners(apps map[string]initApp, root string) (ma
 	if err != nil {
 		return nil, err
 	}
+	// Compose services keep independent lifecycles unless an explicit placement overrides them.
+	if choices.mode == "" && apps[root].Kind == "compose" {
+		choices.mode = "apps"
+	}
 	plan := initDependencyPlan{session: s, apps: apps, choices: choices, owners: map[string]string{root: root}, active: map[string]bool{}, done: map[string]bool{}}
 	// Cycles and shared sidecars cannot be flattened silently.
 	if err = plan.walk(root, root); err != nil {
@@ -216,11 +220,9 @@ func initProjects(apps map[string]initApp, root string, owners map[string]string
 		if err != nil {
 			return nil, err
 		}
-		if key != root { // Dependencies stay private unless the user explicitly edits their generated config.
-			if err := makeInitDependency(&project, apps[key], "private"); err != nil {
-				return nil, err
-			}
-			project.Endpoint.Consumers = initConsumers(apps, owners, key)
+		// Whole-project conversion retains every service's own exposure and dependency consumers.
+		if err := initProjectEndpoint(&project, apps, owners, root, key); err != nil {
+			return nil, err
 		}
 		result[key] = project
 	}
@@ -228,7 +230,24 @@ func initProjects(apps map[string]initApp, root string, owners map[string]string
 	if err := attachInitSidecars(result, apps, owners); err != nil {
 		return nil, err
 	}
+	initNetworkOwners(result, apps, owners)
 	return result, nil
+}
+
+// initProjectEndpoint scopes selected dependencies while preserving whole-project Compose exposure.
+func initProjectEndpoint(project *model.Project, apps map[string]initApp, owners map[string]string, root, key string) error {
+	// An empty root means every service is an independent conversion target.
+	if root != "" && key != root {
+		// Explicitly selected dependency groups retain the existing private-app contract.
+		if err := makeInitDependency(project, apps[key], "private"); err != nil {
+			return err
+		}
+	}
+	// Public services retain their publication; private apps authorize their actual included consumers.
+	if project.Endpoint != nil && project.Endpoint.Exposure == "private" {
+		project.Endpoint.Consumers = initConsumers(apps, owners, key)
+	}
+	return nil
 }
 
 // attachInitSidecars binds included members to their reviewed lifecycle owner without mutating discovery metadata.
@@ -249,6 +268,10 @@ func attachInitSidecars(result map[string]model.Project, apps map[string]initApp
 			return err
 		}
 		parent := result[owner]
+		// Shared namespaces may combine aliases only when their network access agrees.
+		if err := initSidecarNetworks(&parent, &project); err != nil {
+			return err
+		}
 		// Allocate the member map only when explicitly needed.
 		if parent.Sidecars == nil {
 			parent.Sidecars = map[string]model.Project{}
@@ -316,6 +339,10 @@ func initConsumers(apps map[string]initApp, owners map[string]string, dependency
 // initOutputPath keeps monorepo configs beside each app and distinguishes Compose services sharing one directory.
 func initOutputPath(apps map[string]initApp, root, key string) string {
 	directory := apps[key].Directory
+	// Whole-project Compose conversion uses stable per-service paths without choosing an arbitrary primary.
+	if root == "" {
+		return filepath.Join(directory, ".hostlier."+apps[key].Name)
+	}
 	// Compose main apps cannot overwrite the selected app's config.
 	if key != root && directory == apps[root].Directory {
 		return filepath.Join(directory, ".hostlier."+apps[key].Name)

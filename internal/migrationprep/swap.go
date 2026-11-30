@@ -10,7 +10,7 @@ import (
 )
 
 // swapUnitName admits only generated systemd unit identifiers, never argument injection.
-var swapUnitName = regexp.MustCompile(`^[A-Za-z0-9_.@\\-]+\.swap$`)
+var swapUnitName = regexp.MustCompile(`^[A-Za-z0-9_.@:\\-]+\.swap$`)
 
 // inspectSwap records exact activation paths and persistent configuration without exposing contents.
 func inspectSwap(ctx context.Context, h host, p *Plan) {

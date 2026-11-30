@@ -1,14 +1,28 @@
 import { createHash, createPrivateKey, createPublicKey, randomBytes, sign, timingSafeEqual } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
-import { basename } from 'node:path';
+import { lstat, readFile, stat } from 'node:fs/promises';
+import { basename, isAbsolute } from 'node:path';
 import YAML from 'yaml';
 import { controllerRPC } from './grpc.js';
 
 const keyPrefix = Buffer.from('302e020100300506032b657004220420', 'hex');
 const storedSecretName = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/;
 const environmentName = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const cronName = /^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const cronRunId = /^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$/;
 
 function requestId() { return randomBytes(16).toString('hex'); }
+
+export function cronPath(name) {
+  const parts = typeof name === 'string' ? name.split('/') : [];
+  if (parts.length < 1 || parts.length > 2 || parts.some(part => !cronName.test(part))) throw new Error('Use a cron name or SERVICE/JOB');
+  return `/v1/apps/${parts[0]}/cron` + (parts.length === 2 ? `/jobs/${parts[1]}` : '');
+}
+
+export function cronLogPath(path, run, tail) {
+  if (typeof run !== 'string' || !cronRunId.test(run)) throw new Error('Invalid Hostlier cron run ID');
+  if (tail !== undefined && (!Number.isInteger(tail) || tail < 0 || tail > 10000)) throw new Error('Cron log tail must be an integer from 0 to 10000');
+  return `${path}/runs/${run}/logs` + (tail === undefined ? '' : `?tail=${tail}`);
+}
 
 // Match the CLI's secret:// lowering before submitting a controller plan.
 function lowerStoredReferences(project, allowNormalized) {
@@ -54,7 +68,7 @@ function credential(value) {
   return { token: parsed.token, key };
 }
 
-function controllerOrigin(value, allowInsecureLocalhost) {
+export function controllerOrigin(value, allowInsecureLocalhost) {
   let url;
   try { url = new URL(value); } catch (cause) { throw new Error('Invalid Hostlier controller URL', { cause }); }
   const local = url.protocol === 'http:' && ['127.0.0.1', '::1', '[::1]', 'localhost'].includes(url.hostname);
@@ -62,20 +76,26 @@ function controllerOrigin(value, allowInsecureLocalhost) {
   return url.origin;
 }
 
-/** Build an API runner for the same controller routes and approval protocol as the CLI. */
-export async function controllerRunner({ credentialFile, allowInsecureLocalhost = false }) {
-  if (typeof credentialFile !== 'string' || !credentialFile) throw new Error('credentialFile is required for direct Hostlier access');
-  const info = await stat(credentialFile);
-  if (!info.isFile() || info.mode & 0o077) throw new Error('Hostlier credential file must be private (mode 0600)');
-  let settings;
-  try { settings = JSON.parse(await readFile(credentialFile, 'utf8')); }
-  catch (cause) { throw new Error('Invalid Hostlier credential file', { cause }); }
-  const origin = controllerOrigin(settings.controllerUrl, allowInsecureLocalhost);
-  const device = credential(settings.credential);
-
-  const rpc = controllerRPC(origin);
+export async function controllerConnection({ credentialFile, socketPath, allowInsecureLocalhost = false }) {
+  let origin, device;
+  if (socketPath) {
+    if (credentialFile || !isAbsolute(socketPath)) throw new Error('Use an absolute controller socket path or a credential file');
+    const info = await lstat(socketPath);
+    if (!info.isSocket() || info.mode & 0o077) throw new Error('Hostlier controller socket must be private');
+  } else {
+    if (typeof credentialFile !== 'string' || !credentialFile) throw new Error('credentialFile is required for direct Hostlier access');
+    const info = await stat(credentialFile);
+    if (!info.isFile() || info.mode & 0o077) throw new Error('Hostlier credential file must be private (mode 0600)');
+    let settings;
+    try { settings = JSON.parse(await readFile(credentialFile, 'utf8')); }
+    catch (cause) { throw new Error('Invalid Hostlier credential file', { cause }); }
+    origin = controllerOrigin(settings.controllerUrl, allowInsecureLocalhost);
+    device = credential(settings.credential);
+  }
+  const rpc = controllerRPC(origin, socketPath);
   async function auth(method, path, bytes, signal) {
     const headers = {};
+    if (socketPath) return headers;
     const session = await rpc.command('GET','/v1/email/session',Buffer.alloc(0),{},signal);
     if (typeof session.epoch !== 'string' || !/^[a-f0-9]{64}$/i.test(session.epoch)) throw new Error('Invalid Hostlier device session');
     const time = String(Math.floor(Date.now() / 1000));
@@ -98,6 +118,7 @@ export async function controllerRunner({ credentialFile, allowInsecureLocalhost 
   }
 
   async function approved(method, path, body, signal) {
+    if (socketPath) return commandJSON(method, path, body, signal);
     let approval = await commandJSON('POST', '/v1/approvals', { method, path, body }, signal);
     if (typeof approval.id !== 'string' || !approval.id) throw new Error('Hostlier returned no approval ID');
     const approvalId = approval.id;
@@ -120,6 +141,12 @@ export async function controllerRunner({ credentialFile, allowInsecureLocalhost 
     throw error;
   }
 
+  return { origin, commandJSON, approved, waitOperation, watch, close: rpc.close };
+}
+
+/** Build an API runner for the same controller routes and approval protocol as the CLI. */
+export async function controllerRunner(options) {
+  const { commandJSON, approved, waitOperation, watch } = await controllerConnection(options);
   async function reviewedPlan(body, signal) {
     if (!body.spec?.workflow) return commandJSON('POST', '/v1/plans', body, signal);
     const request = { requestId: requestId(), request: body };
@@ -148,7 +175,7 @@ export async function controllerRunner({ credentialFile, allowInsecureLocalhost 
       if (action === 'scale') body.action = 'scale';
       let review;
       try { review = await reviewedPlan(body, signal); }
-      catch (error) { if (['INVALID_CONFIG', 'IMAGE_RESOLUTION', 'REGISTRY_CREDENTIALS'].includes(error.code)) error.beforeApply = true; throw error; }
+      catch (error) { if (['INVALID_CONFIG', 'IMAGE_RESOLUTION', 'REGISTRY_CREDENTIALS', 'CONTROLLER_MODE'].includes(error.code)) error.beforeApply = true; throw error; }
       if (typeof review.id !== 'string' || typeof review.fingerprint !== 'string') throw new Error('Hostlier returned an incomplete deployment plan');
       let receipt;
       try { receipt = await approved('POST', `/v1/plans/${encodeURIComponent(review.id)}/apply`, { approved: true, fingerprint: review.fingerprint, requestId: requestId() }, signal); }
@@ -190,6 +217,27 @@ export async function controllerRunner({ credentialFile, allowInsecureLocalhost 
       result = await commandJSON('GET', path, undefined, signal);
     } else if (command === 'operation') {
       result = await commandJSON('GET', `/v1/operations/${encodeURIComponent(target)}`, undefined, signal);
+    } else if (command === 'cron') {
+      const path = cronPath(args[2]);
+      if (target === 'status' || target === 'history' || target === 'logs') {
+        const tail = args.includes('--tail') ? Number(args[args.indexOf('--tail') + 1]) : undefined;
+        const route = target === 'logs' ? cronLogPath(path, args[3], tail) : path + (target === 'history' ? '/runs' : '');
+        result = await commandJSON('GET', route, undefined, signal);
+      } else {
+        const action = target === 'run-now' ? 'run' : target;
+        if (!['pause', 'resume', 'run', 'delete'].includes(action)) throw new Error('Invalid Hostlier cron action');
+        const status = await commandJSON('GET', path, undefined, signal);
+        if (typeof status.revision !== 'string' || !status.revision) throw new Error('Hostlier returned no cron revision');
+        const receipt = await approved('POST', path + '/action', { action, revision: status.revision }, signal);
+        let operation;
+        try { operation = await waitOperation(receipt.operationId, signal); }
+        catch (cause) {
+          if (!receipt.operationId || cause?.operationId) throw cause;
+          throw Object.assign(new Error(`Cannot observe Hostlier operation ${receipt.operationId}`, { cause }), { operationId: receipt.operationId, code: cause?.code });
+        }
+        if (action === 'run' && (typeof operation.runId !== 'string' || !operation.runId)) throw Object.assign(new Error('Hostlier returned no cron run ID'), { operationId: receipt.operationId });
+        result = { operationId: receipt.operationId, ...(operation.runId ? { runId: operation.runId } : {}) };
+      }
     } else if (command === 'delete') {
       if (!args.includes('--purge')) throw new Error('Cloud SDK only supports permanent deletion');
       const receipt = await approved('POST', `/v1/apps/${encodeURIComponent(target)}/action`, { action: 'delete', purge: true }, signal);

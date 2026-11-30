@@ -12,11 +12,13 @@ import (
 
 // parse separates positionals and recognized flags while rejecting malformed options.
 func parse(args []string) (arguments, error) {
-	result := arguments{flags: map[string]string{}}
+	result := arguments{flags: map[string]string{}, repeated: map[string][]string{}}
 	booleans := map[string]bool{"tty": true, "detect": true, "ui": true, "ssh-sudo": true, "global": true, "force": true, "yes": true, "dry-run": true, "json": true, "toon": true, "stdin": true, "token-stdin": true, "request": true, "follow": true, "detach": true, "purge": true, "keep-apps": true, "help": true, "watch": true, "source-stopped": true, "all": true}
 	values := map[string]bool{}
+	values["request-id"] = true
 	booleans["read-only"] = true
 	values["mode"], values["memory-root"] = true, true
+	values["profile"], values["bind-root"] = true, true
 	// Register value-taking options so they cannot be mistaken for booleans.
 	for _, v := range strings.Fields("kind add schedule time-zone command args health-exec workload export path protocols ca-file backup-dir release-dir package compose dependencies architecture context service bridge-id connections engine-url client-id client-secret-ref family-id secret-name allow repository github version directory resource destination every retain to image before limit tail ssh ssh-config ssh-socket email auth auth-config data-config key public-key app app-prefix max-apps route-domain swarm from actions scope for device max-uses secrets create-secrets on url fingerprint controller-fingerprint target file route server socket name from-env domain runtime controller-hostname state-dir config port host hostname log-path operation revision storage output backup cursor input cpu memory replicas proxy component") {
 		values[v] = true
@@ -40,7 +42,7 @@ func parse(args []string) (arguments, error) {
 		}
 		key := strings.TrimPrefix(value, "--")
 		// Reject duplicate flags so a later value cannot silently override earlier intent.
-		if _, ok := result.flags[key]; ok {
+		if _, ok := result.flags[key]; ok && !repeatableInitFlag(result, key) {
 			return result, model.Err("ARGUMENTS", "Duplicate --"+key)
 		}
 		// Recognized boolean flags do not consume a positional value.
@@ -54,6 +56,10 @@ func parse(args []string) (arguments, error) {
 			}
 			i++
 			result.flags[key] = args[i]
+			// Compose file and profile order is retained independently of ordinary single-value flags.
+			if repeatableInitFlag(result, key) {
+				result.repeated[key] = append(result.repeated[key], args[i])
+			}
 		} else {
 			return result, model.Err("ARGUMENTS", "Unknown option --"+key)
 		}
@@ -63,6 +69,11 @@ func parse(args []string) (arguments, error) {
 		return result, model.Err("ARGUMENTS", "--ui requires hostlier init --package NAME")
 	}
 	return result, nil
+}
+
+// repeatableInitFlag limits ordered multi-value options to the Compose initializer.
+func repeatableInitFlag(args arguments, key string) bool {
+	return len(args.args) > 0 && args.args[0] == "init" && (key == "compose" || key == "profile")
 }
 
 // readInput bounds stdin consumption to prevent unbounded secret input.

@@ -36,8 +36,15 @@ for (const [path, pkg] of Object.entries(lock.packages)) {
 await writeFile(join(target, 'THIRD-PARTY-NOTICES'), notices.join('\n\n') + '\n');
 await copyFile(join(source, 'node_modules/yaml/LICENSE'), join(target, 'YAML-LICENSE'));
 await copyFile(join(root, 'packages/cloud-sdk-go/cloudsdk.go'), join(target, 'cloudsdk.go.txt'));
+await copyFile(join(root, 'packages/cloud-sdk-go/lock_unix.go'), join(target, 'cloudsdk.lock_unix.go.txt'));
+await copyFile(join(root, 'packages/cloud-sdk-go/lock_other.go'), join(target, 'cloudsdk.lock_other.go.txt'));
+await copyFile(join(root, 'packages/cloud-sdk-go/jobs.go'), join(target, 'cloudsdk.jobs.go.txt'));
 await copyFile(join(root, 'packages/cloud-sdk-go/grpc.go'), join(target, 'cloudsdk.grpc.go.txt'));
 await copyFile(join(root, 'packages/cloud-sdk-go/api.go'), join(target, 'cloudsdk.api.go.txt'));
+await copyFile(join(root, 'packages/cloud-sdk-go/cron.go'), join(target, 'cloudsdk.cron.go.txt'));
+await copyFile(join(root, 'packages/cloud-sdk-go/memory.go'), join(target, 'cloudsdk.memory.go.txt'));
+await copyFile(join(root, 'packages/cloud-sdk-go/memory_control.go'), join(target, 'cloudsdk.memory_control.go.txt'));
+await copyFile(join(root, 'packages/cloud-sdk-go/memory_start.go'), join(target, 'cloudsdk.memory_start.go.txt'));
 await copyFile(join(root, 'packages/cloud-sdk-go/README.md'), join(target, 'cloudsdk.README.md'));
 const sourcePackage = JSON.parse(await readFile(join(source, 'package.json'), 'utf8'));
 await writeFile(join(target, 'package.json'), JSON.stringify({ name: sourcePackage.name, version: sourcePackage.version, type: 'module', hostlierBundled: true, engines: sourcePackage.engines, exports: { '.': { types: './index.d.ts', import: './index.js' } } }, null, 2) + '\n');

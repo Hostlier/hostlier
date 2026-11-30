@@ -11,7 +11,7 @@ sudo ./hostlier-controller init --domain apps.example.com --dry-run
 sudo ./hostlier-controller init --domain apps.example.com
 ```
 
-New installations use Hostlier-managed K3s with its bundled containerd. Existing Docker installations or services on the host stay under their current owner. If a compatible Nginx installation is present, Hostlier reuses it. Otherwise the default is Caddy. The preview shows the runtime, proxy and proposed changes before approval. Use `init --yes` for noninteractive approval.
+New installations use Hostlier-managed K3s with its bundled containerd. Existing Docker installations or services on the host stay under their current owner. When Nginx is detected, Hostlier automatically selects `nginx-existing` and checks compatibility before reusing it. Otherwise the default is Caddy. Incompatible existing Nginx installations stop preflight rather than being replaced. The preview shows the runtime, proxy and proposed changes before approval. Use `init --yes` for noninteractive approval.
 
 New K3s installations use the checksum-pinned `v1.37.2+k3s1` release. On an existing Hostlier-managed K3s installation, the update preview lists each pinned release the installer will start. An update from `v1.34.11+k3s1` or `v1.34.12+k3s1` goes through `v1.34.13+k3s1`, `v1.35.10+k3s1`, and `v1.36.6+k3s1` before reaching `v1.37.2+k3s1`. The installer waits for the API server and node to be ready at every step. If an update is interrupted, run a fresh `init --dry-run` from the verified controller bundle before retrying.
 

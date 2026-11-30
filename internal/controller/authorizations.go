@@ -330,5 +330,5 @@ func (c *Controller) grantMatches(grant *Authorization, actor, host, app string)
 
 // statelessPlan excludes provisioning or replacing data-bearing workloads from deployment windows.
 func statelessPlan(p Plan) bool {
-	return p.ID != "" && p.Kind == "" && len(p.Workflow) == 0 && len(p.Dependencies) == 0 && !model.HasVolumes(p.Spec) && !p.StatefulSource
+	return p.ID != "" && p.Kind == "" && len(p.Workflow) == 0 && len(p.Dependencies) == 0 && !model.HasVolumes(p.Spec) && len(p.Spec.Networks) == 0 && !p.StatefulSource
 }

@@ -135,6 +135,10 @@ func ParseRoute(value string, domains []string, reservedHost string) (model.Rout
 
 // ValidateProject validates and normalizes a project in declaration order.
 func ValidateProject(p model.Project) (model.Project, error) {
+	// Host access declarations must be rejected even by workload kinds that return early below.
+	if err := validateComposeRuntimeFields(p); err != nil {
+		return p, err
+	}
 	if err := ValidateSwarm(p); err != nil {
 		return p, err
 	}

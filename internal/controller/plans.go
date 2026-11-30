@@ -75,7 +75,7 @@ func (c *Controller) makePlan(r *http.Request, actor string) (any, error) {
 	if model.HasVolumes(spec) {
 		strategy = "stop-start with interruption; data retained"
 	}
-	plan := &Plan{SwarmID: swarmID, Workflow: workflowPlans, Dependencies: dependencies, ID: random(), Spec: spec, SecretRefs: refs, Generation: c.state.Generation, ExpiresAt: c.opts.Now().Add(c.opts.PlanTTL).UnixMilli(), Actor: actor, Changes: map[string]any{"productPolicy": c.nextProductPolicy(spec), "runtime": c.state.Runtime, "url": route.URL, "image": spec.Image, "secrets": refs, "volumes": spec.Volumes, "storageQuotaEnforced": false, "updateStrategy": strategy, "dependencies": dependencies, "workflow": workflowPlans, "warnings": warnings, "namespaceImage": spec.NamespaceImage, "sidecars": spec.Sidecars, "endpoint": spec.Endpoint, "endpoints": spec.Endpoints, "configs": spec.Configs, "security": spec.Security, "shutdown": spec.Shutdown, "resources": c.resourceChanges(spec)}}
+	plan := &Plan{SwarmID: swarmID, Workflow: workflowPlans, Dependencies: dependencies, ID: random(), Spec: spec, SecretRefs: refs, Generation: c.state.Generation, ExpiresAt: c.opts.Now().Add(c.opts.PlanTTL).UnixMilli(), Actor: actor, Changes: map[string]any{"productPolicy": c.nextProductPolicy(spec), "runtime": c.state.Runtime, "url": route.URL, "image": spec.Image, "secrets": refs, "volumes": spec.Volumes, "binds": spec.Binds, "networks": spec.Networks, "storageQuotaEnforced": false, "updateStrategy": strategy, "dependencies": dependencies, "workflow": workflowPlans, "warnings": warnings, "namespaceImage": spec.NamespaceImage, "sidecars": spec.Sidecars, "endpoint": spec.Endpoint, "endpoints": spec.Endpoints, "configs": spec.Configs, "security": spec.Security, "shutdown": spec.Shutdown, "resources": c.resourceChanges(spec)}}
 	// Preparation may release the controller lock; reject a membership change before publishing the plan.
 	if err := c.validatePlanSwarm(plan); err != nil {
 		return nil, err
@@ -152,7 +152,19 @@ func (c *Controller) applyPlan(r *http.Request, id, actor string) (any, error) {
 		kind = plan.Kind
 		name = plan.ResourceSpec.Name
 	}
-	op := &Operation{SwarmID: plan.SwarmID, Workflow: plan.Workflow, RestoreBackupID: plan.RestoreBackupID, Dependencies: plan.Dependencies, ResourceSpec: plan.ResourceSpec, ID: random(), Kind: kind, Name: name, Spec: plan.Spec, SecretRefs: plan.SecretRefs, Status: "queued", PlanID: plan.ID, Fingerprint: plan.Fingerprint, Actor: actor}
+	jobID := provisioningID(r.Context())
+	// Executing this exact plan through the normal approval UI must retain its
+	// job association even when that caller beats the background worker.
+	for _, job := range c.state.ProvisioningJobs {
+		if job.PlanID == plan.ID {
+			if job.Actor != actor || !provisioningActive(job.Status) || jobID != "" && jobID != job.ID {
+				return nil, model.Err("IDEMPOTENCY_CONFLICT", "Provisioning plan is no longer active")
+			}
+			jobID = job.ID
+			break
+		}
+	}
+	op := &Operation{JobID: jobID, SwarmID: plan.SwarmID, Workflow: plan.Workflow, RestoreBackupID: plan.RestoreBackupID, Dependencies: plan.Dependencies, ResourceSpec: plan.ResourceSpec, ID: random(), Kind: kind, Name: name, Spec: plan.Spec, SecretRefs: plan.SecretRefs, Status: "queued", PlanID: plan.ID, Fingerprint: plan.Fingerprint, Actor: actor}
 	op.MemorySources = plan.MemorySources
 	plan.OperationID = op.ID
 	plan.RequestID = b.RequestID
@@ -327,5 +339,5 @@ func syncEndpointRoute(spec *model.Project) {
 // statefulSource prevents removing existing volumes or dependencies through a stateless delegation.
 func (c *Controller) statefulSource(name string) bool {
 	app := c.state.Applications[name]
-	return c.hasServiceCrons(name) || app != nil && (model.HasVolumes(app.Spec) || len(app.ResourceRefs) > 0 || app.Spec.Workflow != nil)
+	return c.hasServiceCrons(name) || app != nil && (model.HasVolumes(app.Spec) || len(app.Spec.Networks) > 0 || len(app.ResourceRefs) > 0 || app.Spec.Workflow != nil)
 }

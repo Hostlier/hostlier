@@ -274,12 +274,12 @@ func (k *K3s) K3sManifests(spec model.Project, dc model.DeployContext) ([]map[st
 
 // service applies the owned private service and returns its allocated upstream address.
 func (k *K3s) service(ctx context.Context, spec model.Project, version string) (string, error) {
-	manifest := map[string]any{"apiVersion": "v1", "kind": "Service", "metadata": k.metadata(spec.Name, "app"), "spec": map[string]any{"type": "ClusterIP", "selector": map[string]string{"io.hostlier.version": version}, "ports": servicePorts(spec)}}
+	manifest := map[string]any{"apiVersion": "v1", "kind": "Service", "metadata": k.metadata(spec.Name, applicationServiceName(spec)), "spec": map[string]any{"type": "ClusterIP", "selector": map[string]string{"io.hostlier.version": version}, "ports": servicePorts(spec)}}
 	// Do not inspect service allocation before the owned manifest is applied.
 	if e := k.apply(ctx, manifest); e != nil {
 		return "", e
 	}
-	service, e := k.get(ctx, "service", "app", k.namespace(spec.Name))
+	service, e := k.get(ctx, "service", applicationServiceName(spec), k.namespace(spec.Name))
 	// Propagate allocation lookup failures before activating routing.
 	if e != nil {
 		return "", e

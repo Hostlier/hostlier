@@ -113,13 +113,13 @@ func EnvironmentBindings(p Project) map[string]string {
 // HasVolumes detects retained single-writer storage anywhere in a deployment group.
 func HasVolumes(p Project) bool {
 	// Primary storage preserves the original concurrency restriction.
-	if len(p.Volumes) > 0 {
+	if len(p.Volumes) > 0 || len(p.Binds) > 0 {
 		return true
 	}
 	// Each member owns independent storage but scales with its primary.
 	for _, m := range p.Sidecars {
 		// A sidecar writer is as exclusive as a primary writer.
-		if len(m.Volumes) > 0 {
+		if len(m.Volumes) > 0 || len(m.Binds) > 0 {
 			return true
 		}
 	}

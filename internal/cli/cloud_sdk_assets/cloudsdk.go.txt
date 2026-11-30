@@ -191,6 +191,9 @@ func (c *Client) createProject(input CreateOptions) (map[string]any, error) {
 		return nil, err
 	}
 	project["name"] = input.Name
+	if project["kind"] == "cron" && input.Replicas != nil {
+		return nil, errors.New("standalone cron jobs cannot receive replica counts")
+	}
 	if err := setRoutes(project, input.Route, input.Routes); err != nil {
 		return nil, err
 	}
@@ -214,6 +217,7 @@ func (c *Client) createProject(input CreateOptions) (map[string]any, error) {
 	if err := setDatabaseName(project, input.DatabaseName); err != nil {
 		return nil, err
 	}
+	normalizeCronProject(project)
 	return project, nil
 }
 
@@ -469,20 +473,26 @@ func (c *Client) Status(ctx context.Context, name string) (Result, error) {
 // ApplicationStatus is the controller's named application status, including
 // its public route and optional runtime readiness diagnostics.
 type ApplicationStatus struct {
-	Name          string         `json:"name"`
-	URL           string         `json:"url"`
-	Status        string         `json:"status"`
-	Spec          map[string]any `json:"spec"`
-	RuntimeStatus struct {
+	Name                 string         `json:"name"`
+	URL                  string         `json:"url"`
+	Status               string         `json:"status"`
+	Spec                 map[string]any `json:"spec"`
+	CronReconcilePending bool           `json:"cronReconcilePending,omitempty"`
+	RuntimeStatus        struct {
 		Running       *bool `json:"running"`
 		ReadyReplicas *int  `json:"readyReplicas"`
 	} `json:"runtimeStatus"`
 }
 
-// Ready requires a running controller deployment and a public URL. Runtime
-// diagnostics, when provided, must also confirm a running ready replica.
+// Ready recognizes a registered cron schedule or a running public application.
 func (status ApplicationStatus) Ready() bool {
-	if status.Name == "" || status.Status != "running" || status.URL == "" {
+	if status.Name == "" || status.CronReconcilePending {
+		return false
+	}
+	if status.Spec["kind"] == "cron" {
+		return status.Status == "scheduled" || status.Status == "paused"
+	}
+	if status.Status != "running" || status.URL == "" {
 		return false
 	}
 	if status.RuntimeStatus.Running != nil && !*status.RuntimeStatus.Running {
@@ -912,16 +922,17 @@ func (c *Client) locked(directory string, task func() (Result, error)) (Result, 
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return Result{}, err
 	}
-	lock := filepath.Join(directory, ".lock")
-	file, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if errors.Is(err, os.ErrExist) {
-		return Result{}, errors.New("instance is already being changed; inspect its operation before retrying")
-	}
+	unlock, err := lockInstance(filepath.Join(directory, ".sdk.lock"))
 	if err != nil {
 		return Result{}, err
 	}
-	_ = file.Close()
-	defer os.Remove(lock)
+	defer unlock()
+	// An older SDK may still hold its exclusive marker. Never steal that lock.
+	if _, err := os.Stat(filepath.Join(directory, ".lock")); err == nil {
+		return Result{}, errors.New("legacy SDK lock exists; inspect its operation before removing it")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Result{}, err
+	}
 	return task()
 }
 
@@ -1072,6 +1083,7 @@ func matchesPending(want, actual map[string]any, expectedImageDigest string) boo
 	if source, ok := copy["source"].(map[string]any); ok {
 		source["image"] = image
 	}
+	normalizeCronProject(copy)
 	// Plans lower secret:// references to controller secret names. Compare
 	// their canonical bindings without changing the retained create intent.
 	observed, err := clone(actual)
@@ -1305,6 +1317,12 @@ func setCompute(project map[string]any, value Compute) error {
 }
 
 func setRoutes(project map[string]any, primary string, routes map[string]string) error {
+	if project["kind"] == "cron" {
+		if primary != "" || len(routes) != 0 {
+			return errors.New("standalone cron jobs cannot receive routes")
+		}
+		return nil
+	}
 	if endpoints, ok := project["endpoints"].(map[string]any); ok && len(endpoints) > 0 {
 		primaryName, _ := project["primaryEndpoint"].(string)
 		if primaryName == "" {

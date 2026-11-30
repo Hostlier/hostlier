@@ -7,6 +7,10 @@ import (
 
 // workflow reviews retained uncertain steps and authorizes explicit metadata reconciliation.
 func (s *session) workflow() error {
+	// Standalone workflow runs have their own durable execution and history commands.
+	if durableWorkflowCommand(s.sub) {
+		return s.workflowRunCommand()
+	}
 	path := "/v1/workflows/" + url.PathEscape(s.target)
 	// Listing exposes only safe retained step identities.
 	if s.sub == "list" && len(s.parsed.args) == 3 {

@@ -30,6 +30,6 @@ message Event {
   bytes json_data = 3;
 }
 message StatusRequest {}
-// Only planning, approvals, and recovery jobs have watchable receipt routes.
+// Planning, approvals, recovery, and provisioning jobs have watchable receipt routes.
 message JobRequest { string route = 1; string host = 2; }
 message ControllerError { string code = 1; }

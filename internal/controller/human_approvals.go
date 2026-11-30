@@ -130,6 +130,10 @@ func (c *Controller) recordHumanRequest(request humanRequest, actor string) (any
 // humanReview publishes exact deployment plans and redacts private fields for other mutations.
 func (c *Controller) humanReview(request humanRequest, actor string) (json.RawMessage, error) {
 	review := map[string]any{"controller": c.state.Hostname, "method": request.Method, "path": request.Path, "requestedBy": actor, "warning": "This authorizes exactly this request. Review availability, credentials and data-retention consequences."}
+	// Workflow review identifies executable bytes while keeping input values private.
+	if request.Method == "POST" && request.Path == "/v1/workflow-runs" {
+		return c.humanWorkflowReview(request, review)
+	}
 	// Controller updates must show the verified retained release, not caller-supplied prose.
 	if request.Path == "/v1/controller/update/apply" {
 		return c.controllerUpdateReview(request, actor, review)
@@ -281,6 +285,9 @@ func (c *Controller) openHumanRequest(a *HumanApproval) (humanRequest, error) {
 // runHumanRequest invokes the private dispatcher using only the retained request.
 func (c *Controller) runHumanRequest(parent *http.Request, request humanRequest, a *HumanApproval) (any, error) {
 	ctx := context.WithValue(parent.Context(), fleetContext{}, request.Target)
+	if a.JobID != "" {
+		ctx = context.WithValue(ctx, provisioningJobKey{}, a.JobID)
+	}
 	ctx = context.WithValue(ctx, humanExecutionKey{}, a)
 	r, err := http.NewRequestWithContext(ctx, request.Method, request.Path, bytes.NewReader(request.Body))
 	// Request construction errors leave a consumed record for investigation.

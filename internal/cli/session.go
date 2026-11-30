@@ -44,6 +44,7 @@ type arguments struct {
 	commandPath string
 	args        []string
 	flags       map[string]string
+	repeated    map[string][]string
 }
 
 // session owns only the state of one CLI invocation.

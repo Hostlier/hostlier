@@ -7922,7 +7922,7 @@ var require_call_credentials = __commonJS({
           if (isCurrentOauth2Client(googleCredentials)) {
             getHeaders = googleCredentials.getRequestHeaders(options.service_url);
           } else {
-            getHeaders = new Promise((resolve2, reject) => {
+            getHeaders = new Promise((resolve3, reject) => {
               googleCredentials.getRequestMetadata(options.service_url, (err, headers) => {
                 if (err) {
                   reject(err);
@@ -7932,7 +7932,7 @@ var require_call_credentials = __commonJS({
                   reject(new Error("Headers not set by metadata plugin"));
                   return;
                 }
-                resolve2(headers);
+                resolve3(headers);
               });
             });
           }
@@ -7988,10 +7988,10 @@ var require_call_credentials = __commonJS({
         this.metadataGenerator = metadataGenerator;
       }
       generateMetadata(options) {
-        return new Promise((resolve2, reject) => {
+        return new Promise((resolve3, reject) => {
           this.metadataGenerator(options, (err, metadata) => {
             if (metadata !== void 0) {
-              resolve2(metadata);
+              resolve3(metadata);
             } else {
               reject(err);
             }
@@ -8376,14 +8376,14 @@ var require_channel_credentials = __commonJS({
       }
       connect(socket) {
         const tlsConnectOptions = Object.assign({ socket }, this.connectionOptions);
-        return new Promise((resolve2, reject) => {
+        return new Promise((resolve3, reject) => {
           const tlsSocket = (0, tls_1.connect)(tlsConnectOptions, () => {
             var _a;
             if (((_a = this.connectionOptions.rejectUnauthorized) !== null && _a !== void 0 ? _a : true) && !tlsSocket.authorized) {
               reject(tlsSocket.authorizationError);
               return;
             }
-            resolve2({
+            resolve3({
               socket: tlsSocket,
               secure: true
             });
@@ -8502,8 +8502,8 @@ var require_channel_credentials = __commonJS({
         if (this.hasReceivedUpdates()) {
           return Promise.resolve(this.getLatestSecureContext());
         } else {
-          return new Promise((resolve2) => {
-            this.secureContextWatchers.push(resolve2);
+          return new Promise((resolve3) => {
+            this.secureContextWatchers.push(resolve3);
           });
         }
       }
@@ -8536,7 +8536,7 @@ var require_channel_credentials = __commonJS({
         this.callCredentials = callCredentials;
       }
       connect(socket) {
-        return new Promise((resolve2, reject) => {
+        return new Promise((resolve3, reject) => {
           const secureContext = this.parent.getLatestSecureContext();
           if (!secureContext) {
             reject(new Error("Failed to load credentials"));
@@ -8561,7 +8561,7 @@ var require_channel_credentials = __commonJS({
               reject(tlsSocket.authorizationError);
               return;
             }
-            resolve2({
+            resolve3({
               socket: tlsSocket,
               secure: true
             });
@@ -12155,7 +12155,7 @@ var require_aspromise = __commonJS({
       var params = new Array(arguments.length - 1), offset = 0, index = 2, pending = true;
       while (index < arguments.length)
         params[offset++] = arguments[index++];
-      return new Promise(function executor(resolve2, reject) {
+      return new Promise(function executor(resolve3, reject) {
         params[offset] = function callback(err) {
           if (pending) {
             pending = false;
@@ -12165,7 +12165,7 @@ var require_aspromise = __commonJS({
               var params2 = new Array(arguments.length - 1), offset2 = 0;
               while (offset2 < params2.length)
                 params2[offset2++] = arguments[offset2];
-              resolve2.apply(null, params2);
+              resolve3.apply(null, params2);
             }
           }
         };
@@ -12698,12 +12698,12 @@ var require_longbits = __commonJS({
       return util.Long ? new util.Long(this.lo | 0, this.hi | 0, Boolean(unsigned)) : { low: this.lo | 0, high: this.hi | 0, unsigned: Boolean(unsigned) };
     };
     var charCodeAt = String.prototype.charCodeAt;
-    LongBits.fromHash = function fromHash(hash) {
-      if (hash === zeroHash)
+    LongBits.fromHash = function fromHash(hash2) {
+      if (hash2 === zeroHash)
         return zero;
       return new LongBits(
-        (charCodeAt.call(hash, 0) | charCodeAt.call(hash, 1) << 8 | charCodeAt.call(hash, 2) << 16 | charCodeAt.call(hash, 3) << 24) >>> 0,
-        (charCodeAt.call(hash, 4) | charCodeAt.call(hash, 5) << 8 | charCodeAt.call(hash, 6) << 16 | charCodeAt.call(hash, 7) << 24) >>> 0
+        (charCodeAt.call(hash2, 0) | charCodeAt.call(hash2, 1) << 8 | charCodeAt.call(hash2, 2) << 16 | charCodeAt.call(hash2, 3) << 24) >>> 0,
+        (charCodeAt.call(hash2, 4) | charCodeAt.call(hash2, 5) << 8 | charCodeAt.call(hash2, 6) << 16 | charCodeAt.call(hash2, 7) << 24) >>> 0
       );
     };
     LongBits.prototype.toHash = function toHash() {
@@ -13816,8 +13816,8 @@ var require_minimal = __commonJS({
     util.longToHash = function longToHash(value) {
       return value ? util.LongBits.from(value).toHash() : util.LongBits.zeroHash;
     };
-    util.longFromHash = function longFromHash(hash, unsigned) {
-      var bits = util.LongBits.fromHash(hash);
+    util.longFromHash = function longFromHash(hash2, unsigned) {
+      var bits = util.LongBits.fromHash(hash2);
       if (util.Long)
         return util.Long.fromBits(bits.lo, bits.hi, unsigned);
       return bits.toNumber(Boolean(unsigned));
@@ -14656,24 +14656,24 @@ var require_fs = __commonJS({
 var require_fetch = __commonJS({
   "packages/cloud-sdk/node_modules/@protobufjs/fetch/index.js"(exports, module) {
     "use strict";
-    module.exports = fetch;
+    module.exports = fetch2;
     var asPromise = require_aspromise();
     var fs = require_fs();
-    function fetch(filename, options, callback) {
+    function fetch2(filename, options, callback) {
       if (typeof options === "function") {
         callback = options;
         options = {};
       } else if (!options)
         options = {};
       if (!callback)
-        return asPromise(fetch, this, filename, options);
+        return asPromise(fetch2, this, filename, options);
       if (!options.xhr && fs && fs.readFile)
         return fs.readFile(filename, function fetchReadFileCallback(err, contents) {
-          return err && typeof XMLHttpRequest !== "undefined" ? fetch.xhr(filename, options, callback) : err ? callback(err) : callback(null, options.binary ? contents : contents.toString("utf8"));
+          return err && typeof XMLHttpRequest !== "undefined" ? fetch2.xhr(filename, options, callback) : err ? callback(err) : callback(null, options.binary ? contents : contents.toString("utf8"));
         });
-      return fetch.xhr(filename, options, callback);
+      return fetch2.xhr(filename, options, callback);
     }
-    fetch.xhr = function fetch_xhr(filename, options, callback) {
+    fetch2.xhr = function fetch_xhr(filename, options, callback) {
       var xhr = new XMLHttpRequest();
       xhr.onreadystatechange = function fetchOnReadyStateChange() {
         if (xhr.readyState !== 4)
@@ -14707,13 +14707,13 @@ var require_path = __commonJS({
   "packages/cloud-sdk/node_modules/@protobufjs/path/index.js"(exports) {
     "use strict";
     var path = exports;
-    var isAbsolute = (
+    var isAbsolute3 = (
       /**
        * Tests if the specified path is absolute.
        * @param {string} path Path to test
        * @returns {boolean} `true` if path is absolute
        */
-      path.isAbsolute = function isAbsolute2(path2) {
+      path.isAbsolute = function isAbsolute4(path2) {
         return /^(?:\/|\w+:)/.test(path2);
       }
     );
@@ -14725,7 +14725,7 @@ var require_path = __commonJS({
        */
       path.normalize = function normalize2(path2) {
         path2 = path2.replace(/\\/g, "/").replace(/\/{2,}/g, "/");
-        var parts = path2.split("/"), absolute = isAbsolute(path2), prefix = "";
+        var parts = path2.split("/"), absolute = isAbsolute3(path2), prefix = "";
         if (absolute)
           prefix = parts.shift() + "/";
         for (var i = 0; i < parts.length; ) {
@@ -14744,10 +14744,10 @@ var require_path = __commonJS({
         return prefix + parts.join("/");
       }
     );
-    path.resolve = function resolve2(originPath, includePath, alreadyNormalized) {
+    path.resolve = function resolve3(originPath, includePath, alreadyNormalized) {
       if (!alreadyNormalized)
         includePath = normalize(includePath);
-      if (isAbsolute(includePath))
+      if (isAbsolute3(includePath))
         return includePath;
       if (!alreadyNormalized)
         originPath = normalize(originPath);
@@ -15101,7 +15101,7 @@ var require_mapfield = __commonJS({
         keepComments ? this.comment : void 0
       ]);
     };
-    MapField.prototype.resolve = function resolve2() {
+    MapField.prototype.resolve = function resolve3() {
       if (this.resolved)
         return this;
       if (types.mapKey[this.keyType] === void 0)
@@ -15178,7 +15178,7 @@ var require_method = __commonJS({
         this.parsedOptions
       ]);
     };
-    Method.prototype.resolve = function resolve2() {
+    Method.prototype.resolve = function resolve3() {
       if (this.resolved)
         return this;
       this.resolvedRequestType = this.parent.lookupType(this.requestType);
@@ -16207,12 +16207,12 @@ var require_root = __commonJS({
             if (parsed.imports) {
               for (; i2 < parsed.imports.length; ++i2)
                 if (resolved2 = getBundledFileName(parsed.imports[i2]) || self2.resolvePath(filename2, parsed.imports[i2]))
-                  fetch(resolved2, false, depth + 1);
+                  fetch2(resolved2, false, depth + 1);
             }
             if (parsed.weakImports) {
               for (i2 = 0; i2 < parsed.weakImports.length; ++i2)
                 if (resolved2 = getBundledFileName(parsed.weakImports[i2]) || self2.resolvePath(filename2, parsed.weakImports[i2]))
-                  fetch(resolved2, true, depth + 1);
+                  fetch2(resolved2, true, depth + 1);
             }
           }
         } catch (err) {
@@ -16222,7 +16222,7 @@ var require_root = __commonJS({
           finish(null, self2);
         }
       }
-      function fetch(filename2, weak, depth) {
+      function fetch2(filename2, weak, depth) {
         if (depth === void 0)
           depth = 0;
         filename2 = getBundledFileName(filename2) || filename2;
@@ -16276,7 +16276,7 @@ var require_root = __commonJS({
       }
       for (var i = 0, resolved; i < filename.length; ++i)
         if (resolved = self2.resolvePath("", filename[i]))
-          fetch(resolved);
+          fetch2(resolved);
       if (sync) {
         self2.resolveAll();
         return self2;
@@ -16796,7 +16796,7 @@ var require_field = __commonJS({
         keepComments ? this.comment : void 0
       ]);
     };
-    Field.prototype.resolve = function resolve2() {
+    Field.prototype.resolve = function resolve3() {
       if (this.resolved)
         return this;
       if ((this.typeDefault = types.defaults[this.type]) === void 0) {
@@ -17069,7 +17069,7 @@ var require_object = __commonJS({
       this.parent = null;
       this.resolved = false;
     };
-    ReflectionObject.prototype.resolve = function resolve2() {
+    ReflectionObject.prototype.resolve = function resolve3() {
       if (this.resolved)
         return this;
       if (this.root instanceof Root)
@@ -22075,18 +22075,18 @@ var require_compression_filter = __commonJS({
         this.maxRecvMessageLength = maxRecvMessageLength;
       }
       compressMessage(message) {
-        return new Promise((resolve2, reject) => {
+        return new Promise((resolve3, reject) => {
           zlib.deflate(message, (err, output) => {
             if (err) {
               reject(err);
             } else {
-              resolve2(output);
+              resolve3(output);
             }
           });
         });
       }
       decompressMessage(message) {
-        return new Promise((resolve2, reject) => {
+        return new Promise((resolve3, reject) => {
           let totalLength = 0;
           const messageParts = [];
           const decompresser = zlib.createInflate();
@@ -22108,7 +22108,7 @@ var require_compression_filter = __commonJS({
             }
           });
           decompresser.on("end", () => {
-            resolve2(Buffer.concat(messageParts));
+            resolve3(Buffer.concat(messageParts));
           });
           decompresser.write(message);
           decompresser.end();
@@ -22121,18 +22121,18 @@ var require_compression_filter = __commonJS({
         this.maxRecvMessageLength = maxRecvMessageLength;
       }
       compressMessage(message) {
-        return new Promise((resolve2, reject) => {
+        return new Promise((resolve3, reject) => {
           zlib.gzip(message, (err, output) => {
             if (err) {
               reject(err);
             } else {
-              resolve2(output);
+              resolve3(output);
             }
           });
         });
       }
       decompressMessage(message) {
-        return new Promise((resolve2, reject) => {
+        return new Promise((resolve3, reject) => {
           let totalLength = 0;
           const messageParts = [];
           const decompresser = zlib.createGunzip();
@@ -22154,7 +22154,7 @@ var require_compression_filter = __commonJS({
             }
           });
           decompresser.on("end", () => {
-            resolve2(Buffer.concat(messageParts));
+            resolve3(Buffer.concat(messageParts));
           });
           decompresser.write(message);
           decompresser.end();
@@ -23504,7 +23504,7 @@ var require_http_proxy = __commonJS({
       options.headers = headers;
       const proxyAddressString = (0, subchannel_address_1.subchannelAddressToString)(address);
       trace("Using proxy " + proxyAddressString + " to connect to " + options.path);
-      return new Promise((resolve2, reject) => {
+      return new Promise((resolve3, reject) => {
         const request = http.request(options);
         request.once("connect", (res, socket, head) => {
           request.removeAllListeners();
@@ -23515,7 +23515,7 @@ var require_http_proxy = __commonJS({
               socket.unshift(head);
             }
             trace("Successfully established a plaintext connection to " + options.path + " through proxy " + proxyAddressString);
-            resolve2(socket);
+            resolve3(socket);
           } else {
             (0, logging_1.log)(constants_1.LogVerbosity.ERROR, "Failed to connect to " + options.path + " through proxy " + proxyAddressString + " with status " + res.statusCode);
             reject();
@@ -24498,7 +24498,7 @@ var require_transport = __commonJS({
         if (secureConnectResult.socket.closed) {
           return Promise.reject("Connection closed before starting HTTP/2 handshake");
         }
-        return new Promise((resolve2, reject) => {
+        return new Promise((resolve3, reject) => {
           var _a, _b, _c, _d, _e, _f, _g, _h;
           let remoteName = null;
           let realTarget = this.channelTarget;
@@ -24569,7 +24569,7 @@ var require_transport = __commonJS({
             session.removeAllListeners();
             secureConnectResult.socket.removeListener("close", closeHandler);
             secureConnectResult.socket.removeListener("error", errorHandler);
-            resolve2(new Http2Transport(session, address, options, remoteName));
+            resolve3(new Http2Transport(session, address, options, remoteName));
             this.session = null;
           });
           session.once("close", closeHandler);
@@ -24583,7 +24583,7 @@ var require_transport = __commonJS({
           if (proxiedSocket) {
             return proxiedSocket;
           } else {
-            return new Promise((resolve2, reject) => {
+            return new Promise((resolve3, reject) => {
               const closeCallback = () => {
                 reject(new Error("Socket closed"));
               };
@@ -24593,7 +24593,7 @@ var require_transport = __commonJS({
               const socket = net.connect(address, () => {
                 socket.removeListener("close", closeCallback);
                 socket.removeListener("error", errorCallback);
-                resolve2(socket);
+                resolve3(socket);
               });
               socket.once("close", closeCallback);
               socket.once("error", errorCallback);
@@ -28034,7 +28034,7 @@ var require_server_interceptors = __commonJS({
           } else {
             decompresser = zlib.createGunzip();
           }
-          return new Promise((resolve2, reject) => {
+          return new Promise((resolve3, reject) => {
             let totalLength = 0;
             const messageParts = [];
             decompresser.on("error", (error) => {
@@ -28055,7 +28055,7 @@ var require_server_interceptors = __commonJS({
               }
             });
             decompresser.on("end", () => {
-              resolve2(Buffer.concat(messageParts));
+              resolve3(Buffer.concat(messageParts));
             });
             decompresser.write(messageContents);
             decompresser.end();
@@ -28666,10 +28666,10 @@ var require_server = __commonJS({
         bindOneAddress(address, boundPortObject) {
           this.trace("Attempting to bind " + (0, subchannel_address_1.subchannelAddressToString)(address));
           const http2Server = this.createHttp2Server(boundPortObject.credentials);
-          return new Promise((resolve2, reject) => {
+          return new Promise((resolve3, reject) => {
             const onError = (err) => {
               this.trace("Failed to bind " + (0, subchannel_address_1.subchannelAddressToString)(address) + " with error " + err.message);
-              resolve2({
+              resolve3({
                 port: "port" in address ? address.port : 1,
                 error: err.message
               });
@@ -28697,7 +28697,7 @@ var require_server = __commonJS({
               });
               boundPortObject.listeningServers.add(http2Server);
               this.trace("Successfully bound " + (0, subchannel_address_1.subchannelAddressToString)(boundSubchannelAddress));
-              resolve2({
+              resolve3({
                 port: "port" in boundSubchannelAddress ? boundSubchannelAddress.port : 1
               });
               http2Server.removeListener("error", onError);
@@ -28750,7 +28750,7 @@ var require_server = __commonJS({
           }
         }
         resolvePort(port) {
-          return new Promise((resolve2, reject) => {
+          return new Promise((resolve3, reject) => {
             let seenResolution = false;
             const resolverListener = (endpointList, attributes, serviceConfig, resolutionNote) => {
               if (seenResolution) {
@@ -28766,7 +28766,7 @@ var require_server = __commonJS({
                 reject(new Error(`No addresses resolved for port ${port}`));
                 return true;
               }
-              resolve2(addressList);
+              resolve3(addressList);
               return true;
             };
             const resolver = (0, resolver_1.createResolver)(port, resolverListener, this.options);
@@ -31969,17 +31969,17 @@ var require_src3 = __commonJS({
 });
 
 // packages/cloud-sdk/index.js
-var import_yaml2 = __toESM(require_dist(), 1);
-import { createHash as createHash2 } from "node:crypto";
-import { mkdir, open, readFile as readFile2, rename, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+var import_yaml3 = __toESM(require_dist(), 1);
+import { createHash as createHash4 } from "node:crypto";
+import { mkdir as mkdir2, open as open3, readFile as readFile3, rename, rm as rm2, writeFile } from "node:fs/promises";
+import { join as join2, resolve as resolve2 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 // packages/cloud-sdk/controller.js
 var import_yaml = __toESM(require_dist(), 1);
 import { createHash, createPrivateKey, createPublicKey, randomBytes, sign, timingSafeEqual } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
-import { basename } from "node:path";
+import { lstat, readFile, stat } from "node:fs/promises";
+import { basename, isAbsolute } from "node:path";
 
 // packages/cloud-sdk/grpc.js
 var import_grpc_js = __toESM(require_src3(), 1);
@@ -31993,19 +31993,17 @@ function interruptedStream(status) {
   if (status.code !== import_grpc_js.default.status.INTERNAL) return false;
   return status.details === "Received RST_STREAM with code 0 (Call ended without gRPC status)" || status.details === "Received RST_STREAM with code 2 (Internal server error)";
 }
-function controllerRPC(origin) {
-  const url = new URL(origin);
-  const channel = new Controller(
-    "dns:///" + url.hostname + ":" + (url.port || (url.protocol === "https:" ? "443" : "80")),
-    url.protocol === "https:" ? import_grpc_js.default.credentials.createSsl() : import_grpc_js.default.credentials.createInsecure(),
-    {
-      "grpc.max_receive_message_length": maxBytes + 1024,
-      "grpc.enable_retries": 0,
-      "grpc.enable_http_proxy": 0,
-      "grpc.keepalive_time_ms": 3e4,
-      "grpc.keepalive_timeout_ms": 1e4
-    }
-  );
+function controllerRPC(origin, socketPath) {
+  const url = socketPath ? void 0 : new URL(origin);
+  const tls = url?.protocol === "https:";
+  const target = socketPath ? "unix:" + socketPath : "dns:///" + url.hostname + ":" + (url.port || (tls ? "443" : "80"));
+  const channel = new Controller(target, tls ? import_grpc_js.default.credentials.createSsl() : import_grpc_js.default.credentials.createInsecure(), {
+    "grpc.max_receive_message_length": maxBytes + 1024,
+    "grpc.enable_retries": 0,
+    "grpc.enable_http_proxy": 0,
+    "grpc.keepalive_time_ms": 3e4,
+    "grpc.keepalive_timeout_ms": 1e4
+  });
   function metadata(headers) {
     const result = new import_grpc_js.default.Metadata();
     for (const [name, value] of Object.entries(headers)) result.set(name, value);
@@ -32021,12 +32019,12 @@ function controllerRPC(origin) {
   }
   async function command(method, route, jsonBody, headers, signal) {
     signal?.throwIfAborted();
-    const reply = await new Promise((resolve2, reject) => {
+    const reply = await new Promise((resolve3, reject) => {
       const call = channel.command({ method, route, jsonBody }, metadata(headers), { deadline: Date.now() + 3e4 }, (error, result) => {
         signal?.removeEventListener("abort", abort);
         if (signal?.aborted) reject(signal.reason);
         else if (error) reject(failure(error));
-        else resolve2(result);
+        else resolve3(result);
       });
       const abort = () => call.cancel();
       signal?.addEventListener("abort", abort, { once: true });
@@ -32072,15 +32070,27 @@ function controllerRPC(origin) {
       backoff = Math.min(2e3, backoff * 2);
     }
   }
-  return { command, watch };
+  return { command, watch, close: () => channel.close() };
 }
 
 // packages/cloud-sdk/controller.js
 var keyPrefix = Buffer.from("302e020100300506032b657004220420", "hex");
 var storedSecretName = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/;
 var environmentName = /^[A-Za-z_][A-Za-z0-9_]*$/;
+var cronName = /^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+var cronRunId = /^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$/;
 function requestId() {
   return randomBytes(16).toString("hex");
+}
+function cronPath(name) {
+  const parts = typeof name === "string" ? name.split("/") : [];
+  if (parts.length < 1 || parts.length > 2 || parts.some((part) => !cronName.test(part))) throw new Error("Use a cron name or SERVICE/JOB");
+  return `/v1/apps/${parts[0]}/cron` + (parts.length === 2 ? `/jobs/${parts[1]}` : "");
+}
+function cronLogPath(path, run, tail) {
+  if (typeof run !== "string" || !cronRunId.test(run)) throw new Error("Invalid Hostlier cron run ID");
+  if (tail !== void 0 && (!Number.isInteger(tail) || tail < 0 || tail > 1e4)) throw new Error("Cron log tail must be an integer from 0 to 10000");
+  return `${path}/runs/${run}/logs` + (tail === void 0 ? "" : `?tail=${tail}`);
 }
 function lowerStoredReferences(project, allowNormalized) {
   if (project.secrets !== void 0) {
@@ -32104,14 +32114,14 @@ function lowerStoredReferences(project, allowNormalized) {
   return project;
 }
 function pause(signal) {
-  return new Promise((resolve2, reject) => {
+  return new Promise((resolve3, reject) => {
     if (signal?.aborted) {
       reject(signal.reason);
       return;
     }
     const done = () => {
       signal?.removeEventListener("abort", aborted);
-      resolve2();
+      resolve3();
     };
     const aborted = () => {
       clearTimeout(timer);
@@ -32148,21 +32158,29 @@ function controllerOrigin(value, allowInsecureLocalhost) {
   if (url.protocol !== "https:" && !(allowInsecureLocalhost && local) || url.username || url.password || url.search || url.hash || url.pathname !== "/" || !url.hostname) throw new Error("Hostlier controller requires an HTTPS origin");
   return url.origin;
 }
-async function controllerRunner({ credentialFile, allowInsecureLocalhost = false }) {
-  if (typeof credentialFile !== "string" || !credentialFile) throw new Error("credentialFile is required for direct Hostlier access");
-  const info = await stat(credentialFile);
-  if (!info.isFile() || info.mode & 63) throw new Error("Hostlier credential file must be private (mode 0600)");
-  let settings;
-  try {
-    settings = JSON.parse(await readFile(credentialFile, "utf8"));
-  } catch (cause) {
-    throw new Error("Invalid Hostlier credential file", { cause });
+async function controllerConnection({ credentialFile, socketPath, allowInsecureLocalhost = false }) {
+  let origin, device;
+  if (socketPath) {
+    if (credentialFile || !isAbsolute(socketPath)) throw new Error("Use an absolute controller socket path or a credential file");
+    const info = await lstat(socketPath);
+    if (!info.isSocket() || info.mode & 63) throw new Error("Hostlier controller socket must be private");
+  } else {
+    if (typeof credentialFile !== "string" || !credentialFile) throw new Error("credentialFile is required for direct Hostlier access");
+    const info = await stat(credentialFile);
+    if (!info.isFile() || info.mode & 63) throw new Error("Hostlier credential file must be private (mode 0600)");
+    let settings;
+    try {
+      settings = JSON.parse(await readFile(credentialFile, "utf8"));
+    } catch (cause) {
+      throw new Error("Invalid Hostlier credential file", { cause });
+    }
+    origin = controllerOrigin(settings.controllerUrl, allowInsecureLocalhost);
+    device = credential(settings.credential);
   }
-  const origin = controllerOrigin(settings.controllerUrl, allowInsecureLocalhost);
-  const device = credential(settings.credential);
-  const rpc = controllerRPC(origin);
+  const rpc = controllerRPC(origin, socketPath);
   async function auth(method, path, bytes, signal) {
     const headers = {};
+    if (socketPath) return headers;
     const session = await rpc.command("GET", "/v1/email/session", Buffer.alloc(0), {}, signal);
     if (typeof session.epoch !== "string" || !/^[a-f0-9]{64}$/i.test(session.epoch)) throw new Error("Invalid Hostlier device session");
     const time = String(Math.floor(Date.now() / 1e3));
@@ -32184,6 +32202,7 @@ async function controllerRunner({ credentialFile, allowInsecureLocalhost = false
     return rpc.watch(kind, id, path, () => auth("GET", path, Buffer.alloc(0), signal), signal);
   }
   async function approved(method, path, body, signal) {
+    if (socketPath) return commandJSON(method, path, body, signal);
     let approval = await commandJSON("POST", "/v1/approvals", { method, path, body }, signal);
     if (typeof approval.id !== "string" || !approval.id) throw new Error("Hostlier returned no approval ID");
     const approvalId = approval.id;
@@ -32205,6 +32224,10 @@ async function controllerRunner({ credentialFile, allowInsecureLocalhost = false
     error.operationId = id;
     throw error;
   }
+  return { origin, commandJSON, approved, waitOperation, watch, close: rpc.close };
+}
+async function controllerRunner(options) {
+  const { commandJSON, approved, waitOperation, watch } = await controllerConnection(options);
   async function reviewedPlan(body, signal) {
     if (!body.spec?.workflow) return commandJSON("POST", "/v1/plans", body, signal);
     const request = { requestId: requestId(), request: body };
@@ -32240,7 +32263,7 @@ async function controllerRunner({ credentialFile, allowInsecureLocalhost = false
       try {
         review = await reviewedPlan(body, signal);
       } catch (error) {
-        if (["INVALID_CONFIG", "IMAGE_RESOLUTION", "REGISTRY_CREDENTIALS"].includes(error.code)) error.beforeApply = true;
+        if (["INVALID_CONFIG", "IMAGE_RESOLUTION", "REGISTRY_CREDENTIALS", "CONTROLLER_MODE"].includes(error.code)) error.beforeApply = true;
         throw error;
       }
       if (typeof review.id !== "string" || typeof review.fingerprint !== "string") throw new Error("Hostlier returned an incomplete deployment plan");
@@ -32287,6 +32310,28 @@ async function controllerRunner({ credentialFile, allowInsecureLocalhost = false
       result = await commandJSON("GET", path, void 0, signal);
     } else if (command === "operation") {
       result = await commandJSON("GET", `/v1/operations/${encodeURIComponent(target)}`, void 0, signal);
+    } else if (command === "cron") {
+      const path = cronPath(args[2]);
+      if (target === "status" || target === "history" || target === "logs") {
+        const tail = args.includes("--tail") ? Number(args[args.indexOf("--tail") + 1]) : void 0;
+        const route = target === "logs" ? cronLogPath(path, args[3], tail) : path + (target === "history" ? "/runs" : "");
+        result = await commandJSON("GET", route, void 0, signal);
+      } else {
+        const action = target === "run-now" ? "run" : target;
+        if (!["pause", "resume", "run", "delete"].includes(action)) throw new Error("Invalid Hostlier cron action");
+        const status = await commandJSON("GET", path, void 0, signal);
+        if (typeof status.revision !== "string" || !status.revision) throw new Error("Hostlier returned no cron revision");
+        const receipt = await approved("POST", path + "/action", { action, revision: status.revision }, signal);
+        let operation;
+        try {
+          operation = await waitOperation(receipt.operationId, signal);
+        } catch (cause) {
+          if (!receipt.operationId || cause?.operationId) throw cause;
+          throw Object.assign(new Error(`Cannot observe Hostlier operation ${receipt.operationId}`, { cause }), { operationId: receipt.operationId, code: cause?.code });
+        }
+        if (action === "run" && (typeof operation.runId !== "string" || !operation.runId)) throw Object.assign(new Error("Hostlier returned no cron run ID"), { operationId: receipt.operationId });
+        result = { operationId: receipt.operationId, ...operation.runId ? { runId: operation.runId } : {} };
+      }
     } else if (command === "delete") {
       if (!args.includes("--purge")) throw new Error("Cloud SDK only supports permanent deletion");
       const receipt = await approved("POST", `/v1/apps/${encodeURIComponent(target)}/action`, { action: "delete", purge: true }, signal);
@@ -32309,6 +32354,344 @@ async function controllerRunner({ credentialFile, allowInsecureLocalhost = false
   };
 }
 
+// packages/cloud-sdk/memory.js
+import { createHash as createHash2, createHmac } from "node:crypto";
+import { open } from "node:fs/promises";
+var exportName = "[a-z][a-z0-9-]{0,62}";
+var davPath = new RegExp(`^/memory/webdav/${exportName}/${exportName}/$`);
+var s3Path = new RegExp(`^/memory/s3/${exportName}$`);
+var bucketName = new RegExp(`^${exportName}$`);
+var hash = (value) => createHash2("sha256").update(value).digest("hex");
+var emptyPayload = hash("");
+function keyPart(value) {
+  return encodeURIComponent(value).replace(/[!'()*]/g, (char) => "%" + char.charCodeAt(0).toString(16).toUpperCase());
+}
+function memoryFilePath(file) {
+  const parts = typeof file === "string" ? file.split("/") : [];
+  if (!parts.length || parts.some((part) => !part || part === "." || part === ".." || /[\\\0]/.test(part))) throw new Error("Use a file path relative to the memory export");
+  return parts.map(keyPart).join("/");
+}
+function s3ReadHeaders(url, key, secret) {
+  const timestamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:-]|\.\d{3}/g, "");
+  const date = timestamp.slice(0, 8);
+  const scope = `${date}/us-east-1/s3/aws4_request`;
+  const headers = "host;x-amz-content-sha256;x-amz-date";
+  const canonical = ["GET", url.pathname, "", `host:${url.host}
+x-amz-content-sha256:${emptyPayload}
+x-amz-date:${timestamp}
+`, headers, emptyPayload].join("\n");
+  const signingKey = [date, "us-east-1", "s3", "aws4_request"].reduce((key2, part) => createHmac("sha256", key2).update(part).digest(), Buffer.from("AWS4" + secret));
+  const signature = createHmac("sha256", signingKey).update(["AWS4-HMAC-SHA256", timestamp, scope, hash(canonical)].join("\n")).digest("hex");
+  return {
+    authorization: `AWS4-HMAC-SHA256 Credential=${key}/${scope}, SignedHeaders=${headers}, Signature=${signature}`,
+    "x-amz-content-sha256": emptyPayload,
+    "x-amz-date": timestamp
+  };
+}
+async function openHostlierMemory({ grantFile, controllerUrl, protocol = "webdav", allowInsecureLocalhost = false } = {}) {
+  const file = await open(grantFile, "r");
+  let grant;
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.mode & 63 || info.size > 8192) throw new Error("Hostlier memory grant must be a private regular file");
+    try {
+      grant = JSON.parse(await file.readFile("utf8"));
+    } catch {
+      throw new Error("Invalid Hostlier memory grant");
+    }
+  } finally {
+    await file.close();
+  }
+  if (!grant || typeof grant !== "object") throw new Error("Invalid Hostlier memory grant");
+  const origin = controllerOrigin(grant.controller ?? controllerUrl, allowInsecureLocalhost);
+  if (controllerUrl !== void 0 && controllerOrigin(controllerUrl, allowInsecureLocalhost) !== origin) throw new Error("Memory grant belongs to another controller");
+  let base, headers;
+  if (protocol === "webdav") {
+    if (typeof grant.webdavPath !== "string" || !davPath.test(grant.webdavPath) || !/^[a-zA-Z0-9_-]+$/.test(grant.username ?? "") || typeof grant.password !== "string" || !grant.password) throw new Error("Invalid Hostlier WebDAV grant");
+    base = grant.webdavPath;
+    const authorization = "Basic " + Buffer.from(grant.username + ":" + grant.password).toString("base64");
+    headers = () => ({ authorization });
+  } else if (protocol === "s3") {
+    if (typeof grant.s3EndpointPath !== "string" || !s3Path.test(grant.s3EndpointPath) || typeof grant.bucket !== "string" || !bucketName.test(grant.bucket) || grant.region !== "us-east-1" || !/^[a-zA-Z0-9_-]+$/.test(grant.accessKeyId ?? "") || typeof grant.secretAccessKey !== "string" || !grant.secretAccessKey) throw new Error("Invalid Hostlier S3 grant");
+    base = `${grant.s3EndpointPath}/${grant.bucket}/`;
+    headers = (url) => s3ReadHeaders(url, grant.accessKeyId, grant.secretAccessKey);
+  } else {
+    throw new Error("Memory protocol must be webdav or s3");
+  }
+  async function readResponse(path, signal) {
+    const url = new URL(origin + base + memoryFilePath(path));
+    const response = await fetch(url, { headers: headers(url), redirect: "manual", signal });
+    if (response.status !== 200) {
+      await response.body?.cancel().catch(() => {
+      });
+      throw Object.assign(new Error(`Hostlier memory read failed (HTTP ${response.status})`), { status: response.status });
+    }
+    return response;
+  }
+  return {
+    async openFile(path, { signal } = {}) {
+      return (await readResponse(path, signal)).body;
+    },
+    async readFile(path, { signal } = {}) {
+      return Buffer.from(await (await readResponse(path, signal)).arrayBuffer());
+    }
+  };
+}
+
+// packages/cloud-sdk/memory-control.js
+var import_yaml2 = __toESM(require_dist(), 1);
+import { spawn } from "node:child_process";
+import { createHash as createHash3, randomBytes as randomBytes2 } from "node:crypto";
+import { link, lstat as lstat2, mkdir, open as open2, readFile as readFile2, readdir, rm } from "node:fs/promises";
+import { dirname, isAbsolute as isAbsolute2, join, posix, resolve } from "node:path";
+import { createInterface } from "node:readline";
+var memoryName = /^[a-z][a-z0-9-]{0,62}$/;
+var receiptId = /^[a-zA-Z0-9_-]{1,128}$/;
+var plain = (value) => value !== null && typeof value === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(value));
+var only = (value, keys) => plain(value) && Object.keys(value).every((key) => keys.includes(key));
+var named = (value) => typeof value === "string" && memoryName.test(value);
+function validateMemoryProject(project) {
+  if (!only(project, ["version", "kind", "name", "exports"]) || project.version !== 3 || project.kind !== "memory" || !named(project.name) || !plain(project.exports)) throw new Error("Memory projects require version 3, kind memory, a name and exports");
+  const exports = Object.entries(project.exports);
+  if (!exports.length || exports.length > 32) throw new Error("Memory projects require 1 to 32 exports");
+  for (const [name, spec] of exports) {
+    if (!named(name) || !only(spec, ["path", "protocols", "readOnly"]) || typeof spec.path !== "string" || Buffer.byteLength(spec.path) > 4096 || !spec.path.startsWith("/") || spec.path === "/" || spec.path.endsWith("/") || posix.normalize(spec.path) !== spec.path || /[\\\0\r\n]/.test(spec.path)) throw new Error("Memory exports require a name and a canonical absolute host path other than /");
+    if (!Array.isArray(spec.protocols) || !spec.protocols.length || new Set(spec.protocols).size !== spec.protocols.length || spec.protocols.some((protocol) => protocol !== "webdav" && protocol !== "s3")) throw new Error("Memory export protocols must be unique: webdav and/or s3");
+    if (spec.readOnly !== void 0 && typeof spec.readOnly !== "boolean") throw new Error("Memory export readOnly must be a boolean");
+  }
+  return project;
+}
+async function readMemoryProject(file) {
+  const raw = await readFile2(file);
+  if (raw.length > 1024 * 1024) throw new Error("Memory project exceeds 1 MiB");
+  const document = import_yaml2.default.parseDocument(raw.toString("utf8"), { uniqueKeys: true, strict: true });
+  if (document.errors.length || document.warnings.length) throw new Error("Invalid memory project YAML");
+  return validateMemoryProject(document.toJS({ maxAliasCount: 0 }));
+}
+function memoryAppPath(name) {
+  if (!named(name)) throw new Error("Invalid Hostlier memory deployment name");
+  return "/v1/apps/" + name;
+}
+function grantPath(name) {
+  memoryAppPath(name);
+  return "/v1/memory/" + name + "/grants";
+}
+async function openHostlierMemoryController(options = {}) {
+  const api = await controllerConnection(options);
+  let origin = api.origin;
+  try {
+    if (options.controllerUrl) {
+      const explicit = controllerOrigin(options.controllerUrl, options.allowInsecureLocalhost);
+      if (origin && origin !== explicit) throw new Error("Memory credential belongs to another controller");
+      origin = explicit;
+    }
+    if ((await api.commandJSON("GET", "/v1/memory", void 0, options.signal)).mode !== "memory") throw new Error("This SDK client requires a memory controller");
+  } catch (error) {
+    api.close();
+    throw error;
+  }
+  async function apply(plan2, { signal } = {}) {
+    if (typeof plan2?.id !== "string" || !receiptId.test(plan2.id) || typeof plan2.fingerprint !== "string" || !plan2.fingerprint || plan2.spec?.kind !== "memory") throw new Error("Expected a reviewed memory plan");
+    const requestId2 = createHash3("sha256").update("memory-apply:" + plan2.id).digest("hex").slice(0, 32);
+    return change("/v1/plans/" + plan2.id + "/apply", { approved: true, fingerprint: plan2.fingerprint, requestId: requestId2 }, signal);
+  }
+  async function change(path, body, signal) {
+    const receipt = await api.approved("POST", path, body, signal);
+    try {
+      return await api.waitOperation(receipt.operationId, signal);
+    } catch (cause) {
+      if (!receipt.operationId || cause?.operationId) throw cause;
+      throw Object.assign(new Error("Could not observe the accepted memory operation", { cause }), { operationId: receipt.operationId });
+    }
+  }
+  async function plan(project, { signal } = {}) {
+    const spec = typeof project === "string" ? await readMemoryProject(project) : validateMemoryProject(project);
+    return api.commandJSON("POST", "/v1/plans", { spec }, signal);
+  }
+  async function status(name, { signal } = {}) {
+    const app = await api.commandJSON("GET", memoryAppPath(name), void 0, signal);
+    if (app?.spec?.kind !== "memory" || app.name !== name) throw new Error("Hostlier returned an invalid memory deployment");
+    return app;
+  }
+  async function lifecycle(action, name, { signal } = {}) {
+    await status(name, { signal });
+    return change(memoryAppPath(name) + "/action", { action }, signal);
+  }
+  return {
+    close: api.close,
+    plan,
+    apply,
+    async deploy(project, options2) {
+      return apply(await plan(project, options2), options2);
+    },
+    async list({ signal } = {}) {
+      const { applications } = await api.commandJSON("GET", "/v1/apps", void 0, signal);
+      if (!Array.isArray(applications) || applications.some((app) => app.spec?.kind !== "memory")) throw new Error("Hostlier returned an invalid memory inventory");
+      return applications;
+    },
+    status,
+    async operation(id, { signal } = {}) {
+      if (typeof id !== "string" || !receiptId.test(id)) throw new Error("Invalid Hostlier operation ID");
+      return api.commandJSON("GET", "/v1/operations/" + id, void 0, signal);
+    },
+    stop(name, options2) {
+      return lifecycle("stop", name, options2);
+    },
+    start(name, options2) {
+      return lifecycle("start", name, options2);
+    },
+    restart(name, options2) {
+      return lifecycle("restart", name, options2);
+    },
+    delete(name, options2) {
+      return lifecycle("delete", name, options2);
+    },
+    async grants(name, { signal } = {}) {
+      return (await api.commandJSON("GET", grantPath(name), void 0, signal)).grants;
+    },
+    async grant(name, exportName2, { output, readOnly = true, durationSeconds = 86400, signal } = {}) {
+      const path = grantPath(name);
+      if (!named(exportName2) || typeof output !== "string" || !output || typeof readOnly !== "boolean" || !Number.isInteger(durationSeconds) || durationSeconds < 60 || durationSeconds > 2592e3) throw new Error("Grant requires an export, an output file, and durationSeconds from 60 to 2592000");
+      const credentialsFile = resolve(output);
+      const file = await open2(credentialsFile, "wx", 384);
+      let grant, saved = false;
+      try {
+        grant = await api.approved("POST", path, { export: exportName2, readOnly, durationSeconds }, signal);
+        if (typeof grant?.accessKeyId !== "string" || !receiptId.test(grant.accessKeyId) || !grant.password || !grant.secretAccessKey) throw new Error("Hostlier returned an incomplete memory grant");
+        await file.writeFile(JSON.stringify({ ...grant, ...origin && { controller: origin } }) + "\n");
+        await file.sync();
+        saved = true;
+        return { id: grant.accessKeyId, credentialsFile, readOnly: grant.readOnly, expiresAt: grant.expiresAt };
+      } catch (cause) {
+        if (!grant?.accessKeyId) throw cause;
+        throw Object.assign(new Error("Could not save the issued memory grant", { cause }), { grantId: grant.accessKeyId });
+      } finally {
+        try {
+          await file.close();
+        } finally {
+          if (!saved) await rm(credentialsFile, { force: true });
+        }
+      }
+    },
+    async revoke(name, id, { signal } = {}) {
+      if (typeof id !== "string" || !receiptId.test(id)) throw new Error("Invalid Hostlier grant ID");
+      await api.approved("DELETE", grantPath(name) + "/" + id, {}, signal);
+    },
+    async mount(name, exportName2, directory, { signal } = {}) {
+      if (!origin || !origin.startsWith("https://")) throw new Error("Native memory mounting requires the controller HTTPS origin");
+      if (!named(exportName2) || typeof directory !== "string" || !directory) throw new Error("Mount requires an export and a mountpoint");
+      const app = await status(name, { signal });
+      if (!app.spec.exports[exportName2]?.protocols?.includes("webdav")) throw new Error("This memory export does not enable WebDAV");
+      const mountpoint = resolve(directory);
+      if (!(await lstat2(mountpoint)).isDirectory() || (await readdir(mountpoint)).length) throw new Error("Mountpoint must be an existing empty directory");
+      const url = `${origin}/memory/webdav/${name}/${exportName2}/`;
+      const binary = process.platform === "darwin" ? "/sbin/mount_webdav" : "mount";
+      if (!["darwin", "linux"].includes(process.platform)) throw new Error("Native mounting requires macOS or Linux");
+      const args = process.platform === "darwin" ? ["-i", "-s", url, mountpoint] : ["-t", "davfs", url, mountpoint];
+      const result = await childResult(spawn(binary, args, { stdio: "inherit", signal }));
+      if (result.error || result.code !== 0) throw new Error("Native WebDAV mount failed", { cause: result.error });
+      return { mountpoint, url };
+    }
+  };
+}
+function childResult(child) {
+  return new Promise((resolve3) => {
+    child.once("error", (error) => resolve3({ error }));
+    child.once("close", (code, signal) => resolve3({ code, signal }));
+  });
+}
+async function startHostlierMemory(options = {}) {
+  const { memoryRoot, stateDirectory, hostname, port = 7465, controllerBinary = "hostlier-controller", startupTimeoutMs = 3e4, signal } = options;
+  signal?.throwIfAborted();
+  if (!["darwin", "linux"].includes(process.platform)) throw new Error("Memory controllers require macOS or Linux");
+  if (typeof memoryRoot !== "string" || !isAbsolute2(memoryRoot) || typeof stateDirectory !== "string" || !isAbsolute2(stateDirectory) || typeof hostname !== "string" || !hostname || !Number.isInteger(port) || port < 1 || port > 65535 || !Number.isSafeInteger(startupTimeoutMs) || startupTimeoutMs < 1) throw new Error("Supply absolute memoryRoot and stateDirectory paths, a hostname, and a valid port and startup timeout");
+  const socketPath = options.socketPath ?? join(stateDirectory, "controller.sock");
+  const configPath = options.configPath ?? join(stateDirectory, "config.yaml");
+  if (!isAbsolute2(socketPath) || !isAbsolute2(configPath)) throw new Error("Memory config and socket paths must be absolute");
+  if (resolve(stateDirectory) !== stateDirectory || !(await lstat2(memoryRoot)).isDirectory()) throw new Error("Use a canonical state path and an existing memory root directory");
+  for (let directory = stateDirectory; dirname(directory) !== directory; directory = dirname(directory)) {
+    const info = await lstat2(directory).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (info && !info.isDirectory()) throw new Error("Memory controller state must use directories without symlinks");
+  }
+  await mkdir(stateDirectory, { recursive: true, mode: 448 });
+  if (!options.configPath) {
+    const candidate = join(dirname(configPath), ".memory-config-" + randomBytes2(12).toString("hex"));
+    const file = await open2(candidate, "wx", 384);
+    try {
+      try {
+        await file.writeFile(JSON.stringify({ version: 1, domains: [hostname] }) + "\n");
+      } finally {
+        await file.close();
+      }
+      try {
+        await link(candidate, configPath);
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error;
+        if (!(await lstat2(configPath)).isFile()) throw new Error("Memory controller config must be a regular file");
+      }
+    } finally {
+      await rm(candidate, { force: true });
+    }
+  }
+  const args = ["run", "--mode", "memory", "--memory-root", memoryRoot, "--state-dir", stateDirectory, "--config", configPath, "--hostname", hostname, "--host", "127.0.0.1", "--port", String(port), "--socket", socketPath];
+  const child = spawn(controllerBinary, args, { stdio: ["ignore", "pipe", "inherit"] });
+  const done = childResult(child);
+  const stop = async () => {
+    child.kill("SIGTERM");
+    const escalation = setTimeout(() => child.kill("SIGKILL"), 25e3);
+    try {
+      await done;
+    } finally {
+      clearTimeout(escalation);
+    }
+  };
+  const abort = () => {
+    void stop();
+  };
+  signal?.addEventListener("abort", abort, { once: true });
+  if (signal?.aborted) abort();
+  void done.then(() => signal?.removeEventListener("abort", abort));
+  const lines = createInterface({ input: child.stdout });
+  let timer;
+  try {
+    await Promise.race([
+      new Promise((resolve3, reject) => lines.once("line", (line) => {
+        try {
+          if (JSON.parse(line).running !== true) throw new Error("Memory controller did not report readiness");
+          resolve3();
+        } catch (error) {
+          reject(error);
+        }
+      })),
+      done.then((result) => {
+        throw new Error("Memory controller exited before readiness", { cause: result.error });
+      }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Memory controller startup timed out")), startupTimeoutMs);
+      })
+    ]);
+    signal?.throwIfAborted();
+  } catch (error) {
+    await stop();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    lines.close();
+    child.stdout.resume();
+  }
+  return {
+    socketPath,
+    port,
+    stop,
+    async wait() {
+      const result = await done;
+      if (result.error || result.code !== 0) throw new Error("Memory controller exited unsuccessfully", { cause: result.error });
+    }
+  };
+}
+
 // packages/cloud-sdk/index.js
 var namePattern = /^[a-z][a-z0-9-]{0,62}$/;
 var postgresDatabasePattern = /^[a-z][a-z0-9_]{0,47}$/;
@@ -32320,7 +32703,7 @@ function identifier(value) {
 }
 function parseProject(source) {
   if (Buffer.byteLength(source) > sizeLimit) throw new Error("Bundle exceeds Hostlier\u2019s 1 MiB configuration limit");
-  const document = import_yaml2.default.parseDocument(source, { uniqueKeys: true, strict: true });
+  const document = import_yaml3.default.parseDocument(source, { uniqueKeys: true, strict: true });
   if (document.errors.length || document.warnings.length) throw new Error("Invalid bundled .hostlier YAML");
   const project = document.toJS({ maxAliasCount: 0 });
   if (!project || typeof project !== "object" || Array.isArray(project)) throw new Error("Bundle must contain one project mapping");
@@ -32373,9 +32756,23 @@ function volumeBytes(value) {
   return bytes <= 9223372036854775807n ? bytes : void 0;
 }
 function render(project) {
-  const source = import_yaml2.default.stringify(project);
+  const source = import_yaml3.default.stringify(project);
   if (Buffer.byteLength(source) > sizeLimit) throw new Error("Rendered project exceeds Hostlier\u2019s configuration limit");
   return source;
+}
+function normalizeCron(project) {
+  const normalize = (schedule) => {
+    if (typeof schedule?.schedule !== "string") return;
+    schedule.schedule = schedule.schedule.trim();
+    if (!schedule.timeZone) schedule.timeZone = "Etc/UTC";
+    if (Array.isArray(schedule.args) && schedule.args.length === 0) delete schedule.args;
+  };
+  if (project.kind === "cron") {
+    normalize(project);
+    if (project.port === void 0) project.port = 0;
+    if (project.env && Object.keys(project.env).length === 0) delete project.env;
+  }
+  for (const schedule of Object.values(project.cron ?? {})) normalize(schedule);
 }
 async function atomicWrite(path, value) {
   const temporary = `${path}.${process.pid}.tmp`;
@@ -32383,13 +32780,13 @@ async function atomicWrite(path, value) {
     await writeFile(temporary, value, { flag: "wx", mode: 384 });
     await rename(temporary, path);
   } finally {
-    await rm(temporary, { force: true });
+    await rm2(temporary, { force: true });
   }
 }
 async function locked(directory, task) {
-  await mkdir(directory, { recursive: true, mode: 448 });
-  const lockPath = join(directory, ".lock");
-  const lock = await open(lockPath, "wx", 384).catch((error) => {
+  await mkdir2(directory, { recursive: true, mode: 448 });
+  const lockPath = join2(directory, ".lock");
+  const lock = await open3(lockPath, "wx", 384).catch((error) => {
     if (error.code === "EEXIST") throw new Error("This instance is already being changed; inspect its operation before retrying");
     throw error;
   });
@@ -32397,38 +32794,38 @@ async function locked(directory, task) {
     return await task();
   } finally {
     await lock.close();
-    await rm(lockPath, { force: true });
+    await rm2(lockPath, { force: true });
   }
 }
 async function createHostlierCloud(options) {
   if (!options?.bundlePath || !options?.stateDirectory) throw new Error("bundlePath and stateDirectory are required");
-  const source = await readFile2(resolve(options.bundlePath), "utf8");
+  const source = await readFile3(resolve2(options.bundlePath), "utf8");
   const template = parseProject(source);
-  const digest = createHash2("sha256").update(source).digest("hex");
-  const root = resolve(options.stateDirectory);
+  const digest = createHash4("sha256").update(source).digest("hex");
+  const root = resolve2(options.stateDirectory);
   const execute = options.run ?? await controllerRunner({ credentialFile: options.credentialFile, allowInsecureLocalhost: options.allowInsecureLocalhost });
   const profile = options.server ? ["--server", options.server] : [];
   const invoke = (args, signal, cwd = root) => execute([...args, ...profile], { cwd, signal });
-  const pathFor = (id) => join(root, identifier(id));
+  const pathFor = (id) => join2(root, identifier(id));
   async function load(id) {
     const directory = pathFor(id);
-    const metadata = JSON.parse(await readFile2(join(directory, "instance.json"), "utf8"));
-    const project = parseProject(await readFile2(join(directory, ".hostlier"), "utf8"));
+    const metadata = JSON.parse(await readFile3(join2(directory, "instance.json"), "utf8"));
+    const project = parseProject(await readFile3(join2(directory, ".hostlier"), "utf8"));
     if (metadata.name !== id || metadata.bundleDigest !== digest || project.name !== id) throw new Error("Instance bundle differs from this SDK release; use its pinned bundle or an explicit upgrade");
     return { directory, metadata, project };
   }
   async function save(directory, project, metadata) {
-    await atomicWrite(join(directory, ".hostlier"), render(project));
-    await atomicWrite(join(directory, "instance.json"), JSON.stringify(metadata));
+    await atomicWrite(join2(directory, ".hostlier"), render(project));
+    await atomicWrite(join2(directory, "instance.json"), JSON.stringify(metadata));
   }
   async function validate(directory, project, signal) {
-    const candidate = join(directory, "candidate.hostlier");
+    const candidate = join2(directory, "candidate.hostlier");
     await atomicWrite(candidate, render(project));
     try {
       await invoke(["validate", "--file", candidate], signal, directory);
       return candidate;
     } catch (error) {
-      await rm(candidate, { force: true });
+      await rm2(candidate, { force: true });
       throw error;
     }
   }
@@ -32439,23 +32836,23 @@ async function createHostlierCloud(options) {
       try {
         return await invoke([command, "--file", candidate], signal, directory);
       } catch (error) {
-        if (error.beforeApply) await rm(join(directory, "pending.json"), { force: true });
+        if (error.beforeApply) await rm2(join2(directory, "pending.json"), { force: true });
         throw error;
       }
     } finally {
-      await rm(candidate, { force: true });
+      await rm2(candidate, { force: true });
     }
   }
   async function pending(directory, action, project) {
-    await atomicWrite(join(directory, "pending.json"), JSON.stringify({ action, project, bundleDigest: digest }));
+    await atomicWrite(join2(directory, "pending.json"), JSON.stringify({ action, project, bundleDigest: digest }));
   }
   async function finish(directory, project, metadata) {
     await save(directory, project, metadata);
-    await rm(join(directory, "pending.json"), { force: true });
+    await rm2(join2(directory, "pending.json"), { force: true });
   }
   async function markRetired(directory, name) {
-    await atomicWrite(join(directory, "retired.json"), JSON.stringify({ name, bundleDigest: digest, disposition: "purged" }));
-    for (const file of ["instance.json", ".hostlier", "pending.json"]) await rm(join(directory, file), { force: true });
+    await atomicWrite(join2(directory, "retired.json"), JSON.stringify({ name, bundleDigest: digest, disposition: "purged" }));
+    for (const file of ["instance.json", ".hostlier", "pending.json"]) await rm2(join2(directory, file), { force: true });
   }
   async function readStatus(name, signal, directory) {
     const response = await invoke(["status", name, "--json"], signal, directory);
@@ -32487,11 +32884,13 @@ async function createHostlierCloud(options) {
     return confirmedSpec(await readStatus(name, signal, directory), name);
   }
   function ready(status) {
+    if (status.cronReconcilePending) return false;
+    if (status.spec.kind === "cron") return ["scheduled", "paused"].includes(status.status);
     return status.status === "running" && typeof status.url === "string" && !!status.url && status.runtimeStatus?.running !== false && (status.runtimeStatus?.readyReplicas === void 0 || status.runtimeStatus.readyReplicas > 0);
   }
   async function assertNoPending(directory) {
     try {
-      await readFile2(join(directory, "pending.json"));
+      await readFile3(join2(directory, "pending.json"));
     } catch (error) {
       if (error.code === "ENOENT") return;
       throw error;
@@ -32506,7 +32905,9 @@ async function createHostlierCloud(options) {
     const project = structuredClone(template);
     project.name = name;
     if (!routes || typeof routes !== "object" || Array.isArray(routes)) throw new Error("routes must map endpoint names to customer addresses");
-    if (project.endpoints && Object.keys(project.endpoints).length) {
+    if (project.kind === "cron") {
+      if (route !== void 0 || Object.keys(routes).length || replicas !== void 0) throw new Error("Standalone cron jobs cannot receive routes or replica counts");
+    } else if (project.endpoints && Object.keys(project.endpoints).length) {
       const names = Object.keys(project.endpoints).sort();
       const primary = project.primaryEndpoint || ["http", "main", "default"].find((name2) => name2 in project.endpoints) || names[0];
       for (const endpointName of Object.keys(routes)) if (!(endpointName in project.endpoints)) throw new Error("Route names an unknown endpoint");
@@ -32530,7 +32931,13 @@ async function createHostlierCloud(options) {
     postgresDatabase(project, databaseName);
     if (compute) project.resources = resources(compute);
     if (replicas !== void 0) project.replicas = replicas;
+    normalizeCron(project);
     return project;
+  }
+  async function cron(command, name, signal, ...args) {
+    cronPath(name);
+    const reply = await invoke(["cron", command, name, ...args, "--json"], signal);
+    return JSON.parse(reply.stdout);
   }
   function canonical(value) {
     if (Array.isArray(value)) return value.map(canonical);
@@ -32538,10 +32945,32 @@ async function createHostlierCloud(options) {
     return value;
   }
   function createDigest(project) {
-    return createHash2("sha256").update(JSON.stringify(canonical(project))).digest("hex");
+    return createHash4("sha256").update(JSON.stringify(canonical(project))).digest("hex");
   }
   return {
     bundleDigest: digest,
+    async cronStatus(name, { signal } = {}) {
+      return cron("status", name, signal);
+    },
+    async cronHistory(name, { signal } = {}) {
+      return (await cron("history", name, signal)).runs;
+    },
+    async cronLogs(name, runId, { tail, signal } = {}) {
+      cronLogPath(cronPath(name), runId, tail);
+      return (await cron("logs", name, signal, runId, ...tail === void 0 ? [] : ["--tail", String(tail)])).text;
+    },
+    async pauseCron(name, { signal } = {}) {
+      return cron("pause", name, signal);
+    },
+    async resumeCron(name, { signal } = {}) {
+      return cron("resume", name, signal);
+    },
+    async runCronNow(name, { signal } = {}) {
+      return cron("run-now", name, signal);
+    },
+    async deleteCron(name, { signal } = {}) {
+      return cron("delete", name, signal);
+    },
     async setSecret(name, value, { signal } = {}) {
       identifier(name);
       if (!(typeof value === "string" || value instanceof Uint8Array) || Buffer.byteLength(value) < 1 || Buffer.byteLength(value) > 65536) throw new Error("Invalid stored secret value");
@@ -32565,13 +32994,14 @@ async function createHostlierCloud(options) {
     async recoverPending(name, expectedImageDigest, { signal } = {}) {
       const directory = pathFor(name);
       return locked(directory, async () => {
-        const record = JSON.parse(await readFile2(join(directory, "pending.json"), "utf8"));
+        const record = JSON.parse(await readFile3(join2(directory, "pending.json"), "utf8"));
         if (record.bundleDigest !== digest || record.project?.name !== name || !["deploy", "update", "compute"].includes(record.action)) throw new Error("Invalid or mismatched pending Hostlier operation");
         const status = await readStatus(name, signal, directory);
         const actual = confirmedSpec(status, name);
         const wanted = parseProject(render(record.project));
         wanted.image = actual.image;
         if (wanted.source) wanted.source.image = actual.image;
+        normalizeCron(wanted);
         if (!ready(status) || actual.image !== expectedImageDigest || !isDeepStrictEqual(wanted, actual)) throw new Error("Pending operation is not confirmed ready with the exact desired project; reconcile manually");
         const metadata = { name, bundleDigest: digest };
         if (record.action === "deploy") metadata.createDigest = createDigest(record.project);
@@ -32586,7 +33016,7 @@ async function createHostlierCloud(options) {
         const { project } = await load(name);
         await assertCurrent(name, project, signal, directory);
         const inventory = await readInventory(signal, directory);
-        await atomicWrite(join(directory, "pending.json"), JSON.stringify({ action: "purge", project, bundleDigest: digest, knownOperations: inventory.operations.map((operation) => operation.id) }));
+        await atomicWrite(join2(directory, "pending.json"), JSON.stringify({ action: "purge", project, bundleDigest: digest, knownOperations: inventory.operations.map((operation) => operation.id) }));
         const result = await invoke(["delete", name, "--purge"], signal, directory);
         await markRetired(directory, name);
         return result;
@@ -32595,7 +33025,7 @@ async function createHostlierCloud(options) {
     async recoverPendingPurge(name, { signal } = {}) {
       const directory = pathFor(name);
       return locked(directory, async () => {
-        const record = JSON.parse(await readFile2(join(directory, "pending.json"), "utf8"));
+        const record = JSON.parse(await readFile3(join2(directory, "pending.json"), "utf8"));
         if (record.action !== "purge" || record.bundleDigest !== digest || record.project?.name !== name || !Array.isArray(record.knownOperations)) throw new Error("No recoverable pending purge");
         const inventory = await readInventory(signal, directory);
         const exists = inventory.applications.some((app) => app.name === name);
@@ -32616,7 +33046,7 @@ async function createHostlierCloud(options) {
       if (typeof operationId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(operationId)) throw new Error("Invalid Hostlier operation ID");
       const directory = pathFor(name);
       return locked(directory, async () => {
-        const record = JSON.parse(await readFile2(join(directory, "pending.json"), "utf8"));
+        const record = JSON.parse(await readFile3(join2(directory, "pending.json"), "utf8"));
         if (record.action !== "purge" || record.bundleDigest !== digest || record.project?.name !== name) throw new Error("No matching pending purge");
         if (record.knownOperations?.includes(operationId)) throw new Error("Operation predates the pending purge");
         const result = await invoke(["operation", operationId, "--json"], signal, directory);
@@ -32640,13 +33070,13 @@ async function createHostlierCloud(options) {
         const metadata = { name, bundleDigest: digest, createDigest: createDigest(project) };
         await assertNoPending(directory);
         try {
-          await readFile2(join(directory, "retired.json"));
+          await readFile3(join2(directory, "retired.json"));
           throw new Error("Purged instance name cannot be reused without a new identity");
         } catch (error) {
           if (error.code !== "ENOENT") throw error;
         }
         try {
-          await readFile2(join(directory, "instance.json"));
+          await readFile3(join2(directory, "instance.json"));
           throw new Error("Instance already exists in the SDK store");
         } catch (error) {
           if (error.code !== "ENOENT") throw error;
@@ -32663,14 +33093,14 @@ async function createHostlierCloud(options) {
         const project = createProject(input);
         await assertNoPending(directory);
         try {
-          await readFile2(join(directory, "retired.json"));
+          await readFile3(join2(directory, "retired.json"));
           throw new Error("Purged instance name cannot be reused without a new identity");
         } catch (error) {
           if (error.code !== "ENOENT") throw error;
         }
         let exists = true;
         try {
-          await readFile2(join(directory, "instance.json"));
+          await readFile3(join2(directory, "instance.json"));
         } catch (error) {
           if (error.code === "ENOENT") exists = false;
           else throw error;
@@ -32711,7 +33141,7 @@ async function createHostlierCloud(options) {
         const next = resources(compute);
         project.resources = next;
         const candidate = await validate(directory, project, signal);
-        await rm(candidate, { force: true });
+        await rm2(candidate, { force: true });
         await pending(directory, "compute", project);
         const result = await invoke(["scale", name, "--cpu", next.cpu, "--memory", next.memory], signal, directory);
         delete metadata.createDigest;
@@ -32743,5 +33173,10 @@ async function createHostlierCloud(options) {
   };
 }
 export {
-  createHostlierCloud
+  createHostlierCloud,
+  openHostlierMemory,
+  openHostlierMemoryController,
+  readMemoryProject,
+  startHostlierMemory,
+  validateMemoryProject
 };

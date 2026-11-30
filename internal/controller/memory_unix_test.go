@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
@@ -13,6 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"hostlier/internal/memory"
 	"hostlier/internal/model"
+	"hostlier/packages/cloud-sdk-go"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -103,9 +105,27 @@ func TestMemoryControllerDeploymentGrantsAndRecovery(t *testing.T) {
 		t.Fatalf("storage became management: %d", w.Code)
 	}
 	writable := grant(true)
-	server := httptest.NewServer(c.Handler())
+	server := httptest.NewTLSServer(c.Handler())
 	defer server.Close()
+	file := filepath.Join(base, "read-grant.json")
+	raw, err := json.Marshal(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, protocol := range []string{"webdav", "s3"} {
+		reader, err := cloudsdk.OpenMemory(cloudsdk.MemoryOptions{GrantFile: file, ControllerURL: server.URL, Protocol: protocol, HTTPClient: server.Client()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if data, err := reader.ReadFile(t.Context(), "document.txt"); err != nil || string(data) != "original" {
+			t.Fatalf("%s Hostlier SDK read: %q %v", protocol, data, err)
+		}
+	}
 	sdk := s3.New(s3.Options{BaseEndpoint: aws.String(server.URL + "/memory/s3/library"), Region: "us-east-1", UsePathStyle: true,
+		HTTPClient:                 server.Client(),
 		Credentials:                credentials.NewStaticCredentialsProvider(writable["accessKeyId"].(string), writable["secretAccessKey"].(string), ""),
 		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired, ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired})
 	sdkKey := "documents/a + résumé.txt"

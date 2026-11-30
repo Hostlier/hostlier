@@ -18,10 +18,11 @@ function interruptedStream(status) {
     status.details === 'Received RST_STREAM with code 2 (Internal server error)';
 }
 
-export function controllerRPC(origin) {
-  const url = new URL(origin);
-  const channel = new Controller('dns:///' + url.hostname + ':' + (url.port || (url.protocol === 'https:' ? '443' : '80')),
-    url.protocol === 'https:' ? grpc.credentials.createSsl() : grpc.credentials.createInsecure(), {
+export function controllerRPC(origin, socketPath) {
+  const url = socketPath ? undefined : new URL(origin);
+  const tls = url?.protocol === 'https:';
+  const target = socketPath ? 'unix:' + socketPath : 'dns:///' + url.hostname + ':' + (url.port || (tls ? '443' : '80'));
+  const channel = new Controller(target, tls ? grpc.credentials.createSsl() : grpc.credentials.createInsecure(), {
       'grpc.max_receive_message_length': maxBytes + 1024, 'grpc.enable_retries': 0,
       'grpc.enable_http_proxy': 0, 'grpc.keepalive_time_ms': 30000, 'grpc.keepalive_timeout_ms': 10000,
     });
@@ -91,5 +92,5 @@ export function controllerRPC(origin) {
       backoff = Math.min(2000, backoff*2);
     }
   }
-  return {command,watch};
+  return {command, watch, close: () => channel.close()};
 }

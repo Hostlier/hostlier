@@ -413,5 +413,9 @@ func collectRecoveryStateFile(files map[string][]byte, dir, path string, entry o
 // transientRecoveryDirectory excludes staging, observations, and application volume
 // data. Migration volumes have independent cold archives; they are not metadata.
 func transientRecoveryDirectory(dir, path string) bool {
+	// Workflow image archives are reconstructible; durable code pins remain in workflow-programs.
+	if filepath.Dir(path) == dir && strings.HasPrefix(filepath.Base(path), ".workflow-image-") {
+		return true
+	}
 	return path == filepath.Join(dir, "recovery-config") || path == filepath.Join(dir, "observations") || path == filepath.Join(dir, "collector-image") || path == filepath.Join(dir, "package-uploads") || path == filepath.Join(dir, "migration-data")
 }

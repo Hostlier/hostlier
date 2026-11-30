@@ -9,15 +9,10 @@ import (
 
 // sdk installs the standalone package-authoring SDK into the developer's current Go project.
 func (s *session) sdk() error {
-	if s.sub == "credential" && s.target == "export" {
-		return s.exportSDKCredential()
-	}
-	// The bundled cloud client is installed locally without Go, npm or a registry lookup.
-	if s.sub == "install" && s.target == "cloud" {
-		return s.installCloudSDK()
-	}
-	if s.sub == "install" && s.target == "cloud-go" {
-		return s.installCloudGoSDK()
+	local := map[string]func() error{"install/go": s.installWorkflowGoSDK, "install/workflow-go": s.installWorkflowGoSDK, "credential/export": s.exportSDKCredential, "install/cloud": s.installCloudSDK, "install/cloud-go": s.installCloudGoSDK}
+	// Bundled clients, workflow sources and credential export use their existing local handlers.
+	if handler := local[s.sub+"/"+s.target]; handler != nil {
+		return handler()
 	}
 	// SDK setup is local development work, never an installation on a controller.
 	if !s.validSDKCommand() {

@@ -30,6 +30,7 @@ func (k *K3s) groupConfigFiles(manifests []map[string]any, p model.Project, vers
 			if name != "app" {
 				member = p.Sidecars[name]
 			}
+			appendK3sServerBinds(pod, container, member, name)
 			objects := k.componentConfigFiles(p.Name, name, member, version, values, container, pod)
 			manifests = append(manifests, objects...)
 		}

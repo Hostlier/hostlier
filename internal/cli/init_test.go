@@ -287,7 +287,7 @@ func initComposeFixture(t *testing.T) string {
 	return initFixture(t, map[string]string{"compose.yaml": `services:
   web:
     image: nginx:1.28
-    expose: [8080]
+    ports: ['8080:8080']
     depends_on: [db, cache]
     environment:
       API_TOKEN: fixture-compose-token
@@ -300,9 +300,21 @@ func initComposeFixture(t *testing.T) string {
 `})
 }
 
-// TestProjectInitRequiresExplicitAppAndDependencyChoices makes ambiguous discovery and placement non-mutating failures.
-func TestProjectInitRequiresExplicitAppAndDependencyChoices(t *testing.T) {
-	root := initComposeFixture(t)
+// initChoiceWorkspaceFixture retains explicit app and dependency choices for ordinary source workspaces.
+func initChoiceWorkspaceFixture(t *testing.T) string {
+	t.Helper()
+	return initFixture(t, map[string]string{
+		"package.json":       `{"name":"workspace","workspaces":["web","cache","db"]}`,
+		"package-lock.json":  `{}`,
+		"web/package.json":   `{"name":"web","scripts":{"start":"node server.js"},"dependencies":{"cache":"workspace:*","db":"workspace:*"}}`,
+		"cache/package.json": `{"name":"cache","scripts":{"start":"node server.js"}}`,
+		"db/package.json":    `{"name":"db","scripts":{"start":"node server.js"}}`,
+	})
+}
+
+// TestProjectInitWorkspaceRequiresChoices keeps source workspace discovery and placement explicit.
+func TestProjectInitWorkspaceRequiresChoices(t *testing.T) {
+	root := initChoiceWorkspaceFixture(t)
 	before := initTree(t, root)
 	_, err := invoke([]string{"init", "--detect"}, "", initOptions(t, root))
 	// A multi-app workspace must not pick whichever service a map happens to return first.
@@ -325,34 +337,19 @@ func TestProjectInitRequiresExplicitAppAndDependencyChoices(t *testing.T) {
 	}
 }
 
-// TestProjectInitPromptsForEachDependency preserves independent app and sidecar lifecycle decisions.
-func TestProjectInitPromptsForEachDependency(t *testing.T) {
+// TestProjectInitComposeSidecarOverride defaults unspecified dependencies to independent apps without prompts.
+func TestProjectInitComposeSidecarOverride(t *testing.T) {
 	root := initComposeFixture(t)
-	before := initTree(t, root)
 	options := initOptions(t, root)
-	prompts := []string{}
-	// Each answer applies to one concrete runtime dependency before any scaffold is written.
+	// Interactive Compose conversion follows the same defaults as headless conversion.
 	options.Prompt = func(question string, hidden bool) (string, error) {
-		prompts = append(prompts, question)
-		// Pending choices cannot leave partially initialized application files behind.
-		if !reflect.DeepEqual(before, initTree(t, root)) {
-			t.Fatal("wrote before all dependency choices")
-		}
-		// Keep cache with the app and give the database its own independent lifecycle.
-		if strings.Contains(question, "dependency cache ") {
-			return "sidecar", nil
-		}
-		// A separately deployed database receives its own private endpoint.
-		if strings.Contains(question, "dependency db ") {
-			return "app", nil
-		} // Sorted dependency names must remain explicit in each prompt.
 		t.Fatal("unexpected dependency prompt", question)
 		return "", nil
 	}
-	output, err := invoke([]string{"init", "--service", "web"}, "", options)
-	// Every dependency must receive exactly one review, independent of YAML declaration order.
-	if err != nil || len(prompts) != 2 {
-		t.Fatal(err, prompts)
+	output, err := invoke([]string{"init", "--service", "web", "--dependencies", "cache=sidecar"}, "", options)
+	// Only the explicit cache override changes lifecycle; db remains an independent app.
+	if err != nil {
+		t.Fatal(err)
 	}
 	assertInitDependencyTopology(t, root)
 	// Neither literal Compose values nor external environment values belong in the receipt.
@@ -384,7 +381,7 @@ func assertInitDependencyTopology(t *testing.T, root string) {
 // TestProjectInitNamedDependencyChoicesCanSkip leaves skipped services without generated deployment files.
 func TestProjectInitNamedDependencyChoicesCanSkip(t *testing.T) {
 	root := initComposeFixture(t)
-	_, err := invoke([]string{"init", "--service", "web", "--dependencies", "cache=skip,db=app"}, "", initOptions(t, root))
+	_, err := invoke([]string{"init", "--service", "web", "--dependencies", "cache=skip"}, "", initOptions(t, root))
 	// Explicit per-service flags provide the same decisions without an interactive terminal.
 	if err != nil {
 		t.Fatal(err)
@@ -418,7 +415,7 @@ func assertInitStoredSecrets(t *testing.T, root string) {
 
 // TestProjectInitCancelledDependencyReviewLeavesNoFiles discards partial choices when the final prompt is interrupted.
 func TestProjectInitCancelledDependencyReviewLeavesNoFiles(t *testing.T) {
-	root := initComposeFixture(t)
+	root := initChoiceWorkspaceFixture(t)
 	before := initTree(t, root)
 	interrupted := errors.New("fixture interrupted review")
 	options := initOptions(t, root)

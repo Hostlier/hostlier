@@ -40,6 +40,10 @@ func (d *dockerDeployment) prepareGroup() error {
 	for _, provider := range providers {
 		endpoints[d.runtime.applicationNetwork(provider)] = map[string]any{}
 	}
+	// Shared bridges retain their own isolation and discovery policies.
+	if err := d.groupNetworks(endpoints); err != nil {
+		return err
+	}
 	host := map[string]any{"NetworkMode": d.network, "RestartPolicy": map[string]string{"Name": "unless-stopped"}}
 	// Only public primary listeners receive a host-loopback publication.
 	if model.Public(d.spec) {
@@ -114,6 +118,7 @@ func (d *dockerDeployment) createMember(name string, p model.Project, mounts []a
 		return "", err
 	}
 	mounts = append(append([]any{}, mounts...), files...)
+	mounts = append(mounts, dockerServerBinds(p)...)
 	host := map[string]any{"NetworkMode": "container:" + d.anchor, "RestartPolicy": map[string]string{"Name": "unless-stopped"}, "Mounts": mounts, "LogConfig": map[string]any{"Type": "json-file", "Config": map[string]string{"max-size": "10m", "max-file": "3"}}}
 	// Per-member limits cannot be borrowed from the primary's resource allocation.
 	if err := applyContainerLimits(host, p.Resources); err != nil {

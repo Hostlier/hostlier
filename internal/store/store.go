@@ -57,6 +57,10 @@ func Open(dir string, state any) (*Store, error) {
 	if err := s.openDatabase(state); err != nil {
 		return fail(err)
 	}
+	// Workflow checkpoints share the protected database and its backup lifecycle.
+	if err := s.initializeWorkflowJournal(); err != nil {
+		return fail(err)
+	}
 
 	return s, nil
 }
@@ -73,20 +77,29 @@ func (s *Store) Save(state any) error {
 		return err
 	}
 	tx, err := s.db.Begin()
+	// A snapshot and its collection indexes require one committed transaction.
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec("UPDATE controller_snapshot SET payload = ? WHERE id = 1", data); err != nil {
-		return err
-	}
-	if err = indexCollections(tx, data); err != nil {
-		return err
-	}
-	if err = archiveActivity(tx, data); err != nil {
+	// Keep aggregate writes identical whether or not execution history accompanies them.
+	if err := saveSnapshot(tx, data); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// saveSnapshot preserves the aggregate, indexed collections and audit archive in one transaction.
+func saveSnapshot(tx *sql.Tx, data []byte) error {
+	// The aggregate is the compatibility view for existing controller readers.
+	if _, err := tx.Exec("UPDATE controller_snapshot SET payload = ? WHERE id = 1", data); err != nil {
+		return err
+	}
+	// Indexed collections must describe the same aggregate revision.
+	if err := indexCollections(tx, data); err != nil {
+		return err
+	}
+	return archiveActivity(tx, data)
 }
 
 // Encrypt seals a secret with a fresh nonce and authenticated encryption.

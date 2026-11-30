@@ -96,6 +96,15 @@ func sdkCapabilities(ctx context.Context, client *cloud.Client) {
     inventory, _ = client.Inventory(ctx)
     _ = inventory.Operations
     _, _ = client.GetBatch(ctx, []string{input.Name})
+    job, _ := client.SubmitEnsure(ctx, input, "create-one")
+    _, _ = client.GetJob(ctx, job.ID)
+    _ = client.WatchJob(ctx, job.ID, func(cloud.Job) error { return nil })
+    _, _ = client.WaitJob(ctx, job.ID)
+    _, _ = client.SubmitUpgrade(ctx, input, "upgrade-one")
+    _, _ = client.SubmitStart(ctx, input.Name, "start-one")
+    _, _ = client.SubmitStop(ctx, input.Name, "stop-one")
+    _, _ = client.SubmitDelete(ctx, input.Name, "delete-one")
+    _, _ = client.SubmitPurge(ctx, input.Name, "purge-one")
 }
 `
 	if err := os.WriteFile(filepath.Join(project, "consumer.go"), []byte(consumer), 0600); err != nil {

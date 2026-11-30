@@ -58,7 +58,7 @@ func (s *session) installCloudGoSDK() error {
 		return err
 	}
 	defer os.RemoveAll(stage)
-	sources := map[string]string{"cloudsdk.go.txt": "cloudsdk.go", "cloudsdk.api.go.txt": "api.go", "cloudsdk.grpc.go.txt": "grpc.go", "controller.pb.go.txt": "controlrpc/controller.pb.go", "controlrpc.watch.go.txt": "controlrpc/watch.go", "cloudsdk.README.md": "README.md"}
+	sources := map[string]string{"cloudsdk.go.txt": "cloudsdk.go", "cloudsdk.jobs.go.txt": "jobs.go", "cloudsdk.lock_unix.go.txt": "lock_unix.go", "cloudsdk.lock_other.go.txt": "lock_other.go", "cloudsdk.api.go.txt": "api.go", "cloudsdk.grpc.go.txt": "grpc.go", "cloudsdk.cron.go.txt": "cron.go", "cloudsdk.memory.go.txt": "memory.go", "cloudsdk.memory_control.go.txt": "memory_control.go", "cloudsdk.memory_start.go.txt": "memory_start.go", "controller.pb.go.txt": "controlrpc/controller.pb.go", "controlrpc.watch.go.txt": "controlrpc/watch.go", "cloudsdk.README.md": "README.md"}
 	for asset, name := range sources {
 		data, readErr := cloudSDKAssets.ReadFile("cloud_sdk_assets/" + asset)
 		if readErr != nil {
@@ -106,50 +106,78 @@ func (s *session) installCloudGoSDK() error {
 // fetching code, running project hooks, or lowering a project's versions.
 func addCloudGoRequirements(s *session, root string, module *modfile.File) error {
 	data, err := cloudSDKAssets.ReadFile("cloud_sdk_assets/cloudsdk.sums.txt")
+	// Only exact bundled module versions may be installed offline.
 	if err != nil {
 		return err
 	}
+	return addGoSDKRequirements(s, root, module, data)
+}
+
+// addGoSDKRequirements adds reviewed bundled dependency versions and checksums without network access.
+func addGoSDKRequirements(s *session, root string, module *modfile.File, data []byte) error {
 	sumsPath := filepath.Join(root, "go.sum")
 	current, err := os.ReadFile(sumsPath)
+	// An absent checksum file is valid for a new Go module.
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	var additions strings.Builder
-	args := []string{"mod", "edit"}
-	versions := make(map[string]string)
-	for _, r := range module.Require {
-		versions[r.Mod.Path] = r.Mod.Version
-	}
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-		fields := strings.Fields(line)
-		if !strings.HasSuffix(fields[1], "/go.mod") && semver.Compare(versions[fields[0]], fields[1]) < 0 {
-			args = append(args, "-require="+fields[0]+"@"+fields[1])
-		}
-		if !strings.Contains(string(current), line) {
-			additions.WriteString(line + "\n")
-		}
-	}
+	args, additions := goSDKRequirements(module, data, current)
+	// Existing newer requirements remain unchanged; only missing or older versions are edited.
 	if len(args) > 2 {
 		command := exec.CommandContext(s.ctx, "go", args...)
 		command.Dir = root
+		// go mod edit does not fetch dependencies or execute project hooks.
 		if err := command.Run(); err != nil {
 			return model.Err("GO_MOD", "Cannot add Go SDK dependencies; inspect go.mod")
 		}
 	}
-	if additions.Len() == 0 {
+	return appendGoSDKSums(sumsPath, current, additions)
+}
+
+// goSDKRequirements computes additive requirements against the caller's current module.
+func goSDKRequirements(module *modfile.File, data, current []byte) ([]string, string) {
+	var additions strings.Builder
+	args := []string{"mod", "edit"}
+	versions := make(map[string]string)
+	// Index the module once to preserve its existing dependency selections.
+	for _, r := range module.Require {
+		versions[r.Mod.Path] = r.Mod.Version
+	}
+	// These checksum lines are embedded CLI assets, never user-controlled commands.
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		fields := strings.Fields(line)
+		// Only module archives select requirements; go.mod hashes remain checksums.
+		if !strings.HasSuffix(fields[1], "/go.mod") && semver.Compare(versions[fields[0]], fields[1]) < 0 {
+			args = append(args, "-require="+fields[0]+"@"+fields[1])
+		}
+		// Retain unrelated checksums and avoid duplicating the exact bundled entries.
+		if !strings.Contains(string(current), line) {
+			additions.WriteString(line + "\n")
+		}
+	}
+	return args, additions.String()
+}
+
+// appendGoSDKSums preserves the existing checksum file while adding verified bundled entries.
+func appendGoSDKSums(path string, current []byte, additions string) error {
+	// No dependency change requires no checksum write.
+	if additions == "" {
 		return nil
 	}
-	file, err := os.OpenFile(sumsPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	// Unwritable checksum files must leave installation visibly incomplete.
 	if err != nil {
 		return err
 	}
 	defer file.Close()
+	// Existing files without a trailing newline still need separate checksum records.
 	if len(current) > 0 && current[len(current)-1] != '\n' {
+		// Failed separators must not concatenate unrelated module checksums.
 		if _, err = file.WriteString("\n"); err != nil {
 			return err
 		}
 	}
-	_, err = file.WriteString(additions.String())
+	_, err = file.WriteString(additions)
 	return err
 }
 

@@ -58,6 +58,8 @@ type Project struct {
 	Endpoints       map[string]Endpoint   `json:"endpoints,omitempty" yaml:"endpoints,omitempty"`
 	PrimaryEndpoint string                `json:"primaryEndpoint,omitempty" yaml:"primaryEndpoint,omitempty"`
 	Configs         map[string]ConfigFile `json:"configs,omitempty" yaml:"configs,omitempty"`
+	Binds           map[string]BindMount  `json:"binds,omitempty" yaml:"binds,omitempty"`
+	Networks        map[string]Network    `json:"networks,omitempty" yaml:"networks,omitempty"`
 	Requests        *Limits               `json:"requests,omitempty" yaml:"requests,omitempty"`
 	SleepAfter      string                `json:"sleepAfter,omitempty" yaml:"sleepAfter,omitempty"`
 	Autoscaling     *Autoscaling          `json:"autoscaling,omitempty" yaml:"autoscaling,omitempty"`

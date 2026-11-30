@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"hostlier/internal/client"
+	"hostlier/packages/cloud-sdk-go"
 )
 
 func TestMemoryDaemonStartsWithoutContainerEngine(t *testing.T) {
@@ -72,6 +73,56 @@ func TestMemoryDaemonStartsWithoutContainerEngine(t *testing.T) {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	if ready {
+		storage, err := cloudsdk.OpenMemoryController(ctx, cloudsdk.MemoryControllerOptions{SocketPath: socket})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer storage.Close()
+		project := cloudsdk.MemoryProject{Version: 3, Kind: "memory", Name: "library", Exports: map[string]cloudsdk.MemoryExport{
+			"files": {Path: source, Protocols: []string{"webdav"}},
+		}}
+		plan, err := storage.Plan(ctx, project)
+		if err != nil {
+			t.Fatal(err)
+		}
+		first, err := storage.Apply(ctx, plan)
+		if err != nil || first.Status != "succeeded" {
+			t.Fatalf("memory apply: %+v %v", first, err)
+		}
+		again, err := storage.Apply(ctx, plan)
+		if err != nil || again.ID != first.ID {
+			t.Fatalf("memory apply replay: %+v %v", again, err)
+		}
+		if _, err := storage.Stop(ctx, "library"); err != nil {
+			t.Fatal(err)
+		}
+		app, err := storage.Status(ctx, "library")
+		if err != nil || app.Status != "stopped" {
+			t.Fatalf("stopped memory deployment: %+v %v", app, err)
+		}
+		if _, err := storage.Start(ctx, "library"); err != nil {
+			t.Fatal(err)
+		}
+		grantPath := filepath.Join(base, "grant.json")
+		grant, err := storage.Grant(ctx, "library", "files", cloudsdk.MemoryGrantOptions{Output: grantPath})
+		if err != nil || grant.ID == "" || !grant.ReadOnly {
+			t.Fatalf("read grant: %+v %v", grant, err)
+		}
+		if _, err := storage.Grant(ctx, "library", "files", cloudsdk.MemoryGrantOptions{Output: grantPath}); !os.IsExist(err) {
+			t.Fatalf("grant file overwrite: %v", err)
+		}
+		if err := storage.Revoke(ctx, "library", grant.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := storage.Delete(ctx, "library"); err != nil {
+			t.Fatal(err)
+		}
+		apps, err := storage.List(ctx)
+		if err != nil || len(apps) != 0 {
+			t.Fatalf("memory inventory: %+v %v", apps, err)
+		}
 	}
 	cancel()
 	select {

@@ -78,31 +78,39 @@ For generated npm workspace recipes, the context remains the workspace root, so 
 
 ## Dependency choices
 
-For every detected runtime dependency, init asks:
+For source workspaces, init asks about every detected runtime dependency:
 
 - **Skip**: use an existing deployment or configure it later.
 - **App**: create an independent `.hostlier` file with its own lifecycle. Dependencies start with private exposure and explicit consumer apps.
 - **Sidecar**: put it inside the owning app's `.hostlier` file so it deploys and scales with that app.
 
-Headless callers must make these choices explicitly:
+Headless workspace callers must make these choices explicitly. Compose defaults to separate apps and needs placement flags only to request a sidecar or skip:
 
 ```sh
 hostlier init --service apps/web --dependencies apps/api=app,apps/cache=sidecar
-hostlier init --service web --dependencies database=app,cache=sidecar
+hostlier init --compose compose.yaml --service web --dependencies cache=sidecar
 hostlier init --dependencies none
 ```
 
 `apps` or `sidecars` applies one deliberate placement to the detected dependency graph. Per-dependency choices also accept `skip`. A shared dependency cannot be duplicated into two competing sidecar owners: choose a separate app instead. Private services and sidecars require a real executable readiness probe. Init validates the complete topology before saving any files.
 
-Monorepo configs are saved beside their apps. Compose services sharing a directory use `.hostlier` for the selected app and `.hostlier.SERVICE` for independent dependencies. Deploy each independent app with `hostlier deploy --file PATH`; initialization never deploys these files automatically.
+Monorepo configs are saved beside their apps. Whole-project Compose conversion writes `.hostlier.SERVICE` for each service when there are multiple services, or `.hostlier` for a single service. An explicit `--service` writes `.hostlier` for the selected app and `.hostlier.SERVICE` for independent dependencies. Deploy each independent app with `hostlier deploy --file PATH`; initialization never deploys these files automatically.
 
 ## Docker Compose
 
-Init detects `compose.yaml`, `compose.yml`, `docker-compose.yaml`, or `docker-compose.yml`. Multiple entry files or automatic override files require an explicit reviewed standalone `--compose FILE`. It does not run `docker compose config`, interpolate the shell environment, or read `.env` files.
+Init detects `compose.yaml`, `compose.yml`, `docker-compose.yaml`, or `docker-compose.yml`. Multiple entry files require an explicit selection. Repeat `--compose FILE` to merge files in order; `--detect` includes one conventional override file. Init does not run `docker compose config` or read your shell environment or an automatic `.env`. Explicit `env_file` declarations are supported.
 
-Supported services use explicit images or local build contexts, one TCP listener, argv commands, declared healthchecks, runtime `depends_on` edges, and local named volumes. Environment variable names become stored `secret://` references rather than copying their values. Set those Hostlier secrets separately. Review the default named-volume capacity reported by init.
+Convert the whole file with `hostlier init --compose compose.yaml`, or use `hostlier init --detect` to find a standard Compose entry file. Neither `--service` nor `--dependencies` is required: every active service becomes an independent app, including services outside a dependency chain. Shared dependencies are generated once. Each service retains its detected public/private exposure, and private consumers follow the declared dependency edges.
 
-Hostlier sidecars share localhost and must have distinct ports. Independently deployed apps require explicit Hostlier endpoint bindings as well as private consumer declarations; configure their connection URLs before deployment. Review inter-service addresses: Compose service DNS names and host-port publication are not preserved automatically. Shared named volumes, bind mounts, external networks, host networking, unsupported build settings, and other settings without a faithful mapping fail with a specific diagnostic instead of disappearing from the result.
+Use `--service NAME` only to restrict conversion to one service and its reachable dependencies. Those dependencies default to separate private apps. Optional `--dependencies cache=sidecar` or `cache=skip` overrides just that dependency; unspecified dependencies remain separate apps. With multiple services, `--name`, `--port`, `--route`, and dependency-placement overrides require `--service` to identify their target. `--architecture` applies to all local builds without a selector.
+
+Compose conversion supports a defined subset, not every Compose feature. Supported services use explicit images or local build contexts, one TCP listener, string or argv commands, declared healthchecks, ordinary `depends_on` edges, local named volumes, server bind mounts, managed bridge networks and aliases, profiles, explicit environment files, and ordered override files. YAML anchors, aliases, merge keys, and `x-` extension metadata are supported. CPU/memory limits, replica counts, and whole-second shutdown grace periods are retained. Service and volume names are normalized to Hostlier names, with collisions rejected. See the [Compose conversion guide](compose.md) for the compatibility table and migration steps.
+
+Environment variable names become stored `secret://` references rather than copying their values. Set those Hostlier secrets separately. Review the default named-volume capacity reported by init. Services using only `expose`, or ports bound to localhost or a specific interface, stay private. An explicit `--route DOMAIN` publishes the selected service. Private services and sidecars need an executable readiness probe.
+
+Hostlier sidecars share localhost and must have distinct ports and matching network memberships. Compose service names and network aliases are retained within shared networks; K3s enforces its narrower DNS naming rules. Public Hostlier endpoints use HTTP routing, so host-port publication is not reproduced. Compose startup/shutdown ordering across separate apps is not reproduced; deploy dependencies first. Shared/external named volumes, external/custom networks, IPAM and other unimplemented settings still fail explicitly.
+
+Use repeated `--profile NAME` (or `--profile '*'`) to include profiled services. Bind mounts point to existing server paths, with `--bind-root /srv/project` required for relative sources; no bind contents are uploaded. Environment-file destinations become stored secret references, and inline environment takes precedence. See the [Compose guide](compose.md) for examples and runtime limits.
 
 For unsupported packaging, keep an explicit Dockerfile or provide an image and author the remaining settings in the generated deployment configuration. Existing deployment configurations, secret files, and build outputs remain untouched; only the selected Minion build settings are updated during guided setup.
 

@@ -35,6 +35,8 @@ type Options struct {
 	CollectorTrustDirectory                                                                       string
 	KubeBinary, Kubeconfig                                                                        string
 	KubeRun                                                                                       func(context.Context, []string, []byte) ([]byte, error)
+	// WorkflowCommand injects private pod streaming and containerd commands for execution tests.
+	WorkflowCommand                                                                          func(context.Context, []string, io.Reader, io.Writer) error
 	Type, StateDir, SocketPath, CaddyAdmin, ControllerUpstream, Hostname, ProbeHost, UpstreamHost string
 	Proxy, NginxDirectory                                                                         string
 	SkipPublicHTTPSProbe                                                                          bool

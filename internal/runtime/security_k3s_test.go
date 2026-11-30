@@ -140,3 +140,49 @@ func assertK3sScratchSetup(t *testing.T, pod map[string]any) {
 		t.Fatal(command)
 	}
 }
+
+// TestK3sSecuritySetsVolumeFSGroupOnlyForUniformPersistentPods keeps PVC ownership aligned with non-root RunAsGroup without merging distinct sidecar groups.
+func TestK3sSecuritySetsVolumeFSGroupOnlyForUniformPersistentPods(t *testing.T) {
+	k := k3sSecurityFixture(t)
+	p := marginSecurityProject()
+	p.Security.RunAsUser = 100
+	p.Security.RunAsGroup = 101
+	p.Volumes = map[string]model.Volume{"data": {Mount: "/app/data", Size: "1Gi"}}
+	manifests, err := k.K3sManifests(p, model.DeployContext{OperationID: "volume-fsgroup"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := k3sDeploymentPodSpec(t, manifests)
+	podSec, _ := pod["securityContext"].(map[string]any)
+	// Uniform non-root persistent pods receive fsGroup matching RunAsGroup so local-path PVCs are writable.
+	if podSec["fsGroup"] != uint32(101) || podSec["fsGroupChangePolicy"] != "OnRootMismatch" {
+		t.Fatalf("unexpected pod securityContext: %#v", podSec)
+	}
+
+	// Distinct sidecar group IDs must not be collapsed under one Pod fsGroup.
+	member := marginSecurityProject()
+	member.Name = "storage"
+	member.Security.RunAsUser = 999
+	member.Security.RunAsGroup = 999
+	p.Sidecars = map[string]model.Project{"storage": member}
+	manifests, err = k.K3sManifests(p, model.DeployContext{OperationID: "volume-fsgroup-mixed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod = k3sDeploymentPodSpec(t, manifests)
+	if _, exists := pod["securityContext"]; exists {
+		t.Fatalf("expected no pod fsGroup for mixed sidecar groups, got %#v", pod["securityContext"])
+	}
+}
+
+// k3sDeploymentPodSpec extracts the single Deployment PodSpec from rendered Kubernetes manifests.
+func k3sDeploymentPodSpec(t *testing.T, manifests []map[string]any) map[string]any {
+	t.Helper()
+	for _, m := range manifests {
+		if m["kind"] == "Deployment" {
+			return m["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+		}
+	}
+	t.Fatal("missing Deployment manifest")
+	return nil
+}

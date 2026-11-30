@@ -156,6 +156,41 @@ func TestSwapSafety(t *testing.T) {
 	}
 }
 
+func TestSwapInventoryAcceptsRAIDAliasNames(t *testing.T) {
+	const alias = `dev-disk-by\x2did-md\x2dname\x2drescue:0.swap`
+	units := map[string]bool{}
+	raw := []byte(alias + " loaded active active /dev/disk/by-id/md-name-rescue:0\n")
+	if err := loadedSwapUnits(raw, units); err != nil || !units[alias] {
+		t.Fatalf("valid swap alias not inventoried: %v", err)
+	}
+	if err := loadedSwapUnits([]byte("invalid/name.swap loaded active active /dev/md0\n"), units); err == nil {
+		t.Fatal("invalid swap unit accepted")
+	}
+}
+
+func TestOnlyK3sOverlayWhiteoutsAreArchivableDevices(t *testing.T) {
+	const root = "/var/lib/rancher/k3s"
+	const overlay = "agent/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/107/fs/app/runtime/nanoid"
+	const character = os.ModeDevice | os.ModeCharDevice
+	for _, sample := range []struct {
+		root, path string
+		mode       os.FileMode
+		device     uint64
+		want       bool
+	}{
+		{root, overlay, character, 0, true},
+		{root, overlay, character, 1, false},
+		{root, overlay, os.ModeDevice, 0, false},
+		{root, overlay, os.ModeNamedPipe, 0, false},
+		{root, "storage/nanoid", character, 0, false},
+		{"/other/cluster", overlay, character, 0, false},
+	} {
+		if got := isK3sOverlayWhiteout(sample.root, sample.path, sample.mode, sample.device); got != sample.want {
+			t.Errorf("whiteout check for %+v returned %v", sample, got)
+		}
+	}
+}
+
 // TestFstabEditingPreservesUnrelatedConfiguration covers exact comments, whitespace and missing final newline.
 func TestFstabEditingPreservesUnrelatedConfiguration(t *testing.T) {
 	raw := []byte("# /old none swap sw 0 0\nUUID=x / ext4 defaults 0 1\n  /swapfile none swap sw 0 0")

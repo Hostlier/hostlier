@@ -28,6 +28,7 @@ type apiRunner struct {
 	token  string
 	key    ed25519.PrivateKey
 	http   *http.Client
+	local  bool
 }
 
 type apiFailure struct {
@@ -170,6 +171,8 @@ func (a *apiRunner) Run(ctx context.Context, args []string, directory string) (R
 			return Result{}, errors.New("operation ID is required")
 		}
 		return a.result(ctx, "GET", "/v1/operations/"+url.PathEscape(args[1]), nil)
+	case "cron":
+		return a.cron(ctx, args)
 	case "start", "stop", "delete":
 		if len(args) < 2 || !appName.MatchString(args[1]) || strings.HasSuffix(args[1], "-") {
 			return Result{}, errors.New("invalid application name")
@@ -281,7 +284,7 @@ func (a *apiRunner) planAndApply(ctx context.Context, spec map[string]any, actio
 	plan, err := a.reviewedPlan(ctx, body, spec["workflow"] != nil)
 	if err != nil {
 		var failure *apiFailure
-		if errors.As(err, &failure) && (failure.Code == "INVALID_CONFIG" || failure.Code == "IMAGE_RESOLUTION" || failure.Code == "REGISTRY_CREDENTIALS") {
+		if errors.As(err, &failure) && (failure.Code == "INVALID_CONFIG" || failure.Code == "IMAGE_RESOLUTION" || failure.Code == "REGISTRY_CREDENTIALS" || failure.Code == "CONTROLLER_MODE") {
 			return Result{}, &planRejectedError{err}
 		}
 		return Result{}, err
@@ -347,37 +350,48 @@ func sdkPause(ctx context.Context) error {
 }
 
 func (a *apiRunner) approveAndWait(ctx context.Context, method, path string, body any) (Result, error) {
+	receipt, _, err := a.approveOperation(ctx, method, path, body)
+	return receipt, err
+}
+
+type sdkOperation struct {
+	Status, Name, Kind, Action string
+	RunID                      string `json:"runId"`
+	Error                      *struct{ Code, Message string }
+}
+
+func (a *apiRunner) approveOperation(ctx context.Context, method, path string, body any) (Result, sdkOperation, error) {
 	receipt, err := a.approve(ctx, method, path, body)
+	var operation sdkOperation
 	if err != nil {
-		return receipt, err
+		return receipt, operation, err
 	}
 	var accepted struct {
 		OperationID string `json:"operationId"`
 	}
 	if json.Unmarshal([]byte(receipt.Stdout), &accepted) != nil || accepted.OperationID == "" {
-		return receipt, errors.New("controller returned no operation receipt")
-	}
-	var operation struct {
-		Status string
-		Error  *struct{ Code, Message string }
+		return receipt, operation, errors.New("controller returned no operation receipt")
 	}
 	if err := a.await(ctx, "operation", accepted.OperationID, operationRoute(accepted.OperationID), &operation); err != nil {
-		return receipt, err
+		return receipt, operation, err
 	}
 	switch operation.Status {
 	case "succeeded":
-		return receipt, nil
+		return receipt, operation, nil
 	case "failed", "cancelled", "interrupted", "needs_attention", "superseded":
 		if operation.Error != nil && operation.Error.Code != "" {
-			return receipt, &apiFailure{Code: operation.Error.Code, Message: operation.Error.Message}
+			return receipt, operation, &apiFailure{Code: operation.Error.Code, Message: operation.Error.Message}
 		}
-		return receipt, fmt.Errorf("Hostlier operation %s", operation.Status)
+		return receipt, operation, fmt.Errorf("Hostlier operation %s", operation.Status)
 	default:
-		return receipt, errors.New("controller returned an unknown operation status")
+		return receipt, operation, errors.New("controller returned an unknown operation status")
 	}
 }
 
 func (a *apiRunner) approve(ctx context.Context, method, path string, body any) (Result, error) {
+	if a.local {
+		return a.result(ctx, method, path, body)
+	}
 	var approval struct {
 		ID        string `json:"id"`
 		Status    string `json:"status"`
@@ -447,6 +461,9 @@ func (a *apiRunner) request(ctx context.Context, method, path string, body any, 
 }
 
 func (a *apiRunner) sign(request *http.Request, body []byte) error {
+	if a.local {
+		return nil
+	}
 	epochRequest, err := http.NewRequestWithContext(request.Context(), "GET", a.origin+"/v1/email/session", nil)
 	if err != nil {
 		return err

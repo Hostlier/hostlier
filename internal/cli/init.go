@@ -42,7 +42,7 @@ func (s *session) init() error {
 // detectInitRequested preserves explicit discovery options and keeps ordinary init independent of project contents.
 func (s *session) detectInitRequested() bool {
 	// Source and deployment overrides select the guided initializer.
-	for _, key := range []string{"detect", "service", "compose", "dependencies", "architecture", "context", "image", "name", "port", "route"} {
+	for _, key := range []string{"detect", "service", "compose", "profile", "bind-root", "dependencies", "architecture", "context", "image", "name", "port", "route"} {
 		// Only flags supplied by this invocation count.
 		if _, ok := s.flags[key]; ok {
 			return true
@@ -75,6 +75,10 @@ func (s *session) initDetectedProject(root string) error {
 	// Discovery errors retain all existing files and never trigger a build.
 	if err != nil {
 		return err
+	}
+	// A Compose document already identifies the services to convert; no primary needs to be guessed.
+	if s.wholeComposeInit(apps) {
+		return s.initComposeProject(root, apps)
 	}
 	key, selected, err := s.configureInitSelection(apps)
 	// Resolve the selected app and its overrides before asking about dependency ownership.
@@ -166,6 +170,7 @@ func (s *session) validateInitFlags() error {
 // validateDiscoveryInitFlags preserves the starter, package and guided-discovery contracts.
 func (s *session) validateDiscoveryInitFlags() error {
 	allowed := map[string]bool{"detect": true, "package": true, "directory": true, "service": true, "compose": true, "dependencies": true, "architecture": true, "context": true, "image": true, "name": true, "port": true, "route": true, "dry-run": true, "json": true, "toon": true}
+	allowed["profile"], allowed["bind-root"] = true, true
 	// Detect and package setup have separate option sets.
 	if err := s.packageInitFlags(allowed); err != nil {
 		return err
@@ -179,6 +184,10 @@ func (s *session) validateDiscoveryInitFlags() error {
 		if !allowed[key] {
 			return model.Err("ARGUMENTS", "Unsupported project init option --"+key+"; server setup is hostlier-controller init")
 		}
+	}
+	// Compose-specific controls cannot be ignored by an explicitly selected non-Compose source.
+	if err := s.validateComposeControls(); err != nil {
+		return err
 	}
 	architecture := defaultValue(s.flags["architecture"], "amd64")
 	// Target server architecture is explicit, not the laptop's CPU.
@@ -199,7 +208,7 @@ func (s *session) packageInitFlags(allowed map[string]bool) error {
 		allowed["state-dir"] = true
 		allowed["ui"] = true
 		// Source discovery cannot run alongside a package initializer.
-		for _, key := range []string{"detect", "compose", "context", "image", "service", "dependencies"} {
+		for _, key := range []string{"detect", "compose", "profile", "bind-root", "context", "image", "service", "dependencies"} {
 			// Fail before either mode can create files.
 			if s.flags[key] != "" {
 				return fmt.Errorf("--package cannot be combined with --%s; use --directory to select the app", key)
@@ -230,14 +239,18 @@ func (s *session) discoverInit(root string) (map[string]initApp, error) {
 		app, err := detectDockerInit(root, context, architecture)
 		return map[string]initApp{".": app}, err
 	}
-	compose, err := initComposePath(root, s.flags["compose"])
+	compose, err := s.initComposeFiles(root)
 	// Multiple Compose files require an explicit selection.
 	if err != nil {
 		return nil, err
 	}
 	// Compose declares runtime dependencies explicitly.
-	if compose != "" {
-		return detectComposeApps(root, compose, architecture)
+	if len(compose) > 0 {
+		return detectComposeProject(root, composeInitOptions{Files: compose, Profiles: s.initFlagValues("profile"), Service: s.flags["service"], BindRoot: s.flags["bind-root"], Architecture: architecture})
+	}
+	// A profile or server root cannot apply to ordinary source discovery.
+	if s.flags["profile"] != "" || s.flags["bind-root"] != "" {
+		return nil, fmt.Errorf("--profile and --bind-root require Compose input")
 	}
 	apps, err := detectWorkspaceApps(root, architecture)
 	// Workspaces must choose a service rather than treating the root as all apps.
@@ -268,13 +281,7 @@ func initComposePath(root, explicit string) (string, error) {
 	if len(found) > 1 {
 		return "", fmt.Errorf("Multiple Compose files found; select one with --compose FILE")
 	}
-	if len(found) == 1 { // Docker automatically merges override files, so an importer must not silently omit them.
-		for _, name := range []string{"compose.override.yaml", "compose.override.yml", "docker-compose.override.yml", "docker-compose.override.yaml"} {
-			// Require explicit ownership of merge semantics.
-			if initFileExists(filepath.Join(root, name)) {
-				return "", fmt.Errorf("Compose override detected; provide a reviewed standalone --compose FILE")
-			}
-		}
+	if len(found) == 1 { // The caller adds the conventional override only for automatic discovery.
 		return found[0], nil
 	}
 	return "", nil
@@ -325,10 +332,7 @@ func (s *session) applyInitEndpoint(app *initApp) error {
 			app.Project.Env["PORT"] = value
 		}
 	}
-	// An absent override preserves the route discovered in app metadata.
-	if s.flags["route"] != "" {
-		app.Project.Endpoint.Route = s.flags["route"]
-	}
+	applyInitRoute(app, s.flags["route"])
 	if app.Kind == "minion" && s.flags["route"] != "" { // Minion's browser origin follows only an explicitly chosen public URL.
 		route, err := config.ParseRoute(s.flags["route"], nil, "")
 		// Reject invalid origins before serializing them.
@@ -338,6 +342,19 @@ func (s *session) applyInitEndpoint(app *initApp) error {
 		app.Project.Env = map[string]string{"MINION_ORIGIN": route.URL}
 	}
 	return nil
+}
+
+// applyInitRoute publishes a selected Compose service only when the operator supplies a route.
+func applyInitRoute(app *initApp, route string) {
+	// An absent override preserves the route and exposure discovered in app metadata.
+	if route == "" {
+		return
+	}
+	app.Project.Endpoint.Route = route
+	// An explicit route authorizes publishing a formerly internal Compose service.
+	if app.Kind == "compose" {
+		app.Project.Endpoint.Exposure = "public"
+	}
 }
 
 // sortedInitKeys keeps prompts, generated paths and receipts stable across map iteration order.

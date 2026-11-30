@@ -187,6 +187,11 @@ func (c *Controller) apiControllerMaintenance(r *http.Request, p []string, actor
 
 // controllerUpdateIdle rejects accepted or uncertain workload changes before restart.
 func (c *Controller) controllerUpdateIdle() error {
+	for _, job := range c.state.ProvisioningJobs {
+		if provisioningActive(job.Status) {
+			return model.Err("CONTROLLER_BUSY", "Resolve provisioning jobs before updating the controller")
+		}
+	}
 	// Reject workload operations whose external effects are not settled.
 	for _, op := range c.state.Operations {
 		// Unfinished or interrupted operations require resolution before an API restart.
@@ -206,6 +211,10 @@ func (c *Controller) controllerUpdateIdle() error {
 
 // controllerRecoveryIdle includes uncertain jobs that may already have changed data.
 func (c *Controller) controllerRecoveryIdle() error {
+	// Durable workflows own private pods until cleanup has been acknowledged.
+	if err := c.controllerWorkflowsIdle(); err != nil {
+		return err
+	}
 	// Recovery reservations include uncertain jobs that may have changed data.
 	for _, job := range c.state.RecoveryJobs {
 		// Active or uncertain jobs retain ownership of their workload effects.

@@ -31,6 +31,13 @@ type host interface {
 // localHost supplies real privileged Linux inspection without shell evaluation.
 type localHost struct{}
 
+var k3sOverlaySnapshotEntry = regexp.MustCompile(`^agent/containerd/io\.containerd\.snapshotter\.v1\.overlayfs/snapshots/[0-9]+/fs/.+`)
+
+func isK3sOverlayWhiteout(root, relative string, mode os.FileMode, device uint64) bool {
+	return root == "/var/lib/rancher/k3s" && mode.Type() == os.ModeDevice|os.ModeCharDevice &&
+		device == 0 && k3sOverlaySnapshotEntry.MatchString(filepath.ToSlash(relative))
+}
+
 // platform requires an installed Docker source and refuses unresolved runtime changes.
 func (localHost) platform(state string) error {
 	// Other systems may render help but cannot authorize host preparation.
@@ -197,6 +204,11 @@ func hashEntry(h io.Writer, root, name string, entry os.DirEntry, a *Asset) erro
 	// Stale Unix socket names carry no recoverable bytes; originals remain in quarantine,
 	// while GNU tar deliberately omits sockets from the independent cold archive.
 	if info.Mode()&os.ModeSocket != 0 {
+		return nil
+	}
+	// OverlayFS represents removed lower-layer entries with a 0:0 character
+	// device. Archive that metadata inside K3s snapshots without opening it.
+	if isK3sOverlayWhiteout(root, rel, info.Mode(), uint64(stat.Rdev)) {
 		return nil
 	}
 	// Devices and FIFOs are outside the persistent cluster backup contract.

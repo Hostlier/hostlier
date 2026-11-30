@@ -17,7 +17,7 @@ import (
 // one-shot API. It does not poll a worker or repeat the initiating mutation.
 func (s controlService) WatchJob(ctx context.Context, in *connect.Request[pb.JobRequest], out *connect.ServerStream[pb.Event]) error {
 	parts := strings.Split(in.Msg.Route, "/")
-	if len(parts) != 4 || parts[1] != "v1" || !scopeName.MatchString(parts[3]) || !(parts[2] == "planning" || parts[2] == "approvals" || parts[2] == "recovery-jobs") {
+	if len(parts) != 4 || parts[1] != "v1" || !scopeName.MatchString(parts[3]) || !(parts[2] == "planning" || parts[2] == "provisioning" || parts[2] == "approvals" || parts[2] == "recovery-jobs") {
 		return publicRPCError(model.Err("INVALID_REQUEST", "Invalid receipt route"))
 	}
 	if ctx.Value(fleetContext{}) != nil && !model.FleetRoute(in.Msg.Route) {

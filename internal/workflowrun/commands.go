@@ -1,0 +1,285 @@
+package workflowrun
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+
+	"hostlier/pkg/workflowkit"
+)
+
+// session tracks replay position for exactly one controller-owned pod attachment.
+type session struct {
+	runID    string
+	attempt  int
+	position int
+	hello    bool
+	step     *Step
+}
+
+// commands interprets sequential worker requests; the database remains authoritative.
+func (e *Engine) commands(run Run, wire *workflowkit.Wire) error {
+	s := &session{runID: run.ID, attempt: run.Attempt}
+	// A completed workflow closes the stream after its final durable acknowledgement.
+	for {
+		var command workflowkit.Message
+		// EOF without explicit completion is classified by finishAttempt.
+		if err := wire.Read(&command); err != nil {
+			return err
+		}
+		reply, done, err := e.command(s, command)
+		// Errors are bounded public codes, never author diagnostics or checkpoint values.
+		if err != nil {
+			reply = workflowkit.Reply{Error: "Workflow command rejected; inspect retained history"}
+		}
+		writeErr := wire.Write(reply)
+		// A missing acknowledgement cannot authorize another activity in this process.
+		if err != nil || writeErr != nil {
+			return errors.Join(err, writeErr)
+		}
+		// End the attachment only after its terminal reply was sent.
+		if done {
+			return nil
+		}
+	}
+}
+
+// command fences old pods against cancellation and changed attempts before any durable write.
+func (e *Engine) command(s *session, message workflowkit.Message) (workflowkit.Reply, bool, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	run, err := e.Get(s.runID)
+	// No old worker may publish a checkpoint after revocation or recovery.
+	if err != nil || run.Status != "running" || run.Attempt != s.attempt {
+		return workflowkit.Reply{}, false, ErrConflict
+	}
+	// Every worker must bind its authored identity before executing any orchestration.
+	if message.Kind == "hello" {
+		return e.hello(s, &run, message)
+	}
+	// Activity admission requires the workflow identity handshake first.
+	if !s.hello {
+		return workflowkit.Reply{}, false, errors.New("missing workflow hello")
+	}
+	return e.dispatchCommand(s, &run, message)
+}
+
+// hello detects accidental or incompatible binaries before activity admission.
+func (e *Engine) hello(s *session, run *Run, message workflowkit.Message) (workflowkit.Reply, bool, error) {
+	// Authored identity is immutable for all pod attempts of the same run.
+	if s.hello || !idPattern.MatchString(message.Name) || !idPattern.MatchString(message.Version) {
+		return workflowkit.Reply{}, false, ErrConflict
+	}
+	// An existing history cannot adopt another authored workflow identity.
+	if run.Name != "" && (run.Name != message.Name || run.Version != message.Version) {
+		return workflowkit.Reply{}, false, ErrConflict
+	}
+	run.Name, run.Version = message.Name, message.Version
+	s.hello = true
+	err := e.commit(run, nil, event("worker-ready", nil, nil))
+	return workflowkit.Reply{Action: "ready"}, false, err
+}
+
+// dispatchCommand confines the protocol to recorded activities, checkpoints and terminal results.
+func (e *Engine) dispatchCommand(s *session, run *Run, message workflowkit.Message) (workflowkit.Reply, bool, error) {
+	// Every author-controlled value is bounded before journal serialization.
+	if !validData(message.Data) {
+		return workflowkit.Reply{}, false, errors.New("invalid workflow data")
+	}
+	// Preserve room for terminal metadata and cleanup after a noisy activity exhausts its history budget.
+	if run.HistoryBytes+int64(len(message.Data)) > 64<<20 || run.Revision >= 10000 {
+		return workflowkit.Reply{}, false, ErrHistoryLimit
+	}
+	// No arbitrary host command or filesystem path exists in this protocol.
+	switch message.Kind {
+	case "activity": // Reserve or replay one deterministic activity position.
+		return e.activity(s, run, message)
+	case "checkpoint", "activity-completed", "activity-failed": // Mutate only the current reserved activity.
+		return e.activityResult(s, run, message)
+	case "finished", "failed": // Publish a terminal orchestration result.
+		return e.completed(s, run, message)
+	default: // Unknown extensions cannot silently change execution semantics.
+		return workflowkit.Reply{}, false, errors.New("unsupported workflow command")
+	}
+}
+
+// activity checks history order and inputs before granting permission to execute code.
+func (e *Engine) activity(s *session, run *Run, message workflowkit.Message) (workflowkit.Reply, bool, error) {
+	// Sequential execution prevents overlapping checkpoints or ambiguous step identities.
+	if s.step != nil || !idPattern.MatchString(message.ID) || !idPattern.MatchString(message.Name) || s.position >= 1000 {
+		return workflowkit.Reply{}, false, ErrConflict
+	}
+	step, err := e.journal.WorkflowStep(run.ID, s.position)
+	// A failed history read must never rerun an existing effect.
+	if err != nil {
+		return workflowkit.Reply{}, false, err
+	}
+	// An existing position must be reconciled against its original receipt.
+	if step != nil {
+		return e.existingActivity(s, run, step, message)
+	}
+	// A new position is allowed only after replay reaches the end of recorded work.
+	if s.position != run.Steps {
+		return workflowkit.Reply{}, false, ErrConflict
+	}
+	step = &Step{Index: s.position, ID: message.ID, Name: message.Name, Input: message.Data, ResumeSafe: message.ResumeSafe}
+	run.Steps++
+	return e.beginActivity(s, run, step)
+}
+
+// existingActivity rejects nondeterministic changes and reuses completed results without side effects.
+func (e *Engine) existingActivity(s *session, run *Run, step *Step, message workflowkit.Message) (workflowkit.Reply, bool, error) {
+	// Sequence, logical identity, input and retry contract are all part of deterministic history.
+	if step.ID != message.ID || step.Name != message.Name || step.ResumeSafe != message.ResumeSafe || !sameJSON(step.Input, message.Data) {
+		return workflowkit.Reply{}, false, ErrConflict
+	}
+	// Recorded results are replayed even if the external world has since changed.
+	if step.Status == "completed" {
+		s.position++
+		return workflowkit.Reply{Action: "replay", Data: step.Output}, false, nil
+	}
+	// Retrying an uncheckpointed non-idempotent activity is never implied by replay.
+	if !step.ResumeSafe {
+		return workflowkit.Reply{}, false, errors.New("activity cannot safely resume")
+	}
+	return e.beginActivity(s, run, step)
+}
+
+// beginActivity commits a started receipt before returning an execution capability.
+func (e *Engine) beginActivity(s *session, run *Run, step *Step) (workflowkit.Reply, bool, error) {
+	step.Recovery = ManualRecovery
+	// Explicit safe resumption never grants infrastructure inspection authority.
+	if step.ResumeSafe {
+		step.Recovery = CheckpointRecovery
+	}
+	item := BeginActivity(run, step)
+	// A lost start acknowledgement remains recoverable under the activity's explicit safety contract.
+	if err := e.commit(run, step, item); err != nil {
+		return workflowkit.Reply{}, false, err
+	}
+	s.step = step
+	return workflowkit.Reply{Action: "execute", Execution: run.ID + "/" + step.ID, Attempt: step.Attempt, Checkpoint: step.Checkpoint}, false, nil
+}
+
+// activityResult acknowledges checkpoints and completion only after the matching journal commit.
+func (e *Engine) activityResult(s *session, run *Run, message workflowkit.Message) (workflowkit.Reply, bool, error) {
+	step := s.step
+	// Only the currently executing activity can change its checkpoint or terminal receipt.
+	if step == nil || step.ID != message.ID {
+		return workflowkit.Reply{}, false, ErrConflict
+	}
+	item := event(message.Kind, step, message.Data)
+	// Checkpoint and success are intentionally separate transitions.
+	switch message.Kind {
+	case "checkpoint": // The checkpoint supersedes only this activity's previous checkpoint.
+		item = SaveCheckpoint(step, message.Data)
+	case "activity-completed": // Output is durable before workflow code can observe success.
+		item = CompleteActivity(step, message.Data)
+	case "activity-failed": // Preserve checkpoint and require an explicit later resume.
+		step.Status = "failed"
+		run.Status, run.Outcome, run.Code = "cleanup", "failed", "ACTIVITY_FAILED"
+	}
+	err := e.commit(run, step, item)
+	// Advance the replay cursor only after successful completion was committed.
+	if err == nil && message.Kind == "activity-completed" {
+		s.position++
+		s.step = nil
+	}
+	return workflowkit.Reply{Action: "saved"}, message.Kind == "activity-failed", err
+}
+
+// completed rejects early returns that skip historical activities or leave effects unresolved.
+func (e *Engine) completed(s *session, run *Run, message workflowkit.Message) (workflowkit.Reply, bool, error) {
+	// A different control-flow path cannot silently abandon recorded work.
+	if s.step != nil || s.position != run.Steps {
+		return workflowkit.Reply{}, false, ErrConflict
+	}
+	run.Status, run.Outcome = "cleanup", "succeeded"
+	run.Result = message.Data
+	// Failed workflow code retains its exact diagnostic in protected history.
+	if message.Kind == "failed" {
+		run.Outcome, run.Code, run.Result = "failed", "WORKFLOW_FAILED", nil
+	}
+	err := e.commit(run, nil, event(message.Kind, nil, message.Data))
+	return workflowkit.Reply{Action: "saved"}, true, err
+}
+
+// sameJSON ignores object key ordering while preserving exact JSON value semantics.
+func sameJSON(left, right json.RawMessage) bool {
+	var a, b any
+	first := json.NewDecoder(bytes.NewReader(left))
+	first.UseNumber()
+	second := json.NewDecoder(bytes.NewReader(right))
+	second.UseNumber()
+	// Invalid persisted inputs cannot match a fresh request.
+	if first.Decode(&a) != nil || second.Decode(&b) != nil {
+		return false
+	}
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	return bytes.Equal(x, y)
+}
+
+// Playback verifies a portable history stream and calls the observer without executing user code.
+func Playback(input io.Reader, observe func(Event) error) error {
+	scanner := bufio.NewScanner(input)
+	scanner.Buffer(make([]byte, 4096), 8<<20)
+	var id string
+	var sequence int64
+	// JSONL playback is streaming and bounded even for long histories.
+	for {
+		var item Event
+		err := readHistoryEvent(scanner, &item)
+		// Only a nonempty, contiguous history has a valid end marker.
+		if errors.Is(err, io.EOF) && sequence > 0 {
+			return nil
+		}
+		// Malformed or oversized frames invalidate the exported history.
+		if err != nil {
+			return err
+		}
+		// A gap or unsupported format cannot be presented as valid replay.
+		if !validHistoryPosition(item, sequence) {
+			return errors.New("invalid workflow history sequence")
+		}
+		// A single export must never combine different executions.
+		if id != "" && id != item.RunID {
+			return errors.New("mixed workflow histories")
+		}
+		id, sequence = item.RunID, item.Sequence
+		// Stop streaming when the observer cannot consume another event.
+		if err := observe(item); err != nil {
+			return err
+		}
+	}
+}
+
+// validHistoryPosition rejects unknown formats and gaps before displaying private history.
+func validHistoryPosition(item Event, sequence int64) bool {
+	return item.Version == 1 && item.Sequence == sequence+1 && digestPattern.MatchString(item.RunID)
+}
+
+// readHistoryEvent preserves strict JSONL validation with room for existing deployment receipts.
+func readHistoryEvent(scanner *bufio.Scanner, item *Event) error {
+	// EOF remains distinct from malformed or oversized history data.
+	if !scanner.Scan() {
+		// A size failure cannot look like a complete export.
+		if err := scanner.Err(); err != nil {
+			return err
+		} // A size failure cannot look like a complete export.
+		return io.EOF
+	}
+	decoder := json.NewDecoder(bytes.NewReader(scanner.Bytes()))
+	decoder.DisallowUnknownFields()
+	// Exactly one event may occupy each history line.
+	if err := decoder.Decode(item); err != nil {
+		return err
+	}
+	// Concatenated objects must not hide events from sequence validation.
+	if decoder.Decode(new(any)) != io.EOF {
+		return errors.New("invalid workflow history frame")
+	}
+	return nil
+}

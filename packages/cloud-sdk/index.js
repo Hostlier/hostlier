@@ -3,7 +3,9 @@ import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import YAML from 'yaml';
-import { controllerRunner } from './controller.js';
+import { controllerRunner, cronLogPath, cronPath } from './controller.js';
+export { openHostlierMemory } from './memory.js';
+export { openHostlierMemoryController, readMemoryProject, startHostlierMemory, validateMemoryProject } from './memory-control.js';
 
 const namePattern = /^[a-z][a-z0-9-]{0,62}$/;
 const postgresDatabasePattern = /^[a-z][a-z0-9_]{0,47}$/;
@@ -82,6 +84,22 @@ function render(project) {
   const source = YAML.stringify(project);
   if (Buffer.byteLength(source) > sizeLimit) throw new Error('Rendered project exceeds Hostlier’s configuration limit');
   return source;
+}
+
+// Normalize only the cron defaults the controller adds to a reviewed project.
+function normalizeCron(project) {
+  const normalize = schedule => {
+    if (typeof schedule?.schedule !== 'string') return;
+    schedule.schedule = schedule.schedule.trim();
+    if (!schedule.timeZone) schedule.timeZone = 'Etc/UTC';
+    if (Array.isArray(schedule.args) && schedule.args.length === 0) delete schedule.args;
+  };
+  if (project.kind === 'cron') {
+    normalize(project);
+    if (project.port === undefined) project.port = 0;
+    if (project.env && Object.keys(project.env).length === 0) delete project.env;
+  }
+  for (const schedule of Object.values(project.cron ?? {})) normalize(schedule);
 }
 
 async function atomicWrite(path, value) {
@@ -190,6 +208,8 @@ export async function createHostlierCloud(options) {
   }
 
   function ready(status) {
+    if (status.cronReconcilePending) return false;
+    if (status.spec.kind === 'cron') return ['scheduled', 'paused'].includes(status.status);
     return status.status === 'running' && typeof status.url === 'string' && !!status.url && status.runtimeStatus?.running !== false && (status.runtimeStatus?.readyReplicas === undefined || status.runtimeStatus.readyReplicas > 0);
   }
 
@@ -208,7 +228,9 @@ export async function createHostlierCloud(options) {
     const project = structuredClone(template);
     project.name = name;
     if (!routes || typeof routes !== 'object' || Array.isArray(routes)) throw new Error('routes must map endpoint names to customer addresses');
-    if (project.endpoints && Object.keys(project.endpoints).length) {
+    if (project.kind === 'cron') {
+      if (route !== undefined || Object.keys(routes).length || replicas !== undefined) throw new Error('Standalone cron jobs cannot receive routes or replica counts');
+    } else if (project.endpoints && Object.keys(project.endpoints).length) {
       const names = Object.keys(project.endpoints).sort();
       const primary = project.primaryEndpoint || ['http', 'main', 'default'].find(name => name in project.endpoints) || names[0];
       for (const endpointName of Object.keys(routes)) if (!(endpointName in project.endpoints)) throw new Error('Route names an unknown endpoint');
@@ -232,7 +254,14 @@ export async function createHostlierCloud(options) {
     postgresDatabase(project, databaseName);
     if (compute) project.resources = resources(compute);
     if (replicas !== undefined) project.replicas = replicas;
+    normalizeCron(project);
     return project;
+  }
+
+  async function cron(command, name, signal, ...args) {
+    cronPath(name);
+    const reply = await invoke(['cron', command, name, ...args, '--json'], signal);
+    return JSON.parse(reply.stdout);
   }
 
   function canonical(value) {
@@ -245,6 +274,16 @@ export async function createHostlierCloud(options) {
 
   return {
     bundleDigest: digest,
+    async cronStatus(name, { signal } = {}) { return cron('status', name, signal); },
+    async cronHistory(name, { signal } = {}) { return (await cron('history', name, signal)).runs; },
+    async cronLogs(name, runId, { tail, signal } = {}) {
+      cronLogPath(cronPath(name), runId, tail);
+      return (await cron('logs', name, signal, runId, ...(tail === undefined ? [] : ['--tail', String(tail)]))).text;
+    },
+    async pauseCron(name, { signal } = {}) { return cron('pause', name, signal); },
+    async resumeCron(name, { signal } = {}) { return cron('resume', name, signal); },
+    async runCronNow(name, { signal } = {}) { return cron('run-now', name, signal); },
+    async deleteCron(name, { signal } = {}) { return cron('delete', name, signal); },
     async setSecret(name, value, { signal } = {}) {
       identifier(name);
       if (!(typeof value === 'string' || value instanceof Uint8Array) || Buffer.byteLength(value) < 1 || Buffer.byteLength(value) > 65536) throw new Error('Invalid stored secret value');
@@ -274,6 +313,7 @@ export async function createHostlierCloud(options) {
         const wanted = parseProject(render(record.project));
         wanted.image = actual.image;
         if (wanted.source) wanted.source.image = actual.image;
+        normalizeCron(wanted);
         if (!ready(status) || actual.image !== expectedImageDigest || !isDeepStrictEqual(wanted, actual)) throw new Error('Pending operation is not confirmed ready with the exact desired project; reconcile manually');
         const metadata = { name, bundleDigest: digest };
         if (record.action === 'deploy') metadata.createDigest = createDigest(record.project);

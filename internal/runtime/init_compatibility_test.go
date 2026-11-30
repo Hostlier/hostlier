@@ -31,13 +31,18 @@ func initRuntimeProjects(t *testing.T) (model.Project, model.Project) {
 	compose := `services:
   web:
     build: .
-    expose: [8080]
+    ports: ['8080:8080']
+    cpus: 0.5
+    mem_limit: 128m
+    stop_grace_period: 45s
     depends_on: [cache, db]
     environment:
       NODE_ENV: production
       API_TOKEN: source-token-must-not-ship
   cache:
     image: redis:7
+    entrypoint: redis-server
+    command: '--appendonly yes --save ""'
     environment:
       CACHE_TOKEN: source-cache-token
     volumes: [cache-data:/data]
@@ -192,6 +197,7 @@ func assertInitK3sPod(t *testing.T, web model.Project, manifests []map[string]an
 		t.Fatal(members)
 	}
 	cache := members[0].(map[string]any)
+	assertInitK3sComposeOptions(t, pod, primary, cache)
 	// The persistent cache must participate in native sidecar startup ordering.
 	if cache["restartPolicy"] != "Always" || cache["startupProbe"] == nil || len(cache["volumeMounts"].([]any)) != 1 {
 		t.Fatal(cache)
@@ -209,20 +215,38 @@ func assertInitK3sPod(t *testing.T, web model.Project, manifests []map[string]an
 	initManifest(t, manifests, "PersistentVolumeClaim")
 }
 
+// assertInitK3sComposeOptions verifies converted process and allocation settings reach the real pod renderer.
+func assertInitK3sComposeOptions(t *testing.T, pod, primary, cache map[string]any) {
+	t.Helper()
+	limits := primary["resources"].(map[string]any)["limits"]
+	// K3s allocates the exact imported limits and the group's combined termination budget.
+	if !reflect.DeepEqual(limits, &model.Limits{CPU: "0.5", Memory: "131072Ki"}) || pod["terminationGracePeriodSeconds"] != 55 {
+		t.Fatal("Compose resource or shutdown settings changed", limits, pod["terminationGracePeriodSeconds"])
+	}
+	// Quoted empty arguments must reach a sidecar without being dropped by serialization.
+	if !reflect.DeepEqual(cache["command"], []string{"redis-server"}) || !reflect.DeepEqual(cache["args"], []string{"--appendonly", "yes", "--save", ""}) {
+		t.Fatal("Compose sidecar process changed", cache)
+	}
+}
+
 // assertInitK3sPrivate verifies generated dependency consumers constrain cluster ingress and retain database storage.
 func assertInitK3sPrivate(t *testing.T, k *K3s, db model.Project, manifests []map[string]any) {
 	t.Helper()
 	policy := initManifest(t, manifests, "NetworkPolicy")["spec"].(map[string]any)
 	ingress := policy["ingress"].([]any)
 	// A separate app is private to the selected consumer, never exposed cluster-wide.
-	if len(ingress) != 1 {
+	if len(ingress) != 2 {
 		t.Fatal(ingress)
 	}
 	expected := map[string]any{"from": []any{k.namespacePeer("web")}, "ports": []any{map[string]any{"protocol": "TCP", "port": db.Port}}}
-	// Private ingress retains exactly the generated consumer and database port.
+	// Private endpoint grants remain present alongside Compose shared-network access.
 	if !reflect.DeepEqual(ingress[0], expected) {
 		t.Fatal(ingress)
 	} // Preserve the exact consumer and database listener.
+	// The shared Compose bridge also authorizes all ports from the same owning application.
+	if !reflect.DeepEqual(ingress[1], map[string]any{"from": []any{k.namespacePeer("web")}}) {
+		t.Fatal(ingress)
+	}
 	deployment := initManifest(t, manifests, "Deployment")
 	raw, _ := json.Marshal(deployment)
 	// Database exec readiness and mount paths survive without requiring a Node runtime inside its image.
@@ -332,6 +356,11 @@ func assertInitDockerMember(t *testing.T, body map[string]any, encoded string, w
 	if strings.Contains(encoded, "redis") && !strings.Contains(encoded, "CACHE_TOKEN=resolved-cache") {
 		t.Fatal("cache credential missing")
 	} // Cache credentials never require the primary's token.
+	// Compose string commands must survive JSON encoding with their original argument boundaries.
+	if strings.Contains(encoded, "redis") {
+		assertInitDockerComposeCommand(t, body)
+	}
+	// Independent apps receive their own resolved secret destinations.
 	if strings.Contains(encoded, "postgres") && !strings.Contains(encoded, "POSTGRES_PASSWORD=resolved-db") {
 		t.Fatal("database credential missing")
 	} // Independent apps receive their own resolved secret destinations.
@@ -343,5 +372,19 @@ func assertInitDockerPrimary(t *testing.T, body map[string]any, encoded string) 
 	// Prepared primary configuration cannot inherit sidecar credentials or an imposed entrypoint.
 	if !strings.Contains(encoded, "API_TOKEN=resolved-web") || strings.Contains(encoded, "resolved-cache") || body["Entrypoint"] != nil {
 		t.Fatal("primary settings changed")
+	}
+	host := body["HostConfig"].(map[string]any)
+	// The Docker API receives byte and nanocore limits, plus the imported stop timeout.
+	if host["Memory"] != float64(134217728) || host["NanoCpus"] != float64(500000000) || body["StopTimeout"] != float64(45) {
+		t.Fatal("Compose allocation or shutdown settings changed", host, body["StopTimeout"])
+	}
+}
+
+// assertInitDockerComposeCommand checks decoded Docker JSON rather than the initializer's intermediate model.
+func assertInitDockerComposeCommand(t *testing.T, body map[string]any) {
+	t.Helper()
+	// An explicit entrypoint and the quoted empty argument must retain their independent fields.
+	if !reflect.DeepEqual(body["Entrypoint"], []any{"redis-server"}) || !reflect.DeepEqual(body["Cmd"], []any{"--appendonly", "yes", "--save", ""}) {
+		t.Fatal("Compose sidecar process changed", body)
 	}
 }

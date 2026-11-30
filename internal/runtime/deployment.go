@@ -172,7 +172,7 @@ func (d *dockerDeployment) prepareVolumes() error {
 	ctx := d.ctx
 	var e error
 
-	d.network, e = r.ensureNetwork(ctx, d.spec.Name)
+	d.network, e = r.ensureApplicationNetwork(ctx, d.spec)
 	// Require the owned application network before creating volume mounts.
 	if e != nil {
 		return e
@@ -324,7 +324,7 @@ func (d *dockerDeployment) activate() error {
 	var e error
 
 	// Stable private discovery switches only after all required probes pass.
-	if err := d.privateAlias(); err != nil {
+	if err := d.activateAliases(); err != nil {
 		return err
 	}
 	upstreams := map[string]string{}
@@ -454,6 +454,8 @@ func (d *dockerDeployment) rollbackGroup(ctx context.Context) {
 	cleanup := ctx
 	// A separate budget and durable queue cover anchors even when primary creation failed.
 	d.cleanupFailedGroup()
+	// Restore shared discovery after removing the failed candidate namespace.
+	_ = r.publishSharedAliases(cleanup, d.old.Spec, d.old.Anchor)
 	// Restore the old private alias after a failed candidate transition.
 	if d.old.Anchor != "" && d.old.Spec.Endpoint != nil && d.old.Spec.Endpoint.Exposure == "private" {
 		_ = r.aliasGroupNetwork(cleanup, d.old.Anchor, r.applicationNetwork(d.old.Name), d.old.Name)

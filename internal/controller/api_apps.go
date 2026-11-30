@@ -115,11 +115,15 @@ func (c *Controller) applicationAction(r *http.Request, app *Application, actor 
 	if err := decode(r, &b); err != nil {
 		return nil, err
 	}
-	return c.queueAppAction(app, b.Action, b.Purge, actor)
+	return c.queueAppActionForJob(app, b.Action, b.Purge, actor, provisioningID(r.Context()))
 }
 
 // queueAppAction applies the shared lifecycle checks; the actor lets scoped devices follow their operation.
 func (c *Controller) queueAppAction(app *Application, action string, purge bool, actor string) (any, error) {
+	return c.queueAppActionForJob(app, action, purge, actor, "")
+}
+
+func (c *Controller) queueAppActionForJob(app *Application, action string, purge bool, actor, jobID string) (any, error) {
 	if app.Spec.Kind == model.CronKind {
 		return nil, model.Err("INVALID_ACTION", "Use hostlier cron for scheduled workload actions")
 	}
@@ -135,7 +139,7 @@ func (c *Controller) queueAppAction(app *Application, action string, purge bool,
 	if err := c.validateProviderAction(app, action); err != nil {
 		return nil, err
 	}
-	op := &Operation{SwarmID: c.appSwarmID(app.Name), ID: random(), Kind: "action", Name: app.Name, Action: action, Purge: purge, Status: "queued", Actor: actor}
+	op := &Operation{JobID: jobID, SwarmID: c.appSwarmID(app.Name), ID: random(), Kind: "action", Name: app.Name, Action: action, Purge: purge, Status: "queued", Actor: actor}
 	return c.acceptOperation(op)
 }
 

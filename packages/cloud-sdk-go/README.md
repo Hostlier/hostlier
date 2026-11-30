@@ -87,3 +87,92 @@ _, err = next.Upgrade(ctx, cloudsdk.CreateOptions{
 `ExpandSidecarVolume(ctx, name, "storage", "data", "10Gi")` submits a complete Hostlier update that increases one declared sidecar volume without changing the pinned bundle identity. It rejects equal sizes and shrinking. Hostlier runtime support for expansion varies by storage backend, and a declared volume size is not an enforced quota on Docker or local-path Kubernetes storage; the application needs a separate write limit to enforce a subscription cap.
 
 Image-based v1 and v2 bundles with inline configuration are supported. Local build sources, file-backed managed configs, and project package hooks are excluded. The SDK preserves inline configs, health, sidecars, volumes, dependencies, workflow, and secret bindings. Hostlier's usual plan, approval, and scope rules still apply; the Go SDK does not grant automation authority.
+
+## Durable provisioning jobs over gRPC
+
+The controller can accept a provisioning job before planning, approval, or deployment completes. `SubmitEnsure`, `SubmitUpgrade`, `SubmitStart`, `SubmitStop`, `SubmitDelete`, and `SubmitPurge` return a durable `Job` receipt. They use the existing native gRPC `Command` RPC; `WatchJob` and `WaitJob` use the server-streaming `WatchJob` RPC. No HTTP fallback or client-side background executor is used. Upgrade the workload controller and reinstall `cloud-go` together before using these methods. Accepting the first job advances controller state to version 6, preventing older controllers from loading and discarding the job journal.
+
+```go
+job, err := client.SubmitEnsure(ctx, cloudsdk.CreateOptions{
+    Name: "acme-app", Route: "acme.apps.example.com",
+    Secrets: map[string]string{"API_KEY": "secret://acme-api-key"},
+}, "deployment-acme-generation-1")
+if err != nil { return err }
+// Persist job.ID with the Registry deployment, then return to the HTTP caller.
+// This can run later, including in a restarted Registry process:
+completed, err := client.WaitJob(workerContext, job.ID)
+if err != nil { return err }
+_ = completed.Application
+```
+
+Use a stable request ID containing 1–100 letters, digits, underscores, dots, or hyphens, starting with a letter or digit. IDs are unique per controller actor across applications. Repeating a submission after a lost response returns the same job; changing the action, bundle, or desired input under that ID is rejected. Use a new ID for a new lifecycle intent. The SDK journals the original request privately before submission. An unresolved local intent blocks conflicting mutations, while the controller admits only one active provisioning job per application.
+
+`GetJob(ctx, id)` reads a receipt. `WatchJob(ctx, id, callback)` observes changing receipts and reconnects after transport interruptions. Neither changes local instance state. `WaitJob(ctx, id)` waits for completion and finalizes the matching local pending record; call it again after restarting the process. Cancelling a context stops submission/observation, not already accepted controller work. If submission loses its response, repeat the same submission and request ID to discover its job ID. Existing blocking APIs remain available; durable jobs are an explicit opt-in.
+
+Jobs expose `queued`, `pending`, `running`, `succeeded`, `failed`, or `needs_attention`, plus a phase, approval ID, and operation ID when available. A pending approval uses the normal owner ceremony; an owner-approved all-access service device can execute unattended. Restricted deployment/action grants do not gain access to this new orchestration surface. Jobs and watch streams remain actor-bound, and authority is rechecked before execution. Register instance secrets before submitting a job; submission does not generate or rotate application encryption keys.
+
+Controller restarts resume queued work and unconsumed approvals when still valid. Accepted operations that never crossed the persisted running boundary can execute after restart. Completed operations reconcile without redeployment. Interrupted planning or started operations with uncertain effects report `needs_attention`; Hostlier does not replay them blindly. Inspect the retained approval, operation, and workflow recovery records. For a deployment whose exact reviewed result is confirmed ready, `RecoverPending` can reconcile the SDK journal using the independently reviewed image digest. Definitive pre-operation failures are cleared locally by `WaitJob`; uncertain or partially executed failures retain pending intent. Receipts are currently bounded to 1,000 retained jobs per controller and are not automatically evicted, so request identities remain stable.
+
+Keep `StateDirectory` private, durable, and on a filesystem that supports local advisory locking. Instance locks on Linux/macOS are released when the SDK process exits; an older `.lock` marker still requires inspection rather than automatic removal. Do not run legacy SDK versions concurrently against the same state directory. Multiple Registry hosts need a single owner for each instance's SDK state; this is not a distributed filesystem lock service. Archive bundle versions needed to finalize older jobs. A job's `Application` is its saved completion snapshot; use `StatusSnapshot` for current runtime readiness.
+
+## Cron jobs
+
+Use `Create(ctx, CreateOptions{Name: "daily-report"})` with a standalone `kind: cron` bundle. A service bundle can include named jobs under `cron`. Use a standalone schedule name or a `SERVICE/JOB` target with `CronStatus`, `PauseCron`, `ResumeCron`, `RunCronNow`, `CronHistory`, `CronLogs` and `DeleteCron`.
+
+```go
+run, err := client.RunCronNow(ctx, "acme-app/daily-report")
+if err != nil {
+    return err
+}
+// Use run.RunID to look up the outcome in CronHistory and read it with CronLogs.
+```
+
+Run-now waits for the controller to accept the Job. History reports execution status. A nil log tail uses the controller default. Cron lifecycle calls use normal approvals and preserve the SDK's local instance records.
+
+## Read memory exports
+
+Issue an export grant with `hostlier memory grant library files --allow read --output grant.json --server storage`. Open the grant independently of the Cloud SDK management client.
+
+```go
+memory, err := cloud.OpenMemory(cloud.MemoryOptions{GrantFile: "/run/secrets/grant.json"})
+if err != nil {
+    return err
+}
+data, err := memory.ReadFile(ctx, "reports/daily.json")
+```
+
+Use relative paths. Use `OpenFile` and close the returned stream when reading large files. Select `Protocol: "s3"` for an S3-only export. Supply the HTTPS `ControllerURL` if the grant file was created over the local controller socket.
+
+## Set up and manage memory from the SDK
+
+On the storage host, use `StartMemoryController` with an installed `hostlier-controller` binary, an existing memory root, and a dedicated state directory. It creates the default config if absent and starts the memory service on loopback.
+
+```go
+process, err := cloud.StartMemoryController(ctx, cloud.MemoryStartOptions{
+    MemoryRoot: "/srv/shared", StateDirectory: "/var/lib/hostlier-memory",
+    Hostname: "storage.example.com",
+})
+if err != nil {
+    return err
+}
+defer process.Stop()
+storage, err := cloud.OpenMemoryController(ctx, cloud.MemoryControllerOptions{
+    SocketPath: process.SocketPath, ControllerURL: "https://storage.example.com",
+})
+if err != nil {
+    return err
+}
+defer storage.Close()
+project, err := cloud.ReadMemoryProject("/etc/hostlier-memory/library.hostlier")
+if err != nil {
+    return err
+}
+if _, err := storage.Deploy(ctx, project); err != nil {
+    return err
+}
+grant, err := storage.Grant(ctx, "library", "files", cloud.MemoryGrantOptions{
+    Output: "/run/secrets/library-grant.json",
+})
+```
+
+Use `CredentialFile` instead of `SocketPath` for a remote signed owner device. Remote mutations follow retained approvals. For a separate review step, use `Plan` and `Apply`. The client also supports `List`, `Status`, `Operation`, `Start`, `Stop`, `Restart`, `Delete`, `Grants`, `Revoke` and native WebDAV `Mount`. Host data stays on disk after deleting a deployment. Grant files are created once with mode 0600, and mounting uses the local OS client and its credential handling.

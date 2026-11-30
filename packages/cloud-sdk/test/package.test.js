@@ -20,5 +20,7 @@ test('npm package includes the direct controller transport', async t => {
   const files = new Set(JSON.parse(result.stdout)[0].files.map(file => file.path));
   assert(files.has('index.js'));
   assert(files.has('controller.js'));
+  assert(files.has('memory.js'));
+  assert(files.has('memory-control.js'));
   assert(files.has('index.d.ts'));
 });

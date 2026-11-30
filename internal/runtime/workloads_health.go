@@ -83,6 +83,10 @@ func (r *Runtime) componentHealthy(ctx context.Context, app, id string) bool {
 
 // healthDiscovery keeps private network reachability aligned with group readiness.
 func (r *Runtime) healthDiscovery(ctx context.Context, app appRecord, status string) error {
+	// Shared discovery follows the same readiness boundary for public and private groups.
+	if err := r.sharedHealthDiscovery(ctx, app, status); err != nil {
+		return err
+	}
 	// Only standalone private listeners have a discoverable private network address.
 	if app.Spec.Endpoint == nil || app.Spec.Endpoint.Exposure != "private" {
 		return nil

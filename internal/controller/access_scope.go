@@ -160,7 +160,7 @@ func scopedProject(p model.Project, allowed []string) bool {
 		return false
 	}
 	// Workflows and dependencies may execute external provisioning during preparation.
-	if p.Workflow != nil || len(p.Dependencies) > 0 || len(p.Volumes) > 0 {
+	if p.Workflow != nil || len(p.Dependencies) > 0 || len(p.Volumes) > 0 || len(p.Binds) > 0 || len(p.Networks) > 0 {
 		return false
 	}
 	// Native Fused bindings are checked before they are lowered to environment references.

@@ -94,6 +94,12 @@ func (d *k3sDeployment) rollback() {
 		_ = k.scale(cleanup, d.namespace, d.old.RuntimeID, model.DesiredReplicas(d.old.Spec))
 		_ = k.ready(cleanup, d.namespace, d.old.RuntimeID)
 	}
+	// Restore old shared DNS and remove any newly introduced candidate aliases.
+	restore := d.old.Spec
+	restore.Name = d.spec.Name
+	_ = k.reconcileNetworkServices(cleanup, restore, d.old.RuntimeID, d.spec)
+	// Primary service names may change when Compose peer aliases are introduced.
+	_ = k.preparePrimaryServiceSwitch(cleanup, restore, d.spec)
 	// Reinstate the old policy and service when an earlier version existed.
 	if d.hasOld {
 		// Network recovery never needs to rematerialize retained file secrets.
@@ -101,7 +107,7 @@ func (d *k3sDeployment) rollback() {
 		_, _ = k.groupService(cleanup, d.old.Spec, d.old.RuntimeID)
 		d.s.Apps[d.spec.Name] = d.old
 	} else {
-		_ = k.remove(cleanup, "service", "app", d.namespace)
+		_ = k.remove(cleanup, "service", applicationServiceName(d.spec), d.namespace)
 		delete(d.s.Apps, d.spec.Name)
 	}
 	// A failed attempt must not leave newly written credentials behind for a version that never used them.
@@ -120,6 +126,10 @@ func (d *k3sDeployment) stopOldWriter() error {
 	d.manifests, e = k.K3sManifests(d.spec, d.dc)
 	// Do not stop a working previous version if manifest generation failed.
 	if e != nil {
+		return e
+	}
+	// Require existing host files or directories before stopping the old workload.
+	if e = resolveK3sServerBinds(d.manifests); e != nil {
 		return e
 	}
 	d.manifests = k.withPullSecret(d.spec, d.manifests, d.pullConfig)
@@ -168,9 +178,17 @@ func (d *k3sDeployment) activate() error {
 	ctx := d.ctx
 	var e error
 
+	// Release an obsolete primary name before it becomes a peer alias.
+	if e = k.preparePrimaryServiceSwitch(ctx, d.spec, d.old.Spec); e != nil {
+		return e
+	}
 	upstream, e := k.groupService(ctx, d.spec, d.version)
 	// Require a private allocated service endpoint before edge activation.
 	if e != nil {
+		return e
+	}
+	// Publish shared discovery only after rollout readiness, with rollback of removed aliases.
+	if e = k.reconcileNetworkServices(ctx, d.spec, d.version, d.old.Spec); e != nil {
 		return e
 	}
 	d.out = model.Deployment{Endpoints: endpointURLs(d.spec), Name: d.spec.Name, URL: d.route.URL, RuntimeID: d.version, ImageDigest: d.spec.Image, Status: "running"}
