@@ -74,4 +74,74 @@ hostlier cron resume analytics/daily-report
 
 Stopping the service leaves its schedules active. Pause a job to suspend automatic runs. Redeploying a retained job updates its template and keeps its pause state and retained history. Remove a job from the file and redeploy to remove its schedule and runs. `hostlier cron delete SERVICE/JOB` removes them immediately, and a later deploy recreates the job if it is still declared. Deleting the service removes all its jobs.
 
+## Every cron job runs as a durable workflow under the hood
+
+Hostlier automatically tracks every cron execution in its durable encrypted workflow journal (`workflow_runs` and `workflow_history` in `state.db`), so you don't need to author a custom Go workflow unless you want multi-step code checkpoints or `workflowkit.Sleep` timers.
+
+A cron job (standalone `kind: cron` or under a service's `cron:` map) can declare any of three targets:
+
+### 1. Call an HTTP / API endpoint directly (`http:`)
+
+No container image or Go workflow binary is required — the controller runs a single-step durable workflow on the schedule, expands `${SECRET_NAME}` placeholders in headers from encrypted Hostlier secrets, and blocks private/loopback/metadata IPs:
+
+```yaml
+version: 2
+kind: cron
+name: sync-api
+schedule: "0 * * * *"
+timeZone: Europe/London
+http:
+  method: POST
+  url: https://api.example.com/webhooks/sync
+  headers:
+    Content-Type: application/json
+    Authorization: "Bearer ${API_TOKEN}"
+  body: '{"mode":"incremental"}'
+  timeoutSeconds: 30
+secrets:
+  API_TOKEN: secret://billing-api-token
+```
+
+Scaffold with `hostlier init --kind cron --schedule "0 * * * *" --http-url https://api.example.com/webhooks/sync --http-method POST`, or attach under a service's `cron:` map with `http:`. HTTP crons work on K3s, Docker, and macOS control planes.
+
+### 2. Run a container command (`source.image` + `command`/`args`)
+
+Standard container crons (above) run on K3s and are automatically mirrored into `workflow_runs` (`kind: cron-container`), preserving durable run history alongside K3s pod logs.
+
+### 3. Run a custom multi-step Go workflow (`workflow:`)
+
+For multi-step Go code with mid-run checkpoints, replay, and `workflowkit.Sleep` timers, point a standalone or service cron at an installed Go workflow package (workflow pods allow outbound public internet/DNS egress while keeping inbound traffic and private/cluster networks blocked):
+
+```yaml
+version: 2
+kind: cron
+name: sync-billing
+schedule: "0 * * * *"
+timeZone: Europe/London
+source:
+  workflow:
+    package: billing-sync
+    input:
+      mode: incremental
+    timeoutSeconds: 900
+resources:
+  cpu: "0.5"
+  memory: 256Mi
+```
+
+Or attach a workflow job under an existing service's `cron:` map:
+
+```yaml
+cron:
+  sync-billing:
+    schedule: "0 * * * *"
+    timeZone: Europe/London
+    workflow:
+      package: billing-sync
+      input:
+        mode: incremental
+```
+
+Scaffold with `hostlier init --kind cron --schedule "0 * * * *" --workflow billing-sync` or `hostlier init --add cron --name sync-billing --schedule "0 * * * *" --workflow billing-sync`. Planning pins the installed workflow package's SHA-256 digest on the controller; each scheduled tick launches a durable workflow run with overlap protection (`Forbid`) and no per-tick interactive prompt. Manage all schedules with `hostlier cron status|pause|resume|run-now|history|logs|delete`, and inspect any durable run with `hostlier workflow runs` / `hostlier workflow status RUN_ID`.
+
 If cron reconciliation fails after the service becomes healthy, the operation reports a failure and keeps the healthy service revision. Redeploy to reconcile the jobs. The first deployment with service jobs upgrades controller state to version 5, which requires a controller that supports the service `cron` property.

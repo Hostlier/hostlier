@@ -33,9 +33,20 @@ func (s *session) prepareContainerSource(p model.Project) (model.Project, error)
 
 // containerPreparationInput gives every authored registry image the controller-first preparation flow.
 func containerPreparationInput(p model.Project) (model.Source, bool, error) {
+	// HTTP crons run directly as controller workflows without a container image.
+	if p.HTTP != nil {
+		return model.Source{}, false, nil
+	}
 	// Legacy deployments use the same image preparation without adopting version-two source fields.
 	if p.Source == nil {
 		return registryPreparationInput(p.Image)
+	}
+	// Workflow-backed standalone crons pin an installed workflow package rather than a container image.
+	if p.Source.Workflow != nil {
+		if p.Source.Image != "" || p.Image != "" || p.Source.Container != nil {
+			return model.Source{}, false, model.Err("INVALID_CONFIG", "Select only one workload source")
+		}
+		return model.Source{}, false, nil
 	}
 	// Local build and archive declarations remain separate from registry image references.
 	if p.Source.Container != nil {

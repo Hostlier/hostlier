@@ -125,7 +125,14 @@ func (s *session) optionalPackageProject() (*config.ProjectInput, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	input, err := config.ReadProjectSources(s.projectPath(), "")
+	// Avoid expanding remote magic variables or prompting when no local package is selected.
+	if s.flags["package"] == "" {
+		hasPackages, err := config.HasProjectPackages(s.projectPath())
+		if err != nil || !hasPackages {
+			return nil, err
+		}
+	}
+	input, err := s.readProjectSources("")
 	return &input, err
 }
 

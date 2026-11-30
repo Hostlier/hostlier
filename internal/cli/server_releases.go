@@ -40,8 +40,9 @@ func (s *session) serverReleases(ctx context.Context, dir, arch string) (string,
 }
 
 // downloadServerArtifact accepts successful main-branch builds from this CLI's exact source revision.
-func (s *session) downloadServerArtifact(ctx context.Context, kind, artifact, dir string) error {
-	workflow := "hostlier-" + kind + ".yml"
+func (s *session) downloadServerArtifact(ctx context.Context, _ string, artifact, dir string) error {
+	// The consolidated workflow publishes both controller and CLI artifacts from one run.
+	const workflow = "hostlier-controller.yml"
 	list := exec.CommandContext(ctx, "gh", "run", "list", "--repo", serverArtifactRepository, "--workflow", workflow, "--branch", "main", "--commit", serverArtifactCommit, "--status", "success", "--json", "databaseId,event")
 	list.Stderr = s.errOut
 	data, err := list.Output()

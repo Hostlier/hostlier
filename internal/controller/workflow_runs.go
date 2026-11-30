@@ -12,6 +12,10 @@ import (
 
 // startWorkflowRuns adds a bounded durable executor only to runtimes supporting private pods.
 func (c *Controller) startWorkflowRuns() error {
+	// Controller-managed cron workflows (e.g. HTTP crons) run on all non-memory controllers.
+	if c.opts.Runtime.Name() != "memory" {
+		c.startWorkflowCronScheduler()
+	}
 	backend, ok := c.opts.Runtime.(model.WorkflowRuntime)
 	// Docker, memory and control-plane-only controllers cannot silently run user code on the host.
 	if !ok {

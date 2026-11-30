@@ -36,6 +36,7 @@ for (const [path, pkg] of Object.entries(lock.packages)) {
 await writeFile(join(target, 'THIRD-PARTY-NOTICES'), notices.join('\n\n') + '\n');
 await copyFile(join(source, 'node_modules/yaml/LICENSE'), join(target, 'YAML-LICENSE'));
 await copyFile(join(root, 'packages/cloud-sdk-go/cloudsdk.go'), join(target, 'cloudsdk.go.txt'));
+await copyFile(join(root, 'packages/cloud-sdk-go/vars.go'), join(target, 'cloudsdk.vars.go.txt'));
 await copyFile(join(root, 'packages/cloud-sdk-go/lock_unix.go'), join(target, 'cloudsdk.lock_unix.go.txt'));
 await copyFile(join(root, 'packages/cloud-sdk-go/lock_other.go'), join(target, 'cloudsdk.lock_other.go.txt'));
 await copyFile(join(root, 'packages/cloud-sdk-go/jobs.go'), join(target, 'cloudsdk.jobs.go.txt'));

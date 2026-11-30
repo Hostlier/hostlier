@@ -1,0 +1,186 @@
+#!/bin/sh
+# Install or upgrade the Hostlier CLI from a verified GitHub Release archive.
+set -eu
+
+usage() {
+  cat <<'EOF'
+Install the Hostlier CLI on macOS or Linux.
+
+Usage:
+  install-cli.sh [options]
+
+Options:
+  --version TAG        Release tag to install (default: latest, e.g. v0.1.11)
+  --install-dir DIR    Directory for the CLI binary and companion files
+                       (default: $HOME/.local/share/hostlier)
+  --bin-dir DIR        Directory for the hostlier symlink
+                       (default: $HOME/.local/bin)
+  --repo OWNER/REPO    GitHub repository (default: Hostlier/hostlier)
+  -h, --help           Show this help message
+
+Environment variables:
+  HOSTLIER_VERSION, HOSTLIER_INSTALL_DIR, HOSTLIER_BIN_DIR, HOSTLIER_REPO
+EOF
+}
+
+die() {
+  printf 'install-cli: %s\n' "$*" >&2
+  exit 1
+}
+
+need_cmd() {
+  command -v "$1" >/dev/null 2>&1 || die "required command not found: $1"
+}
+
+verify_sha256() {
+  file=$1
+  checksum=$2
+  expected_name=$(awk 'NR == 1 { print $2 }' "$checksum")
+  [ "$expected_name" = "$file" ] || die "checksum file does not match $file"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum -c "$checksum"
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 -c "$checksum"
+  else
+    die "required command not found: sha256sum or shasum"
+  fi
+}
+
+repo=${HOSTLIER_REPO:-Hostlier/hostlier}
+version=${HOSTLIER_VERSION:-latest}
+install_dir=${HOSTLIER_INSTALL_DIR:-${HOME:?HOME must be set}/.local/share/hostlier}
+bin_dir=${HOSTLIER_BIN_DIR:-$HOME/.local/bin}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --version)
+      [ "$#" -ge 2 ] || die "--version requires a value"
+      version=$2
+      shift 2
+      ;;
+    --version=*)
+      version=${1#*=}
+      shift
+      ;;
+    --install-dir)
+      [ "$#" -ge 2 ] || die "--install-dir requires a value"
+      install_dir=$2
+      shift 2
+      ;;
+    --install-dir=*)
+      install_dir=${1#*=}
+      shift
+      ;;
+    --bin-dir)
+      [ "$#" -ge 2 ] || die "--bin-dir requires a value"
+      bin_dir=$2
+      shift 2
+      ;;
+    --bin-dir=*)
+      bin_dir=${1#*=}
+      shift
+      ;;
+    --repo)
+      [ "$#" -ge 2 ] || die "--repo requires a value"
+      repo=$2
+      shift 2
+      ;;
+    --repo=*)
+      repo=${1#*=}
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      die "unknown option: $1 (run with --help for usage)"
+      ;;
+  esac
+done
+
+case "$repo" in
+  */*)
+    case "$repo" in
+      */*/*|*[!A-Za-z0-9._/-]*) die "invalid repository: $repo" ;;
+    esac
+    ;;
+  *) die "invalid repository: $repo" ;;
+esac
+
+if [ "$version" != "latest" ]; then
+  case "$version" in
+    v[0-9]*)
+      case "$version" in
+        *[!A-Za-z0-9._-]*) die "invalid release version: $version" ;;
+      esac
+      ;;
+    *) die "release version must be 'latest' or a tag like v0.1.11" ;;
+  esac
+fi
+
+[ -n "$install_dir" ] && [ "$install_dir" != "/" ] || die "invalid install directory: $install_dir"
+[ -n "$bin_dir" ] && [ "$bin_dir" != "/" ] || die "invalid bin directory: $bin_dir"
+
+case "$(uname -s)" in
+  Darwin) os=darwin ;;
+  Linux) os=linux ;;
+  *) die "unsupported operating system: $(uname -s) (supported: macOS, Linux)" ;;
+esac
+
+case "$(uname -m)" in
+  x86_64|amd64) arch=amd64 ;;
+  arm64|aarch64) arch=arm64 ;;
+  *) die "unsupported architecture: $(uname -m) (supported: amd64, arm64)" ;;
+esac
+
+need_cmd curl
+need_cmd tar
+need_cmd awk
+
+archive="hostlier-cli-${os}-${arch}.tar.gz"
+if [ -n "${HOSTLIER_RELEASE_BASE_URL:-}" ]; then
+  base_url=${HOSTLIER_RELEASE_BASE_URL%/}
+elif [ "$version" = "latest" ]; then
+  base_url="https://github.com/${repo}/releases/latest/download"
+else
+  base_url="https://github.com/${repo}/releases/download/${version}"
+fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+
+printf 'Downloading %s (%s)...\n' "$archive" "$version"
+curl -fsSL "$base_url/$archive" -o "$tmp/$archive" || die "failed to download $base_url/$archive"
+curl -fsSL "$base_url/$archive.sha256" -o "$tmp/$archive.sha256" || die "failed to download $base_url/$archive.sha256"
+
+printf 'Verifying SHA-256 checksum...\n'
+(cd "$tmp" && verify_sha256 "$archive" "$archive.sha256")
+
+mkdir -p "$tmp/extract"
+tar -xzf "$tmp/$archive" -C "$tmp/extract"
+[ -f "$tmp/extract/hostlier" ] || die "archive is missing the hostlier binary"
+chmod 0755 "$tmp/extract/hostlier"
+
+mkdir -p "$install_dir" "$bin_dir"
+# Replace managed CLI payload cleanly so upgrades never leave stale framework files.
+rm -rf "$install_dir/hostlier" "$install_dir/minion" "$install_dir/packages"
+mv "$tmp/extract/hostlier" "$install_dir/hostlier"
+if [ -d "$tmp/extract/minion" ]; then
+  mv "$tmp/extract/minion" "$install_dir/minion"
+fi
+if [ -d "$tmp/extract/packages" ]; then
+  mv "$tmp/extract/packages" "$install_dir/packages"
+fi
+
+ln -sf "$install_dir/hostlier" "$bin_dir/hostlier"
+
+printf 'Installed Hostlier CLI to %s (linked at %s/hostlier)\n' "$install_dir" "$bin_dir"
+case ":${PATH:-}:" in
+  *":$bin_dir:"*) ;;
+  *)
+    printf '\nAdd %s to your PATH to run hostlier from any shell:\n' "$bin_dir"
+    printf '  export PATH="%s:$PATH"\n' "$bin_dir"
+    ;;
+esac
+printf '\nNext step:\n  hostlier connect https://hostlier.<your-domain> --name production\n'

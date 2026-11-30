@@ -18,7 +18,7 @@ type projectSecret struct {
 
 // readProjectInput resolves all local values before validation, builds or remote side effects.
 func (s *session) readProjectInput(namespace string) (model.Project, error) {
-	input, err := config.ReadProjectSources(s.projectPath(), namespace)
+	input, err := s.readProjectSources(namespace)
 	// Invalid input cannot cause partial secret uploads.
 	if err != nil {
 		return input.Project, err

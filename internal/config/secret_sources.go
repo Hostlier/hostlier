@@ -25,32 +25,50 @@ type ProjectInput struct {
 
 // ReadProjectSources lowers explicit local secret sources before strict model decoding.
 func ReadProjectSources(path, namespace string) (ProjectInput, error) {
+	return ReadProjectSourcesWithVars(path, namespace, VariableOptions{})
+}
+
+// ReadProjectSourcesWithVars expands deploy-time variables and lowers local secret sources before strict decoding.
+func ReadProjectSourcesWithVars(path, namespace string, opts VariableOptions) (ProjectInput, error) {
 	var tree yaml.Node
 	// Reuse bounded, single-document and alias-free YAML loading.
 	if err := readYAML(path, &tree); err != nil {
 		return ProjectInput{}, err
 	}
-	return decodeProjectSources(&tree, namespace)
+	return decodeProjectSources(&tree, namespace, opts)
 }
 
 // DecodeProjectSources validates an in-memory snapshot using the same secret handling as file input.
 func DecodeProjectSources(data []byte, namespace string) (ProjectInput, error) {
+	return DecodeProjectSourcesWithVars(data, namespace, VariableOptions{})
+}
+
+// DecodeProjectSourcesWithVars expands deploy-time variables in an in-memory snapshot before strict decoding.
+func DecodeProjectSourcesWithVars(data []byte, namespace string, opts VariableOptions) (ProjectInput, error) {
 	var tree yaml.Node
 	// Keep snapshot parsing identical to bounded, strict file parsing.
 	if err := DecodeYAML(data, &tree); err != nil {
 		return ProjectInput{}, err
 	}
-	return decodeProjectSources(&tree, namespace)
+	return decodeProjectSources(&tree, namespace, opts)
 }
 
 // decodeProjectSources separates private source data from a strict typed project.
-func decodeProjectSources(tree *yaml.Node, namespace string) (ProjectInput, error) {
+func decodeProjectSources(tree *yaml.Node, namespace string, opts VariableOptions) (ProjectInput, error) {
 	var input ProjectInput
 	// An empty document cannot identify an application or its secret namespace.
 	if len(tree.Content) != 1 {
 		return input, invalid("Expected a project document")
 	}
 	root := tree.Content[0]
+	// Expand deploy-time and built-in magic variables before computing secret namespaces and lowering secrets.
+	if err := expandProjectTemplate(root, opts); err != nil {
+		return input, err
+	}
+	// Re-verify YAML structural bounds after variable expansion.
+	if err := validateYAMLTree(tree, 0); err != nil {
+		return input, err
+	}
 	// Attached sidecars supply their parent namespace explicitly.
 	if namespace == "" {
 		namespace = mappingString(root, "name")
@@ -63,6 +81,10 @@ func decodeProjectSources(tree *yaml.Node, namespace string) (ProjectInput, erro
 	// Encoding errors cannot return a partially lowered deployment.
 	if err != nil {
 		return input, invalid("Cannot decode project configuration")
+	}
+	// Enforce the same 1 MiB ceiling on the expanded configuration document.
+	if len(data) > 1024*1024 {
+		return input, invalid("Expanded configuration exceeds 1 MiB")
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)

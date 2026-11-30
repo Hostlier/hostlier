@@ -44,6 +44,8 @@ type Options struct {
 	PublicOrigin                       string
 	Now                                func() time.Time
 	PairingTTL, PlanTTL                time.Duration
+	// CronHTTPClient optionally overrides the SSRF-guarded HTTP client for tests.
+	CronHTTPClient *http.Client
 }
 
 // ListenOptions selects protected local and TLS remote API listeners.
@@ -61,6 +63,8 @@ type ListenOptions struct {
 // Controller owns durable state, listener lifecycle and serialized background execution.
 type Controller struct {
 	workflowRuns           *workflowrun.Engine
+	workflowCronMu         sync.Mutex
+	workflowCronWake       chan struct{}
 	fleetAddress           string
 	fleetSessions          map[string]*fleetSession
 	master                 masterListener

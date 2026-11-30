@@ -43,15 +43,21 @@ type InputRunner interface {
 // Options binds one immutable vendor bundle to durable local instance state.
 type Options struct {
 	BundlePath, StateDirectory, CredentialFile, Server string
-	Runner                                             Runner
+	// Host, Domain, Swarm, and Architecture supply optional defaults for hostlier.* magic variables.
+	Host, Domain, Swarm, Architecture string
+	// Vars provides optional default deploy-time values for ${{ var.NAME }} expressions; CreateOptions.Vars overrides them.
+	Vars   map[string]any
+	Runner Runner
 }
 
 // Client owns only local template state; Hostlier owns provisioning and approvals.
 type Client struct {
-	template              map[string]any
-	digest, state, server string
-	bundleDirectory       string
-	runner                Runner
+	template                            map[string]any
+	defaultVars                         map[string]any
+	digest, state, server               string
+	host, domain, swarm, architecture   string
+	bundleDirectory                     string
+	runner                              Runner
 }
 
 // Open validates the bundle once. It contacts no controller and creates no instance.
@@ -67,7 +73,11 @@ func Open(options Options) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	project, err := parseProject(data)
+	project, err := parseProjectDocument(data, true)
+	if err != nil {
+		return nil, err
+	}
+	defaultVars, err := cloneVarMap(options.Vars)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +93,19 @@ func Open(options Options) (*Client, error) {
 			return nil, err
 		}
 	}
-	return &Client{template: project, digest: hex.EncodeToString(sum[:]), state: state, server: options.Server, bundleDirectory: filepath.Dir(bundlePath), runner: runner}, nil
+	return &Client{
+		template:        project,
+		defaultVars:     defaultVars,
+		digest:          hex.EncodeToString(sum[:]),
+		state:           state,
+		server:          options.Server,
+		host:            options.Host,
+		domain:          options.Domain,
+		swarm:           options.Swarm,
+		architecture:    options.Architecture,
+		bundleDirectory: filepath.Dir(bundlePath),
+		runner:          runner,
+	}, nil
 }
 
 // BundleDigest identifies the exact .hostlier bytes used for new instances.
@@ -141,6 +163,11 @@ type Compute struct{ CPU, Memory string }
 // CreateOptions supplies customer-specific values over the complete bundled project.
 type CreateOptions struct {
 	Name, Route string
+	// Domain, Swarm, and Architecture override hostlier.* magic variables for this instance.
+	Domain, Swarm, Architecture string
+	// Vars supplies deploy-time values for ${{ var.NAME }} expressions in the bundled .hostlier
+	// (strings, numbers, booleans, slices, or maps).
+	Vars map[string]any
 	// DatabaseName overrides the database workflow step in new-database mode.
 	DatabaseName string
 	Routes       map[string]string
@@ -149,8 +176,16 @@ type CreateOptions struct {
 	// Values must be secret:// references; plaintext credentials are never saved here.
 	Secrets        map[string]string
 	SidecarSecrets map[string]map[string]string
-	Compute        *Compute
-	Replicas       *int
+	// CronWorkflow sets or overrides the workflow target of a standalone kind: cron bundle.
+	CronWorkflow *CronWorkflow
+	// CronWorkflows sets or overrides workflow targets for named jobs under a service's cron map.
+	CronWorkflows map[string]CronWorkflow
+	// CronHTTP sets or overrides the HTTP target of a standalone kind: cron bundle.
+	CronHTTP *CronHTTP
+	// CronHTTPs sets or overrides HTTP targets for named jobs under a service's cron map.
+	CronHTTPs map[string]CronHTTP
+	Compute   *Compute
+	Replicas  *int
 }
 
 // Create deploys one customer instance through Hostlier's plan and approval API.
@@ -173,7 +208,7 @@ func (c *Client) Create(ctx context.Context, input CreateOptions) (Result, error
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return Result{}, err
 		}
-		project, err := c.createProject(input)
+		project, err := c.createProjectContext(ctx, input)
 		if err != nil {
 			return Result{}, err
 		}
@@ -185,16 +220,74 @@ func (c *Client) Create(ctx context.Context, input CreateOptions) (Result, error
 	})
 }
 
-func (c *Client) createProject(input CreateOptions) (map[string]any, error) {
-	project, err := clone(c.template)
+func (c *Client) resolveControllerDomain(ctx context.Context) (string, error) {
+	result, err := c.invoke(ctx, c.bundleDirectory, "domains", "list", "--json")
 	if err != nil {
+		return "", err
+	}
+	var parsed struct {
+		Domains []string `json:"domains"`
+	}
+	if json.Unmarshal([]byte(result.Stdout), &parsed) != nil || len(parsed.Domains) == 0 || parsed.Domains[0] == "" {
+		return "", errors.New("controller has no configured domains for hostlier.domain")
+	}
+	return parsed.Domains[0], nil
+}
+
+func (c *Client) createProject(input CreateOptions) (map[string]any, error) {
+	return c.createProjectContext(context.Background(), input)
+}
+
+func (c *Client) createProjectContext(ctx context.Context, input CreateOptions) (map[string]any, error) {
+	cloned, err := cloneTemplate(c.template)
+	if err != nil {
+		return nil, err
+	}
+	cloned["name"] = input.Name
+	mergedVars, err := cloneVarMap(c.defaultVars)
+	if err != nil {
+		return nil, err
+	}
+	overrideVars, err := cloneVarMap(input.Vars)
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range overrideVars {
+		mergedVars[k] = v
+	}
+	domain := c.domain
+	if input.Domain != "" {
+		domain = input.Domain
+	}
+	swarm := c.swarm
+	if input.Swarm != "" {
+		swarm = input.Swarm
+	}
+	arch := c.architecture
+	if input.Architecture != "" {
+		arch = input.Architecture
+	}
+	project, expandedRoutes, err := expandSDKProjectVars(ctx, cloned, sdkVarExpandOptions{
+		vars:            mergedVars,
+		server:          c.server,
+		host:            c.host,
+		domain:          domain,
+		swarm:           swarm,
+		architecture:    arch,
+		bundleDirectory: c.bundleDirectory,
+		resolveDomain:   c.resolveControllerDomain,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := rejectLocal(project, false); err != nil {
 		return nil, err
 	}
 	project["name"] = input.Name
 	if project["kind"] == "cron" && input.Replicas != nil {
 		return nil, errors.New("standalone cron jobs cannot receive replica counts")
 	}
-	if err := setRoutes(project, input.Route, input.Routes); err != nil {
+	if err := setRoutes(project, input.Route, input.Routes, expandedRoutes); err != nil {
 		return nil, err
 	}
 	if err := mergeEnvironment(project, input.Environment); err != nil {
@@ -215,6 +308,12 @@ func (c *Client) createProject(input CreateOptions) (map[string]any, error) {
 		project["replicas"] = *input.Replicas
 	}
 	if err := setDatabaseName(project, input.DatabaseName); err != nil {
+		return nil, err
+	}
+	if err := setCronWorkflows(project, input.CronWorkflow, input.CronWorkflows); err != nil {
+		return nil, err
+	}
+	if err := setCronHTTPs(project, input.CronHTTP, input.CronHTTPs); err != nil {
 		return nil, err
 	}
 	normalizeCronProject(project)
@@ -238,7 +337,7 @@ func (c *Client) Ensure(ctx context.Context, input CreateOptions) (ApplicationSt
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return Result{}, err
 		}
-		project, err := c.createProject(input)
+		project, err := c.createProjectContext(ctx, input)
 		if err != nil {
 			return Result{}, err
 		}
@@ -329,7 +428,7 @@ func (c *Client) Upgrade(ctx context.Context, input CreateOptions) (Result, erro
 		if err := c.assertCurrent(ctx, directory, input.Name, previous); err != nil {
 			return Result{}, err
 		}
-		project, err := c.createProject(input)
+		project, err := c.createProjectContext(ctx, input)
 		if err != nil {
 			return Result{}, err
 		}
@@ -1060,6 +1159,24 @@ func (c *Client) observed(ctx context.Context, directory, name string) (map[stri
 }
 
 func confirmedSpec(status ApplicationStatus) (map[string]any, error) {
+	if status.Spec["kind"] == "cron" {
+		if httpTarget, ok := status.Spec["http"].(map[string]any); ok {
+			url, _ := httpTarget["url"].(string)
+			if url == "" {
+				return nil, errors.New("Hostlier did not confirm a deployed HTTP cron URL")
+			}
+			return status.Spec, nil
+		}
+		if source, ok := status.Spec["source"].(map[string]any); ok {
+			if wf, ok := source["workflow"].(map[string]any); ok {
+				digest, _ := wf["digest"].(string)
+				if !workflowDigestPattern.MatchString(digest) {
+					return nil, errors.New("Hostlier did not confirm a pinned deployed workflow digest")
+				}
+				return status.Spec, nil
+			}
+		}
+	}
 	image, ok := status.Spec["image"].(string)
 	if !ok || !strings.Contains(image, "@sha256:") {
 		return nil, errors.New("Hostlier did not confirm a pinned deployed image")
@@ -1145,6 +1262,10 @@ func (c *Client) loadBundle(directory, name, digest string) (map[string]any, err
 }
 
 func parseProject(data []byte) (map[string]any, error) {
+	return parseProjectDocument(data, false)
+}
+
+func parseProjectDocument(data []byte, allowTemplates bool) (map[string]any, error) {
 	if len(data) > maxDocument {
 		return nil, errors.New("bundle exceeds Hostlier's 1 MiB configuration limit")
 	}
@@ -1164,7 +1285,7 @@ func parseProject(data []byte) (map[string]any, error) {
 	if err := document.Decode(&project); err != nil || project == nil {
 		return nil, errors.New("bundle must contain a project mapping")
 	}
-	if err := rejectLocal(project); err != nil {
+	if err := rejectLocal(project, allowTemplates); err != nil {
 		return nil, err
 	}
 	return project, nil
@@ -1182,12 +1303,21 @@ func hasAlias(node *yaml.Node) bool {
 	return false
 }
 
-func rejectLocal(project map[string]any) error {
+func rejectLocal(project map[string]any, allowTemplates bool) error {
 	if project["package"] != nil || project["packages"] != nil {
 		return errors.New("local project package hooks are unsupported")
 	}
-	if source, ok := project["source"].(map[string]any); ok && (source["container"] != nil || source["harnest"] != nil || source["image"] == nil) {
-		return errors.New("cloud bundles require a container image")
+	if rawSource, exists := project["source"]; exists && rawSource != nil {
+		if templated, ok := rawSource.(string); ok && allowTemplates && strings.Contains(templated, "${{") {
+			// Re-validated after template expansion in createProject.
+		} else if source, ok := rawSource.(map[string]any); ok {
+			validWorkflowCron := project["kind"] == "cron" && source["workflow"] != nil && source["image"] == nil && source["container"] == nil && source["harnest"] == nil
+			if !validWorkflowCron && (source["container"] != nil || source["harnest"] != nil || source["image"] == nil) {
+				return errors.New("cloud bundles require a container image or cron workflow source")
+			}
+		} else {
+			return errors.New("cloud bundles require a container image or cron workflow source")
+		}
 	}
 	if configs, ok := project["configs"].(map[string]any); ok {
 		for _, value := range configs {
@@ -1198,11 +1328,14 @@ func rejectLocal(project map[string]any) error {
 	}
 	if sidecars, ok := project["sidecars"].(map[string]any); ok {
 		for _, value := range sidecars {
+			if templated, ok := value.(string); ok && allowTemplates && strings.Contains(templated, "${{") {
+				continue
+			}
 			member, ok := value.(map[string]any)
 			if !ok {
 				return errors.New("invalid sidecar")
 			}
-			if err := rejectLocal(member); err != nil {
+			if err := rejectLocal(member, allowTemplates); err != nil {
 				return err
 			}
 		}
@@ -1251,6 +1384,14 @@ func clone(project map[string]any) (map[string]any, error) {
 		return nil, err
 	}
 	return parseProject(data)
+}
+
+func cloneTemplate(project map[string]any) (map[string]any, error) {
+	data, err := render(project)
+	if err != nil {
+		return nil, err
+	}
+	return parseProjectDocument(data, true)
 }
 
 func mergeEnvironment(project map[string]any, values map[string]string) error {
@@ -1316,7 +1457,7 @@ func setCompute(project map[string]any, value Compute) error {
 	return nil
 }
 
-func setRoutes(project map[string]any, primary string, routes map[string]string) error {
+func setRoutes(project map[string]any, primary string, routes map[string]string, expandedRoutes map[string]bool) error {
 	if project["kind"] == "cron" {
 		if primary != "" || len(routes) != 0 {
 			return errors.New("standalone cron jobs cannot receive routes")
@@ -1357,6 +1498,12 @@ func setRoutes(project map[string]any, primary string, routes map[string]string)
 			if name == primaryName && primary != "" {
 				address = primary
 			}
+			if address == "" && (expandedRoutes["endpoint:"+name] || (name == primaryName && expandedRoutes["primary"])) {
+				address, _ = endpoint["route"].(string)
+				if address == "" && name == primaryName {
+					address, _ = project["route"].(string)
+				}
+			}
 			if address == "" {
 				return fmt.Errorf("customer route required for public endpoint %s", name)
 			}
@@ -1370,12 +1517,21 @@ func setRoutes(project map[string]any, primary string, routes map[string]string)
 	version, _ := project["version"].(int)
 	endpoint, _ := project["endpoint"].(map[string]any)
 	if version == 1 || endpoint["exposure"] == "public" {
-		if primary == "" {
+		resolved := primary
+		if resolved == "" && expandedRoutes["primary"] {
+			if endpoint != nil {
+				resolved, _ = endpoint["route"].(string)
+			}
+			if resolved == "" {
+				resolved, _ = project["route"].(string)
+			}
+		}
+		if resolved == "" {
 			return errors.New("customer route required for public application")
 		}
-		project["route"] = primary
+		project["route"] = resolved
 		if endpoint != nil {
-			endpoint["route"] = primary
+			endpoint["route"] = resolved
 		}
 	} else if primary != "" {
 		return errors.New("private application cannot receive a public route")

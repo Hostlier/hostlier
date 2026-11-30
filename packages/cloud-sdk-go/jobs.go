@@ -66,7 +66,7 @@ type pendingJob struct {
 // SubmitEnsure durably accepts create-or-verify work before planning or approval.
 // Reuse requestID after a lost response; changed intent with that ID is rejected.
 func (c *Client) SubmitEnsure(ctx context.Context, input CreateOptions, requestID string) (Job, error) {
-	project, err := c.createProject(input)
+	project, err := c.createProjectContext(ctx, input)
 	if err != nil {
 		return Job{}, err
 	}
@@ -75,7 +75,7 @@ func (c *Client) SubmitEnsure(ctx context.Context, input CreateOptions, requestI
 
 // SubmitUpgrade accepts an explicit target-bundle replacement with all desired overrides.
 func (c *Client) SubmitUpgrade(ctx context.Context, input CreateOptions, requestID string) (Job, error) {
-	project, err := c.createProject(input)
+	project, err := c.createProjectContext(ctx, input)
 	if err != nil {
 		return Job{}, err
 	}

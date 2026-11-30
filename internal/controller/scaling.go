@@ -7,13 +7,8 @@ import (
 
 // validateDeploymentRuntime rejects unsupported replica settings before any package planning.
 func (c *Controller) validateDeploymentRuntime(spec model.Project) error {
-	if spec.Kind == model.CronKind {
-		if _, ok := c.opts.Runtime.(model.CronRuntime); !ok || c.opts.Runtime.Name() != "k3s" {
-			return model.Err("CONTROLLER_MODE", "Standalone cron jobs require K3s")
-		}
-	}
-	if len(spec.Cron) != 0 && !c.supportsServiceCrons() {
-		return model.Err("CONTROLLER_MODE", "Service cron jobs require K3s")
+	if err := c.validateCronRuntime(spec); err != nil {
+		return err
 	}
 	if (spec.Kind == "memory") != (c.opts.Runtime.Name() == "memory") {
 		return model.Err("CONTROLLER_MODE", "Memory projects require a memory controller; memory controllers cannot deploy applications")
@@ -29,6 +24,41 @@ func (c *Controller) validateDeploymentRuntime(spec model.Project) error {
 	// The simple Docker backend supports one app instance or intentional scale-to-zero.
 	if c.opts.Runtime.Name() == "docker" && model.DesiredReplicas(spec) > 1 {
 		return model.Err("UNSUPPORTED_REPLICAS", "Multiple application replicas require k3s")
+	}
+	return nil
+}
+
+func (c *Controller) validateCronRuntime(spec model.Project) error {
+	if spec.Kind == model.CronKind {
+		return c.validateStandaloneCronRuntime(spec)
+	}
+	if len(spec.Cron) == 0 {
+		return nil
+	}
+	if model.HasWorkflowCron(spec) && c.workflowRuns == nil {
+		return model.Err("CONTROLLER_MODE", "Workflow cron jobs require the K3s workflow runtime")
+	}
+	if model.HasContainerServiceCron(spec) && !c.supportsServiceCrons() {
+		return model.Err("CONTROLLER_MODE", "Service cron jobs require K3s")
+	}
+	return nil
+}
+
+func (c *Controller) validateStandaloneCronRuntime(spec model.Project) error {
+	if model.CronHTTPTarget(spec) != nil {
+		if c.opts.Runtime.Name() == "memory" {
+			return model.Err("CONTROLLER_MODE", "HTTP cron jobs cannot run on a memory controller")
+		}
+		return nil
+	}
+	if model.CronWorkflowTarget(spec) != nil {
+		if c.workflowRuns == nil {
+			return model.Err("CONTROLLER_MODE", "Workflow cron jobs require the K3s workflow runtime")
+		}
+		return nil
+	}
+	if _, ok := c.opts.Runtime.(model.CronRuntime); !ok || c.opts.Runtime.Name() != "k3s" {
+		return model.Err("CONTROLLER_MODE", "Standalone cron jobs require K3s")
 	}
 	return nil
 }

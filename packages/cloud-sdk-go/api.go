@@ -166,6 +166,8 @@ func (a *apiRunner) Run(ctx context.Context, args []string, directory string) (R
 			path = "/v1/apps/" + url.PathEscape(args[1])
 		}
 		return a.result(ctx, "GET", path, nil)
+	case "domains":
+		return a.result(ctx, "GET", "/v1/domains", nil)
 	case "operation":
 		if len(args) < 2 || args[1] == "" {
 			return Result{}, errors.New("operation ID is required")

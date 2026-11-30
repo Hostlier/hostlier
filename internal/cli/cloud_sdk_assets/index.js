@@ -15642,18 +15642,18 @@ var require_converter = __commonJS({
       if (!fields.length)
         return util.codegen()("return {}");
       var gen = util.codegen(["m", "o", "q"], mtype.name + "$toObject")("if(!o)")("o={}")("if(q===undefined)q=0")("if(q>util.recursionLimit)")('throw Error("max depth exceeded")')("var d={}");
-      var repeatedFields = [], mapFields = [], normalFields = [], i = 0;
+      var repeatedFields = [], mapFields2 = [], normalFields = [], i = 0;
       for (; i < fields.length; ++i)
         if (!fields[i].partOf)
-          (fields[i].resolve().repeated ? repeatedFields : fields[i].map ? mapFields : normalFields).push(fields[i]);
+          (fields[i].resolve().repeated ? repeatedFields : fields[i].map ? mapFields2 : normalFields).push(fields[i]);
       if (repeatedFields.length) {
         gen("if(o.arrays||o.defaults){");
         for (i = 0; i < repeatedFields.length; ++i) gen("d%s=[]", util.safeProp(repeatedFields[i].name));
         gen("}");
       }
-      if (mapFields.length) {
+      if (mapFields2.length) {
         gen("if(o.objects||o.defaults){");
-        for (i = 0; i < mapFields.length; ++i) gen("d%s={}", util.safeProp(mapFields[i].name));
+        for (i = 0; i < mapFields2.length; ++i) gen("d%s={}", util.safeProp(mapFields2[i].name));
         gen("}");
       }
       if (normalFields.length) {
@@ -31969,10 +31969,10 @@ var require_src3 = __commonJS({
 });
 
 // packages/cloud-sdk/index.js
-var import_yaml3 = __toESM(require_dist(), 1);
+var import_yaml4 = __toESM(require_dist(), 1);
 import { createHash as createHash4 } from "node:crypto";
 import { mkdir as mkdir2, open as open3, readFile as readFile3, rename, rm as rm2, writeFile } from "node:fs/promises";
-import { join as join2, resolve as resolve2 } from "node:path";
+import { dirname as dirname2, join as join2, resolve as resolve2 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 // packages/cloud-sdk/controller.js
@@ -32308,6 +32308,8 @@ async function controllerRunner(options) {
     } else if (command === "status") {
       const path = target === "--json" ? "/v1/status" : `/v1/apps/${encodeURIComponent(target)}`;
       result = await commandJSON("GET", path, void 0, signal);
+    } else if (command === "domains") {
+      result = await commandJSON("GET", "/v1/domains", void 0, signal);
     } else if (command === "operation") {
       result = await commandJSON("GET", `/v1/operations/${encodeURIComponent(target)}`, void 0, signal);
     } else if (command === "cron") {
@@ -32352,6 +32354,559 @@ async function controllerRunner(options) {
     }
     return { stdout: JSON.stringify(result), stderr: "" };
   };
+}
+
+// packages/cloud-sdk/vars.js
+var import_yaml2 = __toESM(require_dist(), 1);
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+var execFileAsync = promisify(execFile);
+var varNamePattern = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/;
+var envNamePattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
+var allowedHostlierKeys = /* @__PURE__ */ new Set(["server", "host", "domain", "swarm", "architecture"]);
+var allowedGitKeys = /* @__PURE__ */ new Set(["sha", "short_sha", "branch", "tag"]);
+var allowedTimeKeys = /* @__PURE__ */ new Set(["utc", "date", "unix"]);
+var allowedVarTypes = /* @__PURE__ */ new Set(["string", "int", "float", "bool", "list", "map", "any", "yaml"]);
+var allowedVarSpecKeys = /* @__PURE__ */ new Set(["description", "type", "required", "secret", "default"]);
+var intFields = /* @__PURE__ */ new Set([
+  "version",
+  "port",
+  "replicas",
+  "timeoutSeconds",
+  "idleTimeoutSeconds",
+  "graceSeconds",
+  "minReplicas",
+  "maxReplicas",
+  "targetCPUUtilization",
+  "targetMemoryUtilization",
+  "stabilizationWindowSeconds",
+  "scaleDownDelaySeconds",
+  "maxBodyBytes",
+  "maxHeaderBytes",
+  "requestTimeoutSeconds",
+  "responseHeaderTimeoutSeconds",
+  "readHeaderTimeoutSeconds",
+  "maxConcurrentStreams",
+  "maxRecvMsgBytes",
+  "maxSendMsgBytes",
+  "runAsUser",
+  "runAsGroup",
+  "fsGroup",
+  "maxAttempts",
+  "initialDelaySeconds",
+  "periodSeconds"
+]);
+var uintFields = /* @__PURE__ */ new Set(["mode"]);
+var boolFields = /* @__PURE__ */ new Set([
+  "stripPrefix",
+  "streaming",
+  "websocket",
+  "required",
+  "readOnly",
+  "readOnlyRootFilesystem",
+  "allowPrivilegeEscalation",
+  "runAsNonRoot",
+  "privileged"
+]);
+var listFields = /* @__PURE__ */ new Set(["command", "args", "exec", "httpVersions", "consumers", "protocols", "steps", "methods", "paths"]);
+var mapFields = /* @__PURE__ */ new Set([
+  "source",
+  "endpoint",
+  "endpoints",
+  "proxy",
+  "health",
+  "resources",
+  "requests",
+  "env",
+  "secrets",
+  "volumes",
+  "configs",
+  "binds",
+  "networks",
+  "dependencies",
+  "bindings",
+  "sidecars",
+  "cron",
+  "exports",
+  "shutdown",
+  "autoscaling",
+  "security",
+  "fused",
+  "workflow",
+  "http",
+  "grpc",
+  "headers"
+]);
+var stringMapParents = /* @__PURE__ */ new Set(["env", "secrets", "bindings", "headers"]);
+var stringListParents = /* @__PURE__ */ new Set(["command", "args", "exec", "httpVersions", "consumers", "protocols"]);
+var stringFields = /* @__PURE__ */ new Set([
+  "name",
+  "image",
+  "route",
+  "swarm",
+  "kind",
+  "schedule",
+  "timeZone",
+  "workload",
+  "exposure",
+  "protocol",
+  "primaryEndpoint",
+  "sleepAfter",
+  "cpu",
+  "memory",
+  "mount",
+  "size",
+  "content",
+  "secret",
+  "file",
+  "path",
+  "method",
+  "url",
+  "body",
+  "type",
+  "instance",
+  "storage",
+  "digest",
+  "package",
+  "upstreamServerName",
+  "namespaceImage",
+  "dockerfile",
+  "context",
+  "archive",
+  "architecture",
+  "database"
+]);
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+function envVarCandidates(name) {
+  const exact = `HOSTLIER_VAR_${name}`;
+  const normalized = `HOSTLIER_VAR_${name.replaceAll("-", "_").toUpperCase()}`;
+  return normalized === exact ? [exact] : [exact, normalized];
+}
+function validateVarMap(vars, label = "vars") {
+  if (vars === void 0) return {};
+  if (!isPlainObject(vars)) throw new Error(`${label} must be an object mapping variable names to values`);
+  const out = {};
+  for (const [key, value] of Object.entries(vars)) {
+    if (!varNamePattern.test(key)) throw new Error(`Invalid variable name ${key}`);
+    if (value === void 0) continue;
+    if (typeof value === "string" && Buffer.byteLength(value) > 65536) throw new Error(`Variable ${key} exceeds 64 KiB`);
+    out[key] = structuredClone(value);
+  }
+  return out;
+}
+function parseTemplateExpr(body) {
+  if (!body || /[\s]/.test(body)) throw new Error("Invalid template expression");
+  const dot = body.indexOf(".");
+  if (dot <= 0 || dot === body.length - 1) throw new Error("Template expressions must use namespace.name");
+  const namespace = body.slice(0, dot);
+  const key = body.slice(dot + 1);
+  if (namespace === "var") {
+    if (!varNamePattern.test(key)) throw new Error("Invalid variable name in template expression");
+  } else if (namespace === "env") {
+    if (!envNamePattern.test(key)) throw new Error("Invalid environment variable name in template expression");
+  } else if (namespace === "hostlier") {
+    if (!allowedHostlierKeys.has(key)) throw new Error(`Unsupported hostlier magic variable: hostlier.${key}`);
+  } else if (namespace === "git") {
+    if (!allowedGitKeys.has(key)) throw new Error(`Unsupported git magic variable: git.${key}`);
+  } else if (namespace === "time") {
+    if (!allowedTimeKeys.has(key)) throw new Error(`Unsupported time magic variable: time.${key}`);
+  } else {
+    throw new Error(`Unsupported template namespace: ${namespace}`);
+  }
+  return { namespace, key };
+}
+function parseTemplate(raw) {
+  const segments = [];
+  let literal = "";
+  let hasExpr = false;
+  let hadEscape = false;
+  const flush = () => {
+    if (literal) {
+      segments.push({ isExpr: false, literal });
+      literal = "";
+    }
+  };
+  for (let i = 0; i < raw.length; ) {
+    if (raw.startsWith("$${{", i)) {
+      literal += "${{";
+      hadEscape = true;
+      i += 4;
+      continue;
+    }
+    if (raw.startsWith("${{", i)) {
+      const end = raw.indexOf("}}", i + 3);
+      if (end < 0) throw new Error("Unclosed template expression");
+      const body = raw.slice(i + 3, end).trim();
+      const { namespace, key } = parseTemplateExpr(body);
+      flush();
+      segments.push({ isExpr: true, namespace, key });
+      hasExpr = true;
+      i = end + 2;
+      continue;
+    }
+    literal += raw[i];
+    i += 1;
+  }
+  flush();
+  return { segments, hasExpr, hadEscape };
+}
+function extractVarSpecs(project) {
+  const specs = /* @__PURE__ */ new Map();
+  if (!Object.hasOwn(project, "vars")) return specs;
+  const raw = project.vars;
+  delete project.vars;
+  if (raw === null || raw === void 0) return specs;
+  if (!isPlainObject(raw)) throw new Error("vars must be a mapping");
+  const entries = Object.entries(raw);
+  if (entries.length > 128) throw new Error("Too many declared variables");
+  for (const [name, def] of entries) {
+    if (!varNamePattern.test(name)) throw new Error(`Invalid variable name in vars: ${name}`);
+    if (!isPlainObject(def)) {
+      specs.set(name, {
+        name,
+        description: "",
+        type: "",
+        required: false,
+        secret: false,
+        hasDefault: def !== null && def !== void 0,
+        defaultValue: def === null || def === void 0 ? void 0 : structuredClone(def)
+      });
+      continue;
+    }
+    for (const field of Object.keys(def)) {
+      if (!allowedVarSpecKeys.has(field)) throw new Error(`Unknown field in variable declaration for ${name}`);
+    }
+    const spec = {
+      name,
+      description: "",
+      type: "",
+      required: false,
+      secret: false,
+      hasDefault: Object.hasOwn(def, "default"),
+      defaultValue: Object.hasOwn(def, "default") ? structuredClone(def.default) : void 0
+    };
+    if (Object.hasOwn(def, "description")) {
+      if (typeof def.description !== "string" || def.description.length > 512) throw new Error("Variable description must be a string");
+      spec.description = def.description;
+    }
+    if (Object.hasOwn(def, "type")) {
+      if (typeof def.type !== "string" || !allowedVarTypes.has(def.type)) throw new Error(`Unsupported variable type for ${name}`);
+      spec.type = def.type;
+    }
+    if (Object.hasOwn(def, "required")) {
+      if (typeof def.required !== "boolean") throw new Error("Variable required must be true or false");
+      spec.required = def.required;
+    }
+    if (Object.hasOwn(def, "secret")) {
+      if (typeof def.secret !== "boolean") throw new Error("Variable secret must be true or false");
+      spec.secret = def.secret;
+    }
+    if (spec.required && spec.hasDefault) throw new Error(`Variable ${name} cannot set both required and default`);
+    specs.set(name, spec);
+  }
+  return specs;
+}
+function fieldKind(path) {
+  if (path.length === 0) return "any";
+  const last = path[path.length - 1];
+  const parent = path.length >= 2 ? path[path.length - 2] : void 0;
+  if (typeof last === "number") {
+    return typeof parent === "string" && stringListParents.has(parent) ? "string" : "any";
+  }
+  if (typeof parent === "string" && stringMapParents.has(parent)) return "string";
+  if (uintFields.has(last)) return "uint";
+  if (intFields.has(last)) return "int";
+  if (boolFields.has(last)) return "bool";
+  if (listFields.has(last)) return "list";
+  if (mapFields.has(last)) return "map";
+  if (stringFields.has(last)) return "string";
+  return "any";
+}
+function parseInteger(value, unsigned, label) {
+  let n;
+  if (typeof value === "number") {
+    if (!Number.isSafeInteger(value)) throw new Error(`Variable ${label} must be an integer`);
+    n = value;
+  } else if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (/^[+-]?0[0-7]+$/.test(trimmed)) {
+      const sign2 = trimmed.startsWith("-") ? -1 : 1;
+      const digits = trimmed.replace(/^[+-]?0/, "");
+      n = sign2 * Number.parseInt(digits, 8);
+    } else if (/^[+-]?0o[0-7]+$/i.test(trimmed)) {
+      const sign2 = trimmed.startsWith("-") ? -1 : 1;
+      const digits = trimmed.replace(/^[+-]?0o/i, "");
+      n = sign2 * Number.parseInt(digits, 8);
+    } else if (/^[+-]?0x[0-9a-f]+$/i.test(trimmed)) {
+      const sign2 = trimmed.startsWith("-") ? -1 : 1;
+      const digits = trimmed.replace(/^[+-]?0x/i, "");
+      n = sign2 * Number.parseInt(digits, 16);
+    } else if (/^[+-]?\d+$/.test(trimmed)) {
+      n = Number.parseInt(trimmed, 10);
+    } else {
+      throw new Error(`Variable ${label} must be an integer`);
+    }
+    if (!Number.isSafeInteger(n)) throw new Error(`Variable ${label} must be an integer`);
+  } else {
+    throw new Error(`Variable ${label} must be an integer`);
+  }
+  if (unsigned && n < 0) throw new Error(`Variable ${label} must be a non-negative integer`);
+  return n;
+}
+function parseFloatValue(value, label) {
+  let n;
+  if (typeof value === "number") n = value;
+  else if (typeof value === "string" && value.trim() !== "") n = Number(value.trim());
+  else throw new Error(`Variable ${label} must be a finite number`);
+  if (!Number.isFinite(n)) throw new Error(`Variable ${label} must be a finite number`);
+  return n;
+}
+function parseBoolValue(value, label) {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "string") {
+    const lower = value.trim().toLowerCase();
+    if (lower === "true") return true;
+    if (lower === "false") return false;
+  }
+  throw new Error(`Variable ${label} must be true or false`);
+}
+function parseBoundedYAML(raw, label) {
+  if (Buffer.byteLength(raw) > 65536) throw new Error(`Variable ${label} exceeds 64 KiB`);
+  const doc = import_yaml2.default.parseDocument(raw, { uniqueKeys: true, strict: true });
+  if (doc.errors.length || doc.warnings.length) throw new Error(`Variable ${label} contains invalid YAML`);
+  return doc.toJS({ maxAliasCount: 0 });
+}
+function parseListValue(value, label) {
+  if (Array.isArray(value)) return structuredClone(value);
+  if (typeof value === "string") {
+    const parsed = parseBoundedYAML(value, label);
+    if (Array.isArray(parsed)) return parsed;
+  }
+  throw new Error(`Variable ${label} must be a list`);
+}
+function parseMapValue(value, label) {
+  if (isPlainObject(value)) return structuredClone(value);
+  if (typeof value === "string") {
+    const parsed = parseBoundedYAML(value, label);
+    if (isPlainObject(parsed)) return parsed;
+  }
+  throw new Error(`Variable ${label} must be a map`);
+}
+function valueAsString(value, label) {
+  if (value === null || value === void 0) return "";
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  throw new Error(`Variable ${label} cannot be formatted as a string`);
+}
+function coerceValue(value, declaredType, targetKind, inSecrets, label) {
+  if (inSecrets && targetKind === "string") return valueAsString(value, label);
+  let resolved = value;
+  const kind = declaredType || targetKind;
+  switch (kind) {
+    case "string":
+      resolved = valueAsString(value, label);
+      break;
+    case "int":
+      resolved = parseInteger(value, false, label);
+      break;
+    case "uint":
+      resolved = parseInteger(value, true, label);
+      break;
+    case "float":
+      resolved = parseFloatValue(value, label);
+      break;
+    case "bool":
+      resolved = parseBoolValue(value, label);
+      break;
+    case "list":
+      resolved = parseListValue(value, label);
+      break;
+    case "map":
+      resolved = parseMapValue(value, label);
+      break;
+    default:
+      resolved = structuredClone(value);
+      break;
+  }
+  if (targetKind === "string") return valueAsString(resolved, label);
+  return resolved;
+}
+async function expandProjectVars(project, options = {}) {
+  const specs = extractVarSpecs(project);
+  const explicit = validateVarMap(options.vars, "vars");
+  const env = options.env ?? process.env;
+  const now = options.now ? new Date(options.now()) : /* @__PURE__ */ new Date();
+  const cache = /* @__PURE__ */ new Map();
+  const resolving = /* @__PURE__ */ new Set();
+  const gitCache = /* @__PURE__ */ new Map();
+  let domainCache = options.domain;
+  let hasDomainCache = typeof options.domain === "string" && options.domain.length > 0;
+  let defaultDepth = 0;
+  const expandedRoutes = /* @__PURE__ */ new Set();
+  async function resolveGit(key) {
+    if (gitCache.has(key)) return gitCache.get(key);
+    const cwd = options.bundleDirectory;
+    if (!cwd) throw new Error(`Magic variable git.${key} requires a bundle directory`);
+    const argsByKey = {
+      sha: ["rev-parse", "HEAD"],
+      short_sha: ["rev-parse", "--short=7", "HEAD"],
+      branch: ["rev-parse", "--abbrev-ref", "HEAD"],
+      tag: ["describe", "--tags", "--exact-match"]
+    };
+    try {
+      const { stdout } = await execFileAsync("git", ["-C", cwd, ...argsByKey[key]], { signal: options.signal });
+      const value = stdout.trim();
+      if (!value) throw new Error("empty");
+      gitCache.set(key, value);
+      return value;
+    } catch {
+      throw new Error(`Magic variable git.${key} requires a git repository with matching commit metadata`);
+    }
+  }
+  async function resolveBuiltin(namespace, key) {
+    if (namespace === "env") {
+      if (!Object.hasOwn(env, key) || env[key] === void 0) throw new Error(`Missing environment variable ${key}`);
+      const value = String(env[key]);
+      if (Buffer.byteLength(value) > 65536) throw new Error(`Environment variable ${key} exceeds 64 KiB`);
+      return value;
+    }
+    if (namespace === "time") {
+      if (key === "utc") return now.toISOString().replace(/\.\d{3}Z$/, "Z");
+      if (key === "date") return now.toISOString().slice(0, 10);
+      if (key === "unix") return Math.floor(now.getTime() / 1e3);
+    }
+    if (namespace === "git") return resolveGit(key);
+    if (namespace === "hostlier") {
+      if (key === "server") {
+        if (!options.server) throw new Error("Magic variable hostlier.server requires a configured server profile");
+        return options.server;
+      }
+      if (key === "host") return options.host || "local";
+      if (key === "swarm") {
+        if (!options.swarm) throw new Error("Magic variable hostlier.swarm requires a configured swarm");
+        return options.swarm;
+      }
+      if (key === "architecture") {
+        if (!options.architecture) throw new Error("Magic variable hostlier.architecture requires a configured architecture");
+        return options.architecture;
+      }
+      if (key === "domain") {
+        if (hasDomainCache) return domainCache;
+        if (typeof options.resolveDomain === "function") {
+          const domain = await options.resolveDomain();
+          if (typeof domain === "string" && domain) {
+            domainCache = domain;
+            hasDomainCache = true;
+            return domain;
+          }
+        }
+        throw new Error("Magic variable hostlier.domain requires domain option or controller domain discovery");
+      }
+    }
+    throw new Error(`Unsupported magic variable: ${namespace}.${key}`);
+  }
+  async function resolveVar(name, allowSecret) {
+    if (cache.has(name)) return cache.get(name);
+    if (resolving.has(name)) throw new Error(`Circular variable reference involving ${name}`);
+    const spec = specs.get(name);
+    if (Object.hasOwn(explicit, name)) {
+      const value = structuredClone(explicit[name]);
+      cache.set(name, value);
+      return value;
+    }
+    for (const candidate of envVarCandidates(name)) {
+      if (Object.hasOwn(env, candidate) && env[candidate] !== void 0) {
+        const value = String(env[candidate]);
+        if (Buffer.byteLength(value) > 65536) throw new Error(`Variable ${name} exceeds 64 KiB`);
+        cache.set(name, value);
+        return value;
+      }
+    }
+    if (spec?.hasDefault) {
+      if (defaultDepth >= 8) throw new Error("Variable default nesting exceeds limit");
+      resolving.add(name);
+      defaultDepth += 1;
+      try {
+        const expanded2 = await expandValue(structuredClone(spec.defaultValue), [], false, Boolean(spec.secret || allowSecret));
+        cache.set(name, expanded2);
+        return expanded2;
+      } finally {
+        resolving.delete(name);
+        defaultDepth -= 1;
+      }
+    }
+    const candidates = envVarCandidates(name);
+    throw new Error(`Missing required variable ${name} (pass vars.${name} or set ${candidates[candidates.length - 1]})`);
+  }
+  async function resolveExpr(namespace, key, allowSecret) {
+    if (namespace === "var") {
+      const spec = specs.get(key);
+      if (spec?.secret && !allowSecret) throw new Error(`Secret variable ${key} can only be referenced in secrets`);
+      const value2 = await resolveVar(key, allowSecret);
+      return { value: value2, spec };
+    }
+    const value = await resolveBuiltin(namespace, key);
+    return { value, spec: void 0 };
+  }
+  function recordRouteExpansion(path) {
+    if (path.length === 1 && path[0] === "route") expandedRoutes.add("primary");
+    if (path.length === 2 && path[0] === "endpoint" && path[1] === "route") expandedRoutes.add("primary");
+    if (path.length === 3 && path[0] === "endpoints" && path[2] === "route") expandedRoutes.add(`endpoint:${path[1]}`);
+  }
+  async function expandString(raw, path, inSecrets, allowSecret) {
+    if (!raw.includes("${{")) return raw;
+    const { segments, hasExpr, hadEscape } = parseTemplate(raw);
+    if (!hasExpr) return segments.map((segment) => segment.literal).join("");
+    recordRouteExpansion(path);
+    if (segments.length === 1 && segments[0].isExpr && !hadEscape) {
+      const { namespace, key } = segments[0];
+      const { value, spec } = await resolveExpr(namespace, key, allowSecret);
+      const label = `${namespace}.${key}`;
+      return coerceValue(value, spec?.type ?? "", fieldKind(path), inSecrets, label);
+    }
+    let out = "";
+    for (const segment of segments) {
+      if (!segment.isExpr) {
+        out += segment.literal;
+        continue;
+      }
+      const { value, spec } = await resolveExpr(segment.namespace, segment.key, allowSecret);
+      const label = `${segment.namespace}.${segment.key}`;
+      const checked = spec?.type ? coerceValue(value, spec.type, "any", false, label) : value;
+      out += valueAsString(checked, label);
+      if (Buffer.byteLength(out) > 65536) throw new Error("Expanded value exceeds 64 KiB");
+    }
+    return out;
+  }
+  async function expandValue(value, path, inSecrets, allowSecret) {
+    if (typeof value === "string") return expandString(value, path, inSecrets, allowSecret);
+    if (Array.isArray(value)) {
+      const out = [];
+      for (let i = 0; i < value.length; i += 1) {
+        out.push(await expandValue(value[i], [...path, i], inSecrets, allowSecret));
+      }
+      return out;
+    }
+    if (isPlainObject(value)) {
+      const atProject = path.length === 0 || path.length === 2 && path[0] === "sidecars";
+      const out = {};
+      for (const [rawKey, rawVal] of Object.entries(value)) {
+        const key = rawKey.includes("${{") ? valueAsString(await expandString(rawKey, [""], false, false), rawKey) : rawKey;
+        const childInSecrets = inSecrets || atProject && key === "secrets";
+        const childAllowSecret = allowSecret || childInSecrets;
+        out[key] = await expandValue(rawVal, [...path, key], childInSecrets, childAllowSecret);
+      }
+      return out;
+    }
+    return value;
+  }
+  const expanded = await expandValue(project, [], false, false);
+  for (const [name, spec] of [...specs.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    if (spec.required) await resolveVar(name, spec.secret);
+  }
+  return { project: expanded, expandedRoutes };
 }
 
 // packages/cloud-sdk/memory.js
@@ -32439,7 +32994,7 @@ async function openHostlierMemory({ grantFile, controllerUrl, protocol = "webdav
 }
 
 // packages/cloud-sdk/memory-control.js
-var import_yaml2 = __toESM(require_dist(), 1);
+var import_yaml3 = __toESM(require_dist(), 1);
 import { spawn } from "node:child_process";
 import { createHash as createHash3, randomBytes as randomBytes2 } from "node:crypto";
 import { link, lstat as lstat2, mkdir, open as open2, readFile as readFile2, readdir, rm } from "node:fs/promises";
@@ -32464,7 +33019,7 @@ function validateMemoryProject(project) {
 async function readMemoryProject(file) {
   const raw = await readFile2(file);
   if (raw.length > 1024 * 1024) throw new Error("Memory project exceeds 1 MiB");
-  const document = import_yaml2.default.parseDocument(raw.toString("utf8"), { uniqueKeys: true, strict: true });
+  const document = import_yaml3.default.parseDocument(raw.toString("utf8"), { uniqueKeys: true, strict: true });
   if (document.errors.length || document.warnings.length) throw new Error("Invalid memory project YAML");
   return validateMemoryProject(document.toJS({ maxAliasCount: 0 }));
 }
@@ -32701,18 +33256,26 @@ function identifier(value) {
   if (typeof value !== "string" || !namePattern.test(value) || value.endsWith("-")) throw new Error("Invalid Hostlier application name");
   return value;
 }
-function parseProject(source) {
+function parseProject(source, allowTemplates = false) {
   if (Buffer.byteLength(source) > sizeLimit) throw new Error("Bundle exceeds Hostlier\u2019s 1 MiB configuration limit");
-  const document = import_yaml3.default.parseDocument(source, { uniqueKeys: true, strict: true });
+  const document = import_yaml4.default.parseDocument(source, { uniqueKeys: true, strict: true });
   if (document.errors.length || document.warnings.length) throw new Error("Invalid bundled .hostlier YAML");
   const project = document.toJS({ maxAliasCount: 0 });
   if (!project || typeof project !== "object" || Array.isArray(project)) throw new Error("Bundle must contain one project mapping");
-  rejectLocalInputs(project);
+  rejectLocalInputs(project, allowTemplates);
   return project;
 }
-function rejectLocalInputs(project) {
-  if (project.source && (!project.source.image || Object.keys(project.source).some((key) => key !== "image")) || project.package || project.packages || Object.values(project.configs ?? {}).some((file) => file?.file)) throw new Error("Cloud SDK bundles require a container image and inline configuration; local source files and project package hooks are unsupported");
-  for (const member of Object.values(project.sidecars ?? {})) rejectLocalInputs(member);
+function rejectLocalInputs(project, allowTemplates = false) {
+  const templatedSource = allowTemplates && typeof project.source === "string" && project.source.includes("${{");
+  const validImageSource = project.source && typeof project.source === "object" && project.source.image && Object.keys(project.source).every((key) => key === "image");
+  const validWorkflowCronSource = project.kind === "cron" && project.source && typeof project.source === "object" && project.source.workflow && Object.keys(project.source).every((key) => key === "workflow");
+  const validConfigs = !(typeof project.configs === "object" && project.configs !== null && Object.values(project.configs).some((file) => file && typeof file === "object" && file.file));
+  if (project.source && !templatedSource && !validImageSource && !validWorkflowCronSource || project.package || project.packages || !validConfigs) throw new Error("Cloud SDK bundles require a container image (or workflow source for kind: cron) and inline configuration; local source files and project package hooks are unsupported");
+  if (project.sidecars && typeof project.sidecars === "object" && !Array.isArray(project.sidecars)) {
+    for (const member of Object.values(project.sidecars)) {
+      if (member && typeof member === "object" && !Array.isArray(member)) rejectLocalInputs(member, allowTemplates);
+    }
+  }
 }
 function environment(values) {
   if (!values || typeof values !== "object" || Array.isArray(values)) throw new Error("Environment must be a string map");
@@ -32756,21 +33319,104 @@ function volumeBytes(value) {
   return bytes <= 9223372036854775807n ? bytes : void 0;
 }
 function render(project) {
-  const source = import_yaml3.default.stringify(project);
+  const source = import_yaml4.default.stringify(project);
   if (Buffer.byteLength(source) > sizeLimit) throw new Error("Rendered project exceeds Hostlier\u2019s configuration limit");
   return source;
 }
+var workflowDigestPattern = /^[a-f0-9]{64}$/;
+function normalizeCronWorkflowValue(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Workflow cron target must be an object");
+  const pkg = typeof value.package === "string" ? value.package.trim() : "";
+  identifier(pkg);
+  const entry = { package: pkg };
+  if (value.digest !== void 0 && value.digest !== "") {
+    if (typeof value.digest !== "string" || !workflowDigestPattern.test(value.digest.trim())) throw new Error("Invalid Hostlier workflow digest");
+    entry.digest = value.digest.trim();
+  }
+  if (value.timeoutSeconds !== void 0 && value.timeoutSeconds !== 0) {
+    if (!Number.isInteger(value.timeoutSeconds) || value.timeoutSeconds < 1 || value.timeoutSeconds > 86400) throw new Error("Workflow timeoutSeconds must be an integer between 1 and 86400");
+    entry.timeoutSeconds = value.timeoutSeconds;
+  }
+  const input = value.input === void 0 ? {} : value.input;
+  const encoded = JSON.stringify(input);
+  if (encoded === void 0 || Buffer.byteLength(encoded) >= 64 * 1024) throw new Error("Workflow input must be JSON smaller than 64 KiB");
+  entry.input = JSON.parse(encoded);
+  return entry;
+}
+function normalizeCronHTTPValue(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("HTTP cron target must be an object");
+  const url = typeof value.url === "string" ? value.url.trim() : "";
+  if (!url || !url.startsWith("https://") && !url.startsWith("http://")) throw new Error("HTTP cron url must start with http:// or https://");
+  const method = (typeof value.method === "string" && value.method.trim() ? value.method.trim() : "GET").toUpperCase();
+  if (!["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].includes(method)) throw new Error("Invalid HTTP cron method");
+  const entry = { method, url };
+  if (value.headers !== void 0) {
+    if (!value.headers || typeof value.headers !== "object" || Array.isArray(value.headers)) throw new Error("HTTP cron headers must be a string map");
+    entry.headers = { ...value.headers };
+  }
+  if (value.body !== void 0 && value.body !== "") entry.body = String(value.body);
+  if (value.timeoutSeconds !== void 0 && value.timeoutSeconds !== 0) {
+    if (!Number.isInteger(value.timeoutSeconds) || value.timeoutSeconds < 1 || value.timeoutSeconds > 300) throw new Error("HTTP cron timeoutSeconds must be an integer between 1 and 300");
+    entry.timeoutSeconds = value.timeoutSeconds;
+  }
+  return entry;
+}
+function applyCronHTTPs(project, cronHttp, cronHttps) {
+  if (cronHttp !== void 0) {
+    if (project.kind !== "cron") throw new Error("cronHttp requires a kind: cron bundle");
+    project.http = normalizeCronHTTPValue(cronHttp);
+    delete project.source;
+    delete project.image;
+    delete project.command;
+    delete project.args;
+  }
+  if (cronHttps !== void 0) {
+    if (!cronHttps || typeof cronHttps !== "object" || Array.isArray(cronHttps)) throw new Error("cronHttps must map cron job names to HTTP targets");
+    if (project.kind === "cron") throw new Error("cronHttps applies to service-attached cron jobs, not standalone crons");
+    for (const [jobName, target] of Object.entries(cronHttps)) {
+      if (!Object.hasOwn(project.cron ?? {}, jobName)) throw new Error(`Bundle does not declare cron job ${jobName}`);
+      project.cron[jobName].http = normalizeCronHTTPValue(target);
+      delete project.cron[jobName].workflow;
+      delete project.cron[jobName].command;
+      delete project.cron[jobName].args;
+    }
+  }
+}
+function applyCronWorkflows(project, cronWorkflow, cronWorkflows) {
+  if (cronWorkflow !== void 0) {
+    if (project.kind !== "cron") throw new Error("cronWorkflow requires a kind: cron bundle");
+    project.source = { workflow: normalizeCronWorkflowValue(cronWorkflow) };
+    delete project.image;
+    delete project.command;
+    delete project.args;
+  }
+  if (cronWorkflows !== void 0) {
+    if (!cronWorkflows || typeof cronWorkflows !== "object" || Array.isArray(cronWorkflows)) throw new Error("cronWorkflows must map cron job names to workflow targets");
+    if (project.kind === "cron") throw new Error("cronWorkflows applies to service-attached cron jobs, not standalone crons");
+    for (const [jobName, target] of Object.entries(cronWorkflows)) {
+      if (!Object.hasOwn(project.cron ?? {}, jobName)) throw new Error(`Bundle does not declare cron job ${jobName}`);
+      project.cron[jobName].workflow = normalizeCronWorkflowValue(target);
+      delete project.cron[jobName].command;
+      delete project.cron[jobName].args;
+    }
+  }
+}
 function normalizeCron(project) {
+  const normalizeWorkflow = (wf) => {
+    if (wf && typeof wf === "object" && !Array.isArray(wf) && wf.input === void 0) wf.input = {};
+  };
   const normalize = (schedule) => {
     if (typeof schedule?.schedule !== "string") return;
     schedule.schedule = schedule.schedule.trim();
     if (!schedule.timeZone) schedule.timeZone = "Etc/UTC";
     if (Array.isArray(schedule.args) && schedule.args.length === 0) delete schedule.args;
+    normalizeWorkflow(schedule.workflow);
   };
   if (project.kind === "cron") {
     normalize(project);
     if (project.port === void 0) project.port = 0;
     if (project.env && Object.keys(project.env).length === 0) delete project.env;
+    normalizeWorkflow(project.source?.workflow);
   }
   for (const schedule of Object.values(project.cron ?? {})) normalize(schedule);
 }
@@ -32799,8 +33445,11 @@ async function locked(directory, task) {
 }
 async function createHostlierCloud(options) {
   if (!options?.bundlePath || !options?.stateDirectory) throw new Error("bundlePath and stateDirectory are required");
-  const source = await readFile3(resolve2(options.bundlePath), "utf8");
-  const template = parseProject(source);
+  const resolvedBundlePath = resolve2(options.bundlePath);
+  const bundleDirectory = dirname2(resolvedBundlePath);
+  const source = await readFile3(resolvedBundlePath, "utf8");
+  const template = parseProject(source, true);
+  const defaultVars = validateVarMap(options.vars, "vars");
   const digest = createHash4("sha256").update(source).digest("hex");
   const root = resolve2(options.stateDirectory);
   const execute = options.run ?? await controllerRunner({ credentialFile: options.credentialFile, allowInsecureLocalhost: options.allowInsecureLocalhost });
@@ -32877,7 +33526,20 @@ async function createHostlierCloud(options) {
     return inventory;
   }
   function confirmedSpec(status, name) {
-    if (status?.name !== name || status.spec?.name !== name || typeof status.spec.image !== "string" || !status.spec.image.includes("@sha256:") || status.spec.source && status.spec.source.image !== status.spec.image) throw new Error("Hostlier did not confirm the pinned deployed image; inspect status before another change");
+    if (status?.name !== name || status.spec?.name !== name) throw new Error("Hostlier did not confirm the pinned deployed image; inspect status before another change");
+    if (status.spec.kind === "cron" && status.spec.http) {
+      if (typeof status.spec.http.url !== "string" || !status.spec.http.url) {
+        throw new Error("Hostlier did not confirm a deployed HTTP cron URL; inspect status before another change");
+      }
+      return parseProject(render(status.spec));
+    }
+    if (status.spec.kind === "cron" && status.spec.source?.workflow) {
+      if (typeof status.spec.source.workflow.digest !== "string" || !workflowDigestPattern.test(status.spec.source.workflow.digest)) {
+        throw new Error("Hostlier did not confirm the pinned deployed workflow digest; inspect status before another change");
+      }
+      return parseProject(render(status.spec));
+    }
+    if (typeof status.spec.image !== "string" || !status.spec.image.includes("@sha256:") || status.spec.source && status.spec.source.image !== status.spec.image) throw new Error("Hostlier did not confirm the pinned deployed image; inspect status before another change");
     return parseProject(render(status.spec));
   }
   async function observed(name, signal, directory) {
@@ -32900,9 +33562,35 @@ async function createHostlierCloud(options) {
   async function assertCurrent(name, project, signal, directory) {
     if (!isDeepStrictEqual(await observed(name, signal, directory), project)) throw new Error("Hostlier desired configuration changed outside this SDK; inspect and reconcile it before another change");
   }
-  function createProject({ name, route, routes = {}, env = {}, secrets = {}, sidecarSecrets = {}, databaseName, compute, replicas }) {
+  async function resolveControllerDomain(signal) {
+    const response = await invoke(["domains", "list", "--json"], signal);
+    let parsed;
+    try {
+      parsed = JSON.parse(response.stdout);
+    } catch {
+      throw new Error("Hostlier returned invalid controller domains");
+    }
+    const domain = Array.isArray(parsed?.domains) ? parsed.domains[0] : void 0;
+    if (typeof domain !== "string" || !domain) throw new Error("Controller has no configured domains for hostlier.domain");
+    return domain;
+  }
+  async function createProject({ name, route, routes = {}, env = {}, secrets = {}, sidecarSecrets = {}, vars, domain, swarm, architecture, databaseName, cronWorkflow, cronWorkflows, cronHttp, cronHttps, compute, replicas, signal }) {
     identifier(name);
-    const project = structuredClone(template);
+    const cloned = structuredClone(template);
+    cloned.name = name;
+    const mergedVars = { ...defaultVars, ...validateVarMap(vars, "vars") };
+    const { project, expandedRoutes } = await expandProjectVars(cloned, {
+      vars: mergedVars,
+      domain: domain ?? options.domain,
+      server: options.server,
+      host: options.host,
+      swarm: swarm ?? options.swarm,
+      architecture: architecture ?? options.architecture,
+      bundleDirectory,
+      signal,
+      resolveDomain: () => resolveControllerDomain(signal)
+    });
+    rejectLocalInputs(project, false);
     project.name = name;
     if (!routes || typeof routes !== "object" || Array.isArray(routes)) throw new Error("routes must map endpoint names to customer addresses");
     if (project.kind === "cron") {
@@ -32913,15 +33601,22 @@ async function createHostlierCloud(options) {
       for (const endpointName of Object.keys(routes)) if (!(endpointName in project.endpoints)) throw new Error("Route names an unknown endpoint");
       for (const [endpointName, endpoint] of Object.entries(project.endpoints)) {
         if (endpoint.exposure !== "public") continue;
-        const address = endpointName === primary ? route ?? routes[endpointName] : routes[endpointName];
+        let address = endpointName === primary ? route ?? routes[endpointName] : routes[endpointName];
+        if (!address && (expandedRoutes.has(`endpoint:${endpointName}`) || endpointName === primary && expandedRoutes.has("primary"))) {
+          address = typeof endpoint.route === "string" && endpoint.route ? endpoint.route : endpointName === primary ? project.route : void 0;
+        }
         if (typeof address !== "string" || !address) throw new Error(`Customer route required for public endpoint ${endpointName}`);
         endpoint.route = address;
         if (endpointName === primary) project.route = address;
       }
     } else if (project.version === 1 || project.endpoint?.exposure === "public") {
-      if (typeof route !== "string" || !route) throw new Error("Customer route required for public application");
-      project.route = route;
-      if (project.endpoint) project.endpoint.route = route;
+      let resolvedRoute = route;
+      if (!resolvedRoute && expandedRoutes.has("primary")) {
+        resolvedRoute = project.endpoint?.route || project.route;
+      }
+      if (typeof resolvedRoute !== "string" || !resolvedRoute) throw new Error("Customer route required for public application");
+      project.route = resolvedRoute;
+      if (project.endpoint) project.endpoint.route = resolvedRoute;
     } else if (route !== void 0) {
       throw new Error("Private application cannot receive a public route");
     }
@@ -32929,6 +33624,8 @@ async function createHostlierCloud(options) {
     secretBindings(project.secrets, secrets);
     sidecarSecretBindings(project, sidecarSecrets);
     postgresDatabase(project, databaseName);
+    applyCronWorkflows(project, cronWorkflow, cronWorkflows);
+    applyCronHTTPs(project, cronHttp, cronHttps);
     if (compute) project.resources = resources(compute);
     if (replicas !== void 0) project.replicas = replicas;
     normalizeCron(project);
@@ -33066,7 +33763,7 @@ async function createHostlierCloud(options) {
       const { name, signal } = input;
       const directory = pathFor(name);
       return locked(directory, async () => {
-        const project = createProject(input);
+        const project = await createProject(input);
         const metadata = { name, bundleDigest: digest, createDigest: createDigest(project) };
         await assertNoPending(directory);
         try {
@@ -33090,7 +33787,7 @@ async function createHostlierCloud(options) {
       const { name, signal } = input;
       const directory = pathFor(name);
       return locked(directory, async () => {
-        const project = createProject(input);
+        const project = await createProject(input);
         await assertNoPending(directory);
         try {
           await readFile3(join2(directory, "retired.json"));

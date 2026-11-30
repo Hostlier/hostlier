@@ -52,14 +52,14 @@ func TestWorkflowPodHasNoPublicOrHostAuthority(t *testing.T) {
 func assertWorkflowManifest(t *testing.T, raw string) {
 	t.Helper()
 	// Check the execution limits and isolation controls required by private workflows.
-	for _, required := range []string{`"restartPolicy":"Never"`, `"backoffLimit":0`, `"stdinOnce":true`, `"automountServiceAccountToken":false`, `"readOnlyRootFilesystem":true`, `"allowPrivilegeEscalation":false`, `"runAsUser":65532`, `"ingress":[]`, `"egress":[]`, `"activeDeadlineSeconds":60`, `"emptyDir":{"sizeLimit":"256Mi"}`, `"nodeName":"local-node"`, `"imagePullPolicy":"Never"`} {
+	for _, required := range []string{`"restartPolicy":"Never"`, `"backoffLimit":0`, `"stdinOnce":true`, `"automountServiceAccountToken":false`, `"readOnlyRootFilesystem":true`, `"allowPrivilegeEscalation":false`, `"runAsUser":65532`, `"ingress":[]`, `"cidr":"0.0.0.0/0"`, `"169.254.0.0/16"`, `"activeDeadlineSeconds":60`, `"emptyDir":{"sizeLimit":"256Mi"}`, `"nodeName":"local-node"`, `"imagePullPolicy":"Never"`} {
 		// Each required control must be present in the rendered manifest.
 		if !strings.Contains(raw, required) {
 			t.Errorf("missing %s", required)
 		}
 	}
 	// Check that no external listener, host mount or credential authority is added.
-	for _, forbidden := range []string{`"hostPath"`, `"hostNetwork"`, `"hostPID"`, `"ports"`, `"kind":"Service"`, `"kind":"Ingress"`, `"persistentVolumeClaim"`, `"secretKeyRef"`, `"privileged":true`} {
+	for _, forbidden := range []string{`"hostPath"`, `"hostNetwork"`, `"hostPID"`, `"containerPort"`, `"hostPort"`, `"kind":"Service"`, `"kind":"Ingress"`, `"persistentVolumeClaim"`, `"secretKeyRef"`, `"privileged":true`} {
 		// Reject any unexpected privilege or public routing configuration.
 		if strings.Contains(raw, forbidden) {
 			t.Errorf("unexpected authority: %s", forbidden)

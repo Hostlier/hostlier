@@ -215,6 +215,8 @@ export async function controllerRunner(options) {
     } else if (command === 'status') {
       const path = target === '--json' ? '/v1/status' : `/v1/apps/${encodeURIComponent(target)}`;
       result = await commandJSON('GET', path, undefined, signal);
+    } else if (command === 'domains') {
+      result = await commandJSON('GET', '/v1/domains', undefined, signal);
     } else if (command === 'operation') {
       result = await commandJSON('GET', `/v1/operations/${encodeURIComponent(target)}`, undefined, signal);
     } else if (command === 'cron') {

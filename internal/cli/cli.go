@@ -162,6 +162,9 @@ func parseInvocation(args []string) (arguments, error) {
 	if err := validateSwarmSelectionFlags(parsed); err != nil {
 		return parsed, err
 	}
+	if err := validateVarFlags(parsed); err != nil {
+		return parsed, err
+	}
 	if parsed.flags["all"] != "" && (len(parsed.args) == 0 || parsed.args[0] != "list") {
 		return parsed, model.Err("ARGUMENTS", "--all requires hostlier list or hostlier app list")
 	}

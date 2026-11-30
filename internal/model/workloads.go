@@ -2,10 +2,11 @@ package model
 
 import "sort"
 
-// Source selects immutable image content or an uploaded compiled artifact.
+// Source selects immutable image content, a local container build, or an installed workflow package.
 type Source struct {
 	Image     string           `json:"image,omitempty" yaml:"image,omitempty"`
 	Container *ContainerSource `json:"container,omitempty" yaml:"container,omitempty"`
+	Workflow  *CronWorkflow    `json:"workflow,omitempty" yaml:"workflow,omitempty"`
 }
 
 // ContainerSource selects a local Docker build context or a prebuilt portable archive.

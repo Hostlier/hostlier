@@ -175,6 +175,16 @@ func normalizeSource(p model.Project) (model.Project, error) {
 	if p.Source.Container != nil {
 		return p, invalid("Prepare local artifacts with the Hostlier CLI before validation")
 	}
+	// Workflow sources are valid only for standalone cron workloads without an image.
+	if p.Source.Workflow != nil {
+		if p.Kind != model.CronKind {
+			return p, invalid("source.workflow requires kind: cron")
+		}
+		if p.Source.Image != "" || p.Image != "" {
+			return p, invalid("Select only one workload source")
+		}
+		return p, nil
+	}
 	// Preserve a previously pinned image only when it matches the source.
 	if p.Image != "" && p.Image != p.Source.Image {
 		return p, invalid("Conflicting image and source")

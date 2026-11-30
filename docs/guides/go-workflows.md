@@ -227,10 +227,14 @@ deadline and a private scratch volume. It receives no host mounts, Kubernetes
 credentials, Service or Ingress. The controller exchanges messages through
 `kubectl attach`; the workflow opens no controller-facing listener.
 
-Network policy denies ingress **and egress** in this initial implementation.
-Outbound HTTP, webhooks, Fused integration, durable timers and parallel activities
-are not included yet. The cluster must enforce Kubernetes NetworkPolicy for the
-network isolation to take effect.
+Network policy denies all ingress and allows outbound DNS and public internet
+egress (while blocking private/RFC1918, loopback and link-local metadata CIDRs),
+so workflows can call external APIs safely. Durable in-workflow timers are
+supported via `workflowkit.Sleep(ctx, "step-id", duration)`, which releases the
+worker pod while sleeping and resumes durably at wake time. Scheduled workflows
+are supported via `kind: cron` (`source.workflow`) and service `cron:` entries
+— see [Run scheduled jobs](cron.md#run-a-go-workflow-on-a-schedule). The cluster
+must enforce Kubernetes NetworkPolicy for the network isolation to take effect.
 
 The scheduler uses separate bounded workers, outside the deployment execution
 lock. Defaults are four simultaneous runs, at most 1,000 active queued runs,

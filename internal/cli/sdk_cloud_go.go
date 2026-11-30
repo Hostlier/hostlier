@@ -58,7 +58,7 @@ func (s *session) installCloudGoSDK() error {
 		return err
 	}
 	defer os.RemoveAll(stage)
-	sources := map[string]string{"cloudsdk.go.txt": "cloudsdk.go", "cloudsdk.jobs.go.txt": "jobs.go", "cloudsdk.lock_unix.go.txt": "lock_unix.go", "cloudsdk.lock_other.go.txt": "lock_other.go", "cloudsdk.api.go.txt": "api.go", "cloudsdk.grpc.go.txt": "grpc.go", "cloudsdk.cron.go.txt": "cron.go", "cloudsdk.memory.go.txt": "memory.go", "cloudsdk.memory_control.go.txt": "memory_control.go", "cloudsdk.memory_start.go.txt": "memory_start.go", "controller.pb.go.txt": "controlrpc/controller.pb.go", "controlrpc.watch.go.txt": "controlrpc/watch.go", "cloudsdk.README.md": "README.md"}
+	sources := map[string]string{"cloudsdk.go.txt": "cloudsdk.go", "cloudsdk.vars.go.txt": "vars.go", "cloudsdk.jobs.go.txt": "jobs.go", "cloudsdk.lock_unix.go.txt": "lock_unix.go", "cloudsdk.lock_other.go.txt": "lock_other.go", "cloudsdk.api.go.txt": "api.go", "cloudsdk.grpc.go.txt": "grpc.go", "cloudsdk.cron.go.txt": "cron.go", "cloudsdk.memory.go.txt": "memory.go", "cloudsdk.memory_control.go.txt": "memory_control.go", "cloudsdk.memory_start.go.txt": "memory_start.go", "controller.pb.go.txt": "controlrpc/controller.pb.go", "controlrpc.watch.go.txt": "controlrpc/watch.go", "cloudsdk.README.md": "README.md"}
 	for asset, name := range sources {
 		data, readErr := cloudSDKAssets.ReadFile("cloud_sdk_assets/" + asset)
 		if readErr != nil {

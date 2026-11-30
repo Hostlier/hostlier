@@ -36,6 +36,7 @@ type Options struct {
 	Home, CWD    string
 	Environment  map[string]string
 	PollInterval time.Duration
+	Now          func() time.Time
 }
 
 // arguments keeps parsed positional arguments separate from flags.
@@ -62,6 +63,7 @@ type session struct {
 	cwd, serverTarget, masterProfile string
 	remote                           Requester
 	projectSecrets                   []projectSecret
+	vars                             *projectVarState
 	containerArchitecture            string
 	// format is human, json or toon for this invocation's results.
 	format string
@@ -146,15 +148,28 @@ func (s *session) approve(question string) error {
 // projectPath resolves the configured project file relative to the command working directory.
 func (s *session) projectPath() string {
 	file := s.flags["file"]
-	// Use the standard project filename when --file was omitted.
+	// Use .hostlier by default, falling back to hostlier.toml when .hostlier is absent.
 	if file == "" {
-		file = ".hostlier"
+		file = defaultProjectFile(s.cwd)
 	}
 	// Resolve relative project paths from the invocation working directory.
 	if !filepath.IsAbs(file) {
 		file = filepath.Join(s.cwd, file)
 	}
 	return file
+}
+
+// defaultProjectFile prefers .hostlier and falls back to hostlier.toml when present.
+func defaultProjectFile(cwd string) string {
+	primary := filepath.Join(cwd, ".hostlier")
+	if _, err := os.Lstat(primary); err == nil {
+		return ".hostlier"
+	}
+	tomlPath := filepath.Join(cwd, "hostlier.toml")
+	if _, err := os.Lstat(tomlPath); err == nil {
+		return "hostlier.toml"
+	}
+	return ".hostlier"
 }
 
 // pause waits between polls while honoring context cancellation.

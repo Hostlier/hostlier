@@ -239,14 +239,27 @@ func (e *Engine) cleanup(fallback Run) {
 		return
 	}
 	// Successful or cancelled runs retain history but need no recovery executable.
-	if run.Outcome == "succeeded" || run.Outcome == "cancelled" {
-		// A failed artifact release must remain visible as pending cleanup.
-		if err := e.executor.Release(run); err != nil {
-			return
-		}
+	if !e.releaseTerminalArtifacts(run) {
+		return
 	}
 	run.Status, run.Outcome = run.Outcome, ""
+	restoreTimerWake(&run)
 	_ = e.commit(&run, nil, event("resources-cleaned", nil, nil))
+}
+
+// releaseTerminalArtifacts drops pinned executables once a run reaches a final non-resumable state.
+func (e *Engine) releaseTerminalArtifacts(run Run) bool {
+	if run.Outcome != "succeeded" && run.Outcome != "cancelled" {
+		return true
+	}
+	return e.executor.Release(run) == nil
+}
+
+// restoreTimerWake re-arms ReadyAt after a sleeping workflow pod has been cleaned up.
+func restoreTimerWake(run *Run) {
+	if run.Status == "queued" && run.WakeAt > 0 {
+		run.ReadyAt, run.WakeAt = run.WakeAt, 0
+	}
 }
 
 // deferCleanup retains a visible failure and avoids tight cluster retries while resources are unavailable.

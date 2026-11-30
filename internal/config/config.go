@@ -145,6 +145,9 @@ func ValidateProject(p model.Project) (model.Project, error) {
 	if p.Kind == model.CronKind {
 		return validateCronProject(p)
 	}
+	if p.HTTP != nil {
+		return p, invalid("http requires kind: cron")
+	}
 	if p.Schedule != "" || p.TimeZone != "" {
 		return p, invalid("Schedule and timeZone require kind: cron")
 	}
@@ -201,6 +204,10 @@ func readYAML(path string, target any) error {
 	// Stop if the bounded configuration read is interrupted.
 	if err != nil {
 		return err
+	}
+	// Support TOML project manifests alongside YAML using the exact same strict validation pipeline.
+	if IsTOMLPath(path) {
+		return DecodeTOML(data, target)
 	}
 	return DecodeYAML(data, target)
 }

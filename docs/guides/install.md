@@ -2,9 +2,18 @@
 
 [All guides](../../GUIDE.md)
 
-Start with an Ubuntu 24.04 or 26.04 LTS server. Download the controller bundle for its architecture, verify its checksum, and extract it. The directory must contain `hostlier-controller` and `collector-image/`. Install the separate CLI on your laptop. See [building a release](build.md#build-a-server-release).
+Start with an Ubuntu 24.04 or 26.04 LTS server. Point the deployment domain and intended application hostnames at your server and allow inbound TCP 80 and 443. The controller defaults to `hostlier.<domain>`.
 
-Point the deployment domain and intended application hostnames at your server. The controller defaults to `hostlier.<domain>`. On the supported server, run the matching Linux executable:
+The fastest way to download, verify, and run the controller installer is [`scripts/install-controller.sh`](../../scripts/install-controller.sh):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Hostlier/hostlier/main/scripts/install-controller.sh \
+  | sudo sh -s -- --domain apps.example.com --dry-run
+curl -fsSL https://raw.githubusercontent.com/Hostlier/hostlier/main/scripts/install-controller.sh \
+  | sudo sh -s -- --domain apps.example.com
+```
+
+Or download the controller bundle for your architecture from [GitHub Releases](https://github.com/Hostlier/hostlier/releases/latest), verify its checksum, and extract it manually. The directory must contain `hostlier-controller` and `collector-image/`. Install the separate CLI on your laptop with [`scripts/install-cli.sh`](../../scripts/install-cli.sh). See [building a release](build.md#build-a-server-release).
 
 ```sh
 sudo ./hostlier-controller init --domain apps.example.com --dry-run

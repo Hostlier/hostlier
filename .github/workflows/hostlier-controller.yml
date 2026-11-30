@@ -1,7 +1,6 @@
-name: Build Hostlier controller
+name: Build Hostlier
 
-# Shared packages and module changes trigger both workflows. Exclusive packages
-# are excluded below; new packages default to both until their ownership is known.
+# Run the shared suite once before building controller and CLI artifacts.
 on:
   pull_request:
     branches: [main]
@@ -10,20 +9,15 @@ on:
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
-      - 'scripts/check-binary-boundaries.sh'
-      - 'cmd/hostlier-controller/**'
+      - 'cmd/**'
       - 'internal/**'
       - 'pkg/**'
       - 'test/**'
-      - '!internal/cli/**'
-      - '!internal/client/**'
-      - '!internal/controllerbinary/**'
-      - '!internal/localui/**'
-      - '!internal/skills/**'
-      - '!pkg/product/**'
-      - '!internal/quality/**'
       - 'collector/**'
-      - 'scripts/release.sh'
+      - 'examples/**'
+      - 'packages/**'
+      - 'scripts/**'
+      - 'ui/**'
   push:
     branches: [main]
     tags: ['v*']
@@ -32,21 +26,25 @@ on:
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
-      - 'scripts/check-binary-boundaries.sh'
-      - 'cmd/hostlier-controller/**'
+      - 'cmd/**'
       - 'internal/**'
       - 'pkg/**'
       - 'test/**'
-      - '!internal/cli/**'
-      - '!internal/client/**'
-      - '!internal/controllerbinary/**'
-      - '!internal/localui/**'
-      - '!internal/skills/**'
-      - '!pkg/product/**'
-      - '!internal/quality/**'
       - 'collector/**'
-      - 'scripts/release.sh'
+      - 'examples/**'
+      - 'packages/**'
+      - 'scripts/**'
+      - 'ui/**'
   workflow_dispatch:
+    inputs:
+      environment_check:
+        description: Optional live environment check after the shared suite
+        type: choice
+        default: 'none'
+        options:
+          - 'none'
+          - linux-ssh
+          - macos-memory
 
 permissions:
   contents: read
@@ -65,33 +63,66 @@ jobs:
     name: Controller and CLI regression tests
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Reuse the test result from main for release tags
+        if: github.ref_type == 'tag'
+        id: main-ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/reuse-release-tests.py "$(git rev-parse HEAD)"
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        if: steps.main-ci.outputs.reuse != 'true'
         with:
           go-version: '1.27.3'
           cache-dependency-path: go.sum
       - name: Verify locked dependencies
+        if: steps.main-ci.outputs.reuse != 'true'
         run: |
           go mod download
           go mod verify
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        if: steps.main-ci.outputs.reuse != 'true'
+        with:
+          node-version: '24.21.0'
+          cache: npm
+          cache-dependency-path: |
+            packages/cloud-sdk/package-lock.json
+            packages/minion/package-lock.json
+            ui/package-lock.json
+      - name: Test Node packages and verify the bundled Cloud SDK
+        if: steps.main-ci.outputs.reuse != 'true'
+        run: |
+          npm ci --prefix packages/cloud-sdk --no-audit --no-fund
+          npm test --prefix packages/cloud-sdk
+          npm ci --prefix packages/minion --no-audit --no-fund
+          npm test --prefix packages/minion
+          npm ci --prefix ui --no-audit --no-fund
+          node scripts/build-cloud-sdk.mjs
+          git diff --exit-code -- packages/cloud-sdk/controller.proto internal/cli/cloud_sdk_assets
       - name: Verify separate executable dependencies
+        if: steps.main-ci.outputs.reuse != 'true'
         run: ./scripts/check-binary-boundaries.sh
       - name: Static checks and race tests
+        if: steps.main-ci.outputs.reuse != 'true'
+        env:
+          HOSTLIER_COMPOSE_CONFORMANCE: '1'
         run: |
+          docker compose version
           go vet ./...
           go test -race -mod=readonly ./...
 
   ssh-live:
-    name: Managed SSH / ${{ matrix.runner }}
-    runs-on: ${{ matrix.runner }}
+    name: Live Linux SSH
+    if: github.event_name == 'workflow_dispatch' && inputs.environment_check == 'linux-ssh'
+    needs: test
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -103,9 +134,29 @@ jobs:
       - name: Verify real account provisioning and SSH revocation
         run: python3 test/e2e/ssh/run.py
 
+  macos-memory:
+    name: Live macOS disk image
+    if: github.event_name == 'workflow_dispatch' && inputs.environment_check == 'macos-memory'
+    needs: test
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.3'
+          cache-dependency-path: go.sum
+      - name: Verify a real mount and eject
+        env:
+          HOSTLIER_TEST_DISK_IMAGE: '1'
+        run: go test -race -mod=readonly ./internal/memory -run '^TestMemoryMacMountedDrive$' -count=1
+
   controller:
-    name: Linux controller installation bundles
-    needs: [test, ssh-live]
+    name: Controller artifacts
+    if: github.event_name != 'workflow_dispatch' || inputs.environment_check == 'none'
+    needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -121,7 +172,7 @@ jobs:
       # The release script builds both Linux architectures and includes the collector OCI assets.
       - name: Build complete server installation bundles
         run: make release
-      - name: Verify bundles and smoke-test the native controller executable
+      - name: Verify Linux bundle contents and checksums
         run: |
           for arch in amd64 arm64; do
             archive="hostlier-controller-linux-${arch}.tar.gz"
@@ -131,9 +182,14 @@ jobs:
             grep -Fx 'collector-image/index.json' "$RUNNER_TEMP/hostlier-${arch}-contents.txt"
             grep -Fx 'collector-image/oci-layout' "$RUNNER_TEMP/hostlier-${arch}-contents.txt"
           done
-          mkdir -p "$RUNNER_TEMP/hostlier-controller"
-          tar -xzf dist/releases/hostlier-controller-linux-amd64.tar.gz -C "$RUNNER_TEMP/hostlier-controller"
-          "$RUNNER_TEMP/hostlier-controller/hostlier-controller" help
+      - name: Build macOS controllers
+        run: |
+          for arch in amd64 arm64; do
+            binary="hostlier-controller-darwin-${arch}"
+            CGO_ENABLED=0 GOWORK=off GOOS=darwin GOARCH="$arch" \
+              go build -mod=readonly -trimpath -ldflags='-s -w' -o "dist/releases/$binary" ./cmd/hostlier-controller
+            (cd dist/releases && sha256sum "$binary" > "$binary.sha256")
+          done
       - name: Upload AMD64 controller installation bundle
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -155,19 +211,38 @@ jobs:
           retention-days: 14
           compression-level: 0
 
-  mac-controller:
-    name: macOS controller / ${{ matrix.arch }}
+      - name: Upload AMD64 macOS controller
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: hostlier-controller-darwin-amd64
+          path: |
+            dist/releases/hostlier-controller-darwin-amd64
+            dist/releases/hostlier-controller-darwin-amd64.sha256
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Upload ARM64 macOS controller
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: hostlier-controller-darwin-arm64
+          path: |
+            dist/releases/hostlier-controller-darwin-arm64
+            dist/releases/hostlier-controller-darwin-arm64.sha256
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  cli:
+    name: CLI artifact / ${{ matrix.os }} / ${{ matrix.arch }}
+    if: github.event_name != 'workflow_dispatch' || inputs.environment_check == 'none'
     needs: test
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-15-intel
-            arch: amd64
-          - runner: macos-15
-            arch: arm64
+        os: [linux, darwin]
+        arch: [amd64, arm64]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -176,36 +251,37 @@ jobs:
         with:
           go-version: '1.27.3'
           cache-dependency-path: go.sum
-      - name: Build and smoke-test macOS controller
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.21.0'
+          cache: npm
+          cache-dependency-path: packages/minion/package-lock.json
+      - name: Build and verify the CLI archive
         env:
+          TARGET_OS: ${{ matrix.os }}
           TARGET_ARCH: ${{ matrix.arch }}
         run: |
-          go test -mod=readonly ./internal/controllercmd -run '^Test(MacInit|ControlPlane)'
-          mkdir -p dist/releases
-          binary="hostlier-controller-darwin-${TARGET_ARCH}"
-          CGO_ENABLED=0 GOWORK=off GOOS=darwin GOARCH="$TARGET_ARCH" \
-            go build -mod=readonly -trimpath -ldflags='-s -w' -o "dist/releases/$binary" ./cmd/hostlier-controller
-          (cd dist/releases && shasum -a 256 "$binary" > "$binary.sha256")
-          (cd dist/releases && shasum -a 256 -c "$binary.sha256")
-          "dist/releases/$binary" help
-      - name: Test native macOS memory controller
-        env:
-          HOSTLIER_TEST_DISK_IMAGE: '1'
-        run: go test -race ./internal/memory ./internal/controller ./internal/controllercmd -run Memory -count=1
-      - name: Upload macOS controller and checksum
+          ./scripts/package-cli.sh "$TARGET_OS" "$TARGET_ARCH"
+          archive="hostlier-cli-${TARGET_OS}-${TARGET_ARCH}.tar.gz"
+          (cd dist/releases && sha256sum -c "${archive}.sha256")
+          tar -tzf "dist/releases/$archive" > "$RUNNER_TEMP/cli-contents.txt"
+          grep -Fx 'hostlier' "$RUNNER_TEMP/cli-contents.txt"
+          grep -Fx 'packages/minion' "$RUNNER_TEMP/cli-contents.txt"
+          grep -E '^minion/fused-minion-[0-9].*\.tgz$' "$RUNNER_TEMP/cli-contents.txt"
+      - name: Upload CLI and checksum
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: hostlier-controller-darwin-${{ matrix.arch }}
+          name: hostlier-cli-${{ matrix.os }}-${{ matrix.arch }}
           path: |
-            dist/releases/hostlier-controller-darwin-${{ matrix.arch }}
-            dist/releases/hostlier-controller-darwin-${{ matrix.arch }}.sha256
+            dist/releases/hostlier-cli-${{ matrix.os }}-${{ matrix.arch }}.tar.gz
+            dist/releases/hostlier-cli-${{ matrix.os }}-${{ matrix.arch }}.tar.gz.sha256
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
 
   publish:
-    name: Publish verified controller release
-    needs: [controller, mac-controller]
+    name: Publish verified CLI and controller release
+    needs: [controller, cli]
     if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'Hostlier/hostlier'
     runs-on: ubuntu-24.04
     permissions:
@@ -220,12 +296,16 @@ jobs:
           fetch-depth: 0
       - name: Require a release commit from main
         run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-      - name: Download this run's tested controller bundles
+      - name: Download this run's CLI and controller artifacts
         run: |
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name hostlier-controller-linux-amd64 --dir release-assets
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name hostlier-controller-linux-arm64 --dir release-assets
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name hostlier-controller-darwin-amd64 --dir release-assets
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name hostlier-controller-darwin-arm64 --dir release-assets
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name hostlier-cli-linux-amd64 --dir release-assets
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name hostlier-cli-linux-arm64 --dir release-assets
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name hostlier-cli-darwin-amd64 --dir release-assets
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name hostlier-cli-darwin-arm64 --dir release-assets
       - name: Verify release checksums
         run: |
           cd release-assets
@@ -233,7 +313,17 @@ jobs:
           sha256sum -c hostlier-controller-linux-arm64.tar.gz.sha256
           sha256sum -c hostlier-controller-darwin-amd64.sha256
           sha256sum -c hostlier-controller-darwin-arm64.sha256
+          sha256sum -c hostlier-cli-linux-amd64.tar.gz.sha256
+          sha256sum -c hostlier-cli-linux-arm64.tar.gz.sha256
+          sha256sum -c hostlier-cli-darwin-amd64.tar.gz.sha256
+          sha256sum -c hostlier-cli-darwin-arm64.tar.gz.sha256
       - name: Publish a tagged GitHub Release
         run: |
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo 'Expected a vMAJOR.MINOR.PATCH tag'; exit 1; }
-          gh release create "$GITHUB_REF_NAME" release-assets/hostlier-controller-linux-*.tar.gz release-assets/hostlier-controller-linux-*.tar.gz.sha256 release-assets/hostlier-controller-darwin-* --repo "$GITHUB_REPOSITORY" --verify-tag --latest --generate-notes
+          gh release create "$GITHUB_REF_NAME" \
+            release-assets/hostlier-controller-linux-*.tar.gz \
+            release-assets/hostlier-controller-linux-*.tar.gz.sha256 \
+            release-assets/hostlier-controller-darwin-* \
+            release-assets/hostlier-cli-*.tar.gz \
+            release-assets/hostlier-cli-*.tar.gz.sha256 \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --latest --generate-notes

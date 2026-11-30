@@ -261,7 +261,7 @@ func (e *Engine) Change(id, action string) (Run, error) {
 		return run, errors.New("workflow already completed")
 	}
 	run.Status, run.Outcome = "cleanup", "cancelled"
-	run.ReadyAt = 0
+	run.ReadyAt, run.WakeAt = 0, 0
 	// Commit revocation before interrupting the old transport.
 	if err := e.commit(&run, nil, event("cancel-requested", nil, nil)); err != nil {
 		return run, err

@@ -61,6 +61,62 @@ Hostlier assigns stable names per application, component and environment key. Va
 
 **Migration:** application `secrets` entries that previously used bare stored names must become `secret://NAME`. Bare strings now mean literal values. Controller API projects and workflow/package secret references retain their existing reference-only contract.
 
+## Deploy-time and magic variables
+
+Any field in `.hostlier` — including non-string fields such as `port`, `replicas`, `proxy.stripPrefix`, `configs.*.mode`, `command`, `args`, and `resources` — can reference `${{ var.NAME }}` or built-in magic variables:
+
+```yaml
+version: 2
+name: ${{ var.APP }}
+replicas: ${{ var.REPLICAS }}
+vars:
+  APP: analytics
+  PORT:
+    type: int
+    default: 3000
+  REPLICAS:
+    type: int
+    default: 1
+  TAG:
+    default: ${{ git.short_sha }}
+  API_KEY:
+    secret: true
+    description: upstream API key
+source:
+  image: ghcr.io/acme/analytics:${{ var.TAG }}
+endpoint:
+  exposure: public
+  port: ${{ var.PORT }}
+  route: https://${{ var.APP }}.${{ hostlier.domain }}
+env:
+  GIT_SHA: ${{ git.sha }}
+  DEPLOYED_AT: ${{ time.utc }}
+secrets:
+  API_KEY: ${{ var.API_KEY }}
+```
+
+Pass values at `validate`, `plan`, `deploy`, `update`, or `sidecar attach` time:
+
+```sh
+hostlier app deploy \
+  --var-file deploy.yaml \
+  --var TAG=v1.4.2 \
+  --var REPLICAS=3
+```
+
+- **Precedence:** `--var KEY=VALUE` > `--var-file FILE` (YAML mapping or `.env`, repeatable in merge order) > `HOSTLIER_VAR_<NAME>` environment variable > `vars.<NAME>.default` > interactive terminal prompt (hidden for `secret: true` or secret-only variables). Non-interactive runs fail when a required variable has no value.
+- **Optional `vars:` block:** variables can be used ad-hoc (`${{ var.TAG }}`) or declared under top-level `vars:` with shorthand defaults (`APP: analytics`) or `description`, `type` (`string`, `int`, `float`, `bool`, `list`, `map`, `any`), `required`, `secret`, and `default`. Variables marked `secret: true` can only be referenced inside `secrets:` and are uploaded via the encrypted secret API rather than placed in plans.
+- **Built-in magic variables:**
+  - `${{ hostlier.server }}` — selected server profile name
+  - `${{ hostlier.host }}` — selected fleet target host (`local` for the controller itself)
+  - `${{ hostlier.domain }}` — controller's primary configured domain (or `--domain HOSTNAME` for offline `validate`)
+  - `${{ hostlier.swarm }}` — selected `--swarm` name
+  - `${{ hostlier.architecture }}` — target Linux architecture (`--architecture` or discovered from controller)
+  - `${{ git.sha }}`, `${{ git.short_sha }}`, `${{ git.branch }}`, `${{ git.tag }}` — git metadata relative to the `.hostlier` file
+  - `${{ time.utc }}`, `${{ time.date }}`, `${{ time.unix }}` — single-snapshot UTC timestamp for the invocation
+  - `${{ env.NAME }}` — local shell environment variable
+- **Escaping & determinism:** use `$${{` for a literal `${{`. All variables resolve locally in the CLI before validation, secret upload, and planning, so plans display the exact concrete values for approval and rollbacks remain deterministic without re-supplying flags.
+
 Deployments and protected changes show a concrete plan and require approval. A matching [bounded deployment window](../email-device-auth.md#authorize-a-bounded-deployment-window) can authorize repeated stateless deployments without another prompt. There is no deployment `--yes` bypass. `--detach` returns after durable acceptance; the controller continues the job. Apply retries return the original operation. Interrupted jobs are marked for inspection and renewed approval rather than repeating uncertain mutations automatically.
 
 `--file FILE` selects a project file, `--server NAME` selects a profile, and `--route ADDRESS` replaces the complete route for one plan/deployment. Routes support a hostname and optional path, such as `example.com/analytics`. Prefixes are preserved unless `proxy.stripPrefix: true` is set. Domain membership, reserved controller addresses, and overlapping routes are enforced by the controller.

@@ -19,7 +19,9 @@ func (s *Store) initializeWorkflowJournal() error {
 	 PRIMARY KEY(run_id,position), UNIQUE(run_id,step_id));
 	 CREATE TABLE IF NOT EXISTS workflow_history (
 	 run_id TEXT NOT NULL, sequence INTEGER NOT NULL, payload TEXT NOT NULL,
-	 PRIMARY KEY(run_id,sequence));`)
+	 PRIMARY KEY(run_id,sequence));
+	 CREATE TABLE IF NOT EXISTS workflow_schedules (
+	 target TEXT PRIMARY KEY, payload TEXT NOT NULL);`)
 	// Upgrade journals created before deployment and application runs shared a schema.
 	if err != nil {
 		return err
@@ -257,5 +259,59 @@ func (s *Store) ensureWorkflowKind() error {
 		}
 	}
 	_, err := s.db.Exec("CREATE INDEX IF NOT EXISTS workflow_run_driver ON workflow_runs(kind,status,created_at)")
+	return err
+}
+
+// SaveWorkflowSchedule encrypts and persists one workflow-backed cron registration.
+func (s *Store) SaveWorkflowSchedule(schedule workflowrun.Schedule) error {
+	payload, err := s.encodeWorkflow(schedule)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO workflow_schedules(target,payload) VALUES(?,?)
+	 ON CONFLICT(target) DO UPDATE SET payload=excluded.payload`, schedule.Target, payload)
+	return err
+}
+
+// GetWorkflowSchedule loads and decrypts one workflow-backed cron schedule.
+func (s *Store) GetWorkflowSchedule(target string) (workflowrun.Schedule, error) {
+	var schedule workflowrun.Schedule
+	var payload string
+	err := s.db.QueryRow("SELECT payload FROM workflow_schedules WHERE target=?", target).Scan(&payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return schedule, workflowrun.ErrNotFound
+	}
+	if err != nil {
+		return schedule, err
+	}
+	err = s.decodeWorkflow(payload, &schedule)
+	return schedule, err
+}
+
+// ListWorkflowSchedules loads all persisted workflow-backed cron schedules in deterministic order.
+func (s *Store) ListWorkflowSchedules() ([]workflowrun.Schedule, error) {
+	rows, err := s.db.Query("SELECT payload FROM workflow_schedules ORDER BY target")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	schedules := []workflowrun.Schedule{}
+	for rows.Next() {
+		var payload string
+		var schedule workflowrun.Schedule
+		if err = rows.Scan(&payload); err != nil {
+			return nil, err
+		}
+		if err = s.decodeWorkflow(payload, &schedule); err != nil {
+			return nil, err
+		}
+		schedules = append(schedules, schedule)
+	}
+	return schedules, rows.Err()
+}
+
+// DeleteWorkflowSchedule removes a workflow-backed cron schedule from durable storage.
+func (s *Store) DeleteWorkflowSchedule(target string) error {
+	_, err := s.db.Exec("DELETE FROM workflow_schedules WHERE target=?", target)
 	return err
 }

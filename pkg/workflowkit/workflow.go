@@ -7,9 +7,11 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"time"
 )
 
 var portableName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_.-]{0,99}$`)
+var errWorkflowYielded = errors.New("workflow yielded for durable timer")
 
 // Activity is an authored unit of work. ResumeSafe explicitly permits retry from its checkpoint.
 // It promises that effects after the last acknowledged checkpoint can safely repeat.
@@ -80,6 +82,15 @@ func (p *Program) Serve(ctx context.Context, input io.Reader, output io.Writer) 
 		return err
 	}
 	result, err := p.definition.Run(w, start.Data)
+	return p.finishServe(w, result, err)
+}
+
+// finishServe publishes the workflow's terminal result or exits cleanly after a durable sleep yield.
+func (p *Program) finishServe(w *Context, result any, err error) error {
+	// A durable sleep intentionally ends this pod attempt until the controller wakes it.
+	if w.yielded || errors.Is(err, errWorkflowYielded) {
+		return nil
+	}
 	// An activity failure cannot be swallowed to publish a successful workflow.
 	if w.failure != nil {
 		return w.failure
@@ -106,6 +117,36 @@ type Context struct {
 	wire       *Wire
 	activities map[string]Activity
 	failure    error
+	yielded    bool
+}
+
+// Sleep durably suspends workflow execution for d, releasing the worker pod until wake time.
+func Sleep(ctx *Context, id string, d time.Duration) error {
+	// Reject non-positive or unbounded sleep durations before contacting the controller.
+	if !portableName.MatchString(id) || d <= 0 || d > 365*24*time.Hour {
+		return errors.New("sleep requires a portable step ID and positive duration up to 365 days")
+	}
+	data, err := json.Marshal(struct {
+		DurationMs int64 `json:"durationMs"`
+	}{DurationMs: d.Milliseconds()})
+	// Reject sub-millisecond durations that round to zero milliseconds.
+	if err != nil || d.Milliseconds() <= 0 {
+		return errors.New("sleep duration must be at least 1ms")
+	}
+	reply, err := ctx.exchange(Message{Kind: "timer", ID: id, Data: data})
+	if err != nil {
+		return err
+	}
+	// A completed timer replays immediately without releasing the worker pod.
+	if reply.Action == "replay" {
+		return nil
+	}
+	// Pending timers end this attempt cleanly so the controller can wake the workflow on schedule.
+	if reply.Action == "sleep" {
+		ctx.yielded = true
+		return errWorkflowYielded
+	}
+	return errors.New("unexpected workflow timer reply")
 }
 
 // exchange stops further work after any ambiguous or rejected controller response.

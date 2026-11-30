@@ -47,6 +47,7 @@ type Project struct {
 	Kind     string                  `json:"kind,omitempty" yaml:"kind,omitempty"`
 	Schedule string                  `json:"schedule,omitempty" yaml:"schedule,omitempty"`
 	TimeZone string                  `json:"timeZone,omitempty" yaml:"timeZone,omitempty"`
+	HTTP     *CronHTTP               `json:"http,omitempty" yaml:"http,omitempty"`
 	Cron     map[string]CronSchedule `json:"cron,omitempty" yaml:"cron,omitempty"`
 	Exports  map[string]MemoryExport `json:"exports,omitempty" yaml:"exports,omitempty"`
 	// Packages holds per-package authoring settings; the CLI resolves each section against that package’s contract.

@@ -57,23 +57,20 @@ Git fetches the catalog with the CLI machine’s Git credentials. GitHub release
 
 ## GitHub Actions builds
 
-Two independent workflows run on pull requests to `main`, pushes to `main`,
-and manual **Run workflow** requests:
+**Build Hostlier** runs on pull requests and pushes to `main` that affect code
+or packaging, and on manual runs. It verifies Go modules, checks executable
+separation, runs the Node package tests, and runs one race-enabled Go suite with
+Docker Compose parity checks. Afterward it builds the controller and CLI
+artifacts for Linux and macOS and verifies archive contents and checksums.
+Version tags build and publish both the controller and CLI artifacts together as
+a GitHub Release. A tagged release reuses
+the successful shared test job from the exact commit on `main`. It waits if
+that job is still running and stops if the job fails. If no main push run exists
+for the commit, the release runs the shared suite once.
 
-- **Build Hostlier controller** handles controller, installer, runtime, collector
-  assets and controller packaging changes. It builds two Linux server bundles and
-  smoke-tests standalone macOS controller binaries on Intel and Apple Silicon.
-- **Build Hostlier CLI** handles the client, local dashboard, bundled skills and
-  CLI packaging changes. It builds four Linux and macOS CLI archives.
-
-Shared packages, Go module files, the Makefile, boundary checks and integration
-tests trigger both. Documentation-only changes outside embedded skills do not
-trigger bundles. Each workflow's own configuration triggers only that workflow.
-New shared package directories conservatively trigger both until classified.
-
-Each workflow verifies Go modules, checks executable separation, runs `go vet`,
-and runs the full race-enabled test suite before packaging. Builds use Go 1.27.3
-and the checked-in UI assets.
+Use **Run workflow** and select `linux-ssh` or `macos-memory` when a change
+needs real SSH account provisioning or a native disk-image mount and eject.
+These runs execute the shared suite and the selected environment check.
 
 Download these artifacts from the completed workflow run:
 
@@ -100,11 +97,13 @@ both archives and runs the Linux AMD64 executable.
 Workflow artifacts are retained for 14 days. These workflows do not deploy servers
 or publish the macOS controller binaries as server installers.
 A version tag matching `v*`
-also runs the controller workflow's tests and publishes its two checksum-verified
-Linux controller bundles as a GitHub Release. The publish job accepts only the
+also runs the workflow's tests (or reuses the passing main run) and publishes
+the checksum-verified controller and CLI packages for Linux and macOS as a
+GitHub Release. The publish job accepts only the
 official `Hostlier/hostlier` repository, an existing pushed tag, and a
 release commit reachable from `main`. The release assets provide the durable
-source for `hostlier-controller update`.
+source for `scripts/install-cli.sh`, `scripts/install-controller.sh`, and
+`hostlier-controller update`.
 
 After downloading and unzipping a GitHub artifact, verify the adjacent checksum
 before extracting its tar archive:

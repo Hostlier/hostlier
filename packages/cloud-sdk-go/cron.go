@@ -9,8 +9,27 @@ import (
 	"strings"
 )
 
+// CronHTTP configures an outbound HTTP/API request executed as a durable workflow on a schedule.
+type CronHTTP struct {
+	Method         string            `json:"method,omitempty"`
+	URL            string            `json:"url"`
+	Headers        map[string]string `json:"headers,omitempty"`
+	Body           string            `json:"body,omitempty"`
+	TimeoutSeconds int               `json:"timeoutSeconds,omitempty"`
+}
+
+// CronWorkflow configures an installed Go workflow package as a cron job's executable target.
+type CronWorkflow struct {
+	Package        string `json:"package"`
+	Digest         string `json:"digest,omitempty"`
+	Input          any    `json:"input,omitempty"`
+	TimeoutSeconds int    `json:"timeoutSeconds,omitempty"`
+}
+
 type CronStatus struct {
 	Name, Status, Schedule, TimeZone, Revision string
+	Workflow                                   *CronWorkflow `json:"workflow,omitempty"`
+	HTTP                                       *CronHTTP     `json:"http,omitempty"`
 }
 
 type CronRun struct {
@@ -184,7 +203,166 @@ func (a *apiRunner) cron(ctx context.Context, args []string) (Result, error) {
 	return Result{}, errors.New("invalid Hostlier cron command")
 }
 
+var workflowDigestPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+func cronWorkflowMap(w CronWorkflow) (map[string]any, error) {
+	pkg := strings.TrimSpace(w.Package)
+	if !validCronName(pkg) {
+		return nil, errors.New("invalid Hostlier workflow package name")
+	}
+	digest := strings.TrimSpace(w.Digest)
+	if digest != "" && !workflowDigestPattern.MatchString(digest) {
+		return nil, errors.New("invalid Hostlier workflow digest")
+	}
+	if w.TimeoutSeconds < 0 || w.TimeoutSeconds > 86400 {
+		return nil, errors.New("workflow timeoutSeconds must be between 1 and 86400")
+	}
+	input := w.Input
+	if input == nil {
+		input = map[string]any{}
+	}
+	encoded, err := json.Marshal(input)
+	if err != nil || len(encoded) >= 64*1024 {
+		return nil, errors.New("workflow input must be JSON smaller than 64 KiB")
+	}
+	var canonical any
+	if err := json.Unmarshal(encoded, &canonical); err != nil {
+		return nil, errors.New("workflow input must be valid JSON")
+	}
+	entry := map[string]any{"package": pkg, "input": canonical}
+	if digest != "" {
+		entry["digest"] = digest
+	}
+	if w.TimeoutSeconds > 0 {
+		entry["timeoutSeconds"] = w.TimeoutSeconds
+	}
+	return entry, nil
+}
+
+func cronHTTPMap(h CronHTTP) (map[string]any, error) {
+	url := strings.TrimSpace(h.URL)
+	if url == "" || (!strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://")) {
+		return nil, errors.New("HTTP cron url must start with http:// or https://")
+	}
+	method := strings.ToUpper(strings.TrimSpace(h.Method))
+	if method == "" {
+		method = "GET"
+	}
+	switch method {
+	case "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD":
+	default:
+		return nil, errors.New("invalid HTTP cron method")
+	}
+	if h.TimeoutSeconds < 0 || h.TimeoutSeconds > 300 {
+		return nil, errors.New("HTTP cron timeoutSeconds must be between 1 and 300")
+	}
+	entry := map[string]any{"method": method, "url": url}
+	if len(h.Headers) > 0 {
+		headers := make(map[string]any, len(h.Headers))
+		for k, v := range h.Headers {
+			headers[k] = v
+		}
+		entry["headers"] = headers
+	}
+	if h.Body != "" {
+		entry["body"] = h.Body
+	}
+	if h.TimeoutSeconds > 0 {
+		entry["timeoutSeconds"] = h.TimeoutSeconds
+	}
+	return entry, nil
+}
+
+func setCronHTTPs(project map[string]any, standalone *CronHTTP, attached map[string]CronHTTP) error {
+	if standalone != nil {
+		if project["kind"] != "cron" {
+			return errors.New("CronHTTP requires a kind: cron bundle")
+		}
+		entry, err := cronHTTPMap(*standalone)
+		if err != nil {
+			return err
+		}
+		project["http"] = entry
+		delete(project, "source")
+		delete(project, "image")
+		delete(project, "command")
+		delete(project, "args")
+	}
+	if len(attached) > 0 {
+		if project["kind"] == "cron" {
+			return errors.New("CronHTTPs applies to service-attached cron jobs, not standalone crons")
+		}
+		jobs, _ := project["cron"].(map[string]any)
+		for name, target := range attached {
+			if !validCronName(name) || jobs == nil {
+				return errors.New("CronHTTPs references an unknown service cron job")
+			}
+			schedule, ok := jobs[name].(map[string]any)
+			if !ok {
+				return errors.New("CronHTTPs references an unknown service cron job")
+			}
+			entry, err := cronHTTPMap(target)
+			if err != nil {
+				return err
+			}
+			schedule["http"] = entry
+			delete(schedule, "workflow")
+			delete(schedule, "command")
+			delete(schedule, "args")
+		}
+	}
+	return nil
+}
+
+func setCronWorkflows(project map[string]any, standalone *CronWorkflow, attached map[string]CronWorkflow) error {
+	if standalone != nil {
+		if project["kind"] != "cron" {
+			return errors.New("CronWorkflow requires a kind: cron bundle")
+		}
+		entry, err := cronWorkflowMap(*standalone)
+		if err != nil {
+			return err
+		}
+		project["source"] = map[string]any{"workflow": entry}
+		delete(project, "image")
+		delete(project, "command")
+		delete(project, "args")
+	}
+	if len(attached) > 0 {
+		if project["kind"] == "cron" {
+			return errors.New("CronWorkflows applies to service-attached cron jobs, not standalone crons")
+		}
+		jobs, _ := project["cron"].(map[string]any)
+		for name, workflow := range attached {
+			if !validCronName(name) || jobs == nil {
+				return errors.New("CronWorkflows references an unknown service cron job")
+			}
+			schedule, ok := jobs[name].(map[string]any)
+			if !ok {
+				return errors.New("CronWorkflows references an unknown service cron job")
+			}
+			entry, err := cronWorkflowMap(workflow)
+			if err != nil {
+				return err
+			}
+			schedule["workflow"] = entry
+			delete(schedule, "command")
+			delete(schedule, "args")
+		}
+	}
+	return nil
+}
+
 func normalizeCronProject(project map[string]any) {
+	normalizeWorkflow := func(raw any) {
+		wf, ok := raw.(map[string]any)
+		if !ok {
+			return
+		}
+		if wf["input"] == nil {
+			wf["input"] = map[string]any{}
+		}
+	}
 	normalize := func(schedule map[string]any) {
 		if value, ok := schedule["schedule"].(string); ok {
 			schedule["schedule"] = strings.TrimSpace(value)
@@ -195,6 +373,7 @@ func normalizeCronProject(project map[string]any) {
 				delete(schedule, "args")
 			}
 		}
+		normalizeWorkflow(schedule["workflow"])
 	}
 	if project["kind"] == "cron" {
 		normalize(project)
@@ -203,6 +382,9 @@ func normalizeCronProject(project map[string]any) {
 		}
 		if env, ok := project["env"].(map[string]any); ok && len(env) == 0 {
 			delete(project, "env")
+		}
+		if source, ok := project["source"].(map[string]any); ok {
+			normalizeWorkflow(source["workflow"])
 		}
 	}
 	if jobs, ok := project["cron"].(map[string]any); ok {

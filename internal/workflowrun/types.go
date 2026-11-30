@@ -42,6 +42,7 @@ type Run struct {
 	Attempt      int             `json:"attempt"`
 	Recoveries   int             `json:"recoveries"`
 	ReadyAt      int64           `json:"readyAt,omitempty"`
+	WakeAt       int64           `json:"wakeAt,omitempty"`
 	HistoryBytes int64           `json:"historyBytes"`
 	CreatedAt    int64           `json:"createdAt"`
 	UpdatedAt    int64           `json:"updatedAt"`
@@ -141,4 +142,59 @@ func (r Run) ExecutionKind() string {
 		return Application
 	}
 	return r.Kind
+}
+
+const (
+	// CronHTTPKind identifies controller-managed durable HTTP cron workflow executions.
+	CronHTTPKind = "cron-http"
+	// CronContainerKind identifies durable workflow records automatically created for container cron executions.
+	CronContainerKind = "cron-container"
+)
+
+// ScheduleHTTP stores an approved HTTP/API target for a controller-managed cron workflow.
+type ScheduleHTTP struct {
+	Method         string            `json:"method"`
+	URL            string            `json:"url"`
+	Headers        map[string]string `json:"headers,omitempty"`
+	Body           string            `json:"body,omitempty"`
+	TimeoutSeconds int               `json:"timeoutSeconds,omitempty"`
+}
+
+// ScheduleSecretRef binds a cron secret placeholder to a pinned encrypted controller secret revision.
+type ScheduleSecretRef struct {
+	Name     string `json:"name"`
+	Revision string `json:"revision"`
+}
+
+// ScheduleRun records one workflow execution started by a durable cron schedule.
+type ScheduleRun struct {
+	ID          string `json:"id"`
+	Trigger     string `json:"trigger"`
+	CreatedAt   string `json:"createdAt"`
+	ScheduledAt string `json:"scheduledAt,omitempty"`
+}
+
+// Schedule persists an approved workflow- or HTTP-backed cron registration in the encrypted workflow journal.
+type Schedule struct {
+	Driver         string                       `json:"driver,omitempty"`
+	Target         string                       `json:"target"`
+	App            string                       `json:"app"`
+	Job            string                       `json:"job,omitempty"`
+	Owner          string                       `json:"owner"`
+	Revision       string                       `json:"revision"`
+	Schedule       string                       `json:"schedule"`
+	TimeZone       string                       `json:"timeZone"`
+	Paused         bool                         `json:"paused"`
+	Package        string                       `json:"package,omitempty"`
+	Digest         string                       `json:"digest,omitempty"`
+	Input          json.RawMessage              `json:"input,omitempty"`
+	HTTP           *ScheduleHTTP                `json:"http,omitempty"`
+	SecretRefs     map[string]ScheduleSecretRef `json:"secretRefs,omitempty"`
+	CPU            string                       `json:"cpu,omitempty"`
+	Memory         string                       `json:"memory,omitempty"`
+	TimeoutSeconds int                          `json:"timeoutSeconds,omitempty"`
+	NextRunAt      int64                        `json:"nextRunAt"`
+	LastRunAt      int64                        `json:"lastRunAt,omitempty"`
+	LastRunID      string                       `json:"lastRunId,omitempty"`
+	RecentRuns     []ScheduleRun                `json:"recentRuns,omitempty"`
 }

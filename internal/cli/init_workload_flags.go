@@ -46,7 +46,7 @@ func workloadInitOptions(mode string, adding bool) map[string]bool {
 		"memory":  "export path protocols read-only",
 		"service": "image context architecture port route command args health-exec",
 		"sidecar": "image context architecture port workload command args health-exec",
-		"cron":    "schedule time-zone command args",
+		"cron":    "schedule time-zone command args workflow workflow-input http-url http-method http-body timeout",
 	}[mode]
 	// An attached cron deliberately inherits its parent's source.
 	if mode == "cron" && !adding {

@@ -117,7 +117,7 @@ func (c *Controller) executeOperation(input operationInput) operationResult {
 	// Run an ordinary application lifecycle action for remaining operation kinds.
 	default:
 		if op.Kind == "action" && op.Action == "delete" && input.serviceCrons {
-			result.err = c.reconcileServiceCrons(model.Project{Name: op.Name}, model.DeployContext{})
+			result.err = c.reconcileServiceCrons(model.Project{Name: op.Name}, model.DeployContext{}, op.Actor, op.ID, nil)
 			if result.err != nil {
 				return result
 			}
@@ -183,7 +183,7 @@ func (c *Controller) executeDeployment(input operationInput, onEvent func(model.
 	if result.err == nil {
 		result.deployed = true
 		if input.serviceCrons {
-			result.err = c.reconcileServiceCrons(op.Spec, deployContext)
+			result.err = c.reconcileServiceCrons(op.Spec, deployContext, op.Actor, op.ID, op.SecretRefs)
 			result.cronReconcilePending = result.err != nil
 			if result.err != nil {
 				return result

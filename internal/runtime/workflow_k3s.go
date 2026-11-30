@@ -80,7 +80,7 @@ func (k *K3s) ExecuteWorkflow(ctx context.Context, run model.WorkflowExecution, 
 	return k.workflowCommand(ctx, args, input, output)
 }
 
-// workflowManifests grants no listeners, network access, host mounts or Kubernetes credentials.
+// workflowManifests denies all ingress, permits outbound internet/DNS egress, and grants no host mounts or Kubernetes credentials.
 func (k *K3s) workflowManifests(run model.WorkflowExecution, node string) []map[string]any {
 	ns, labels := k.workflowNamespace(run.ID), k.workflowLabels(run.ID)
 	// Every child object carries the same namespace and controller ownership labels.
@@ -96,9 +96,13 @@ func (k *K3s) workflowManifests(run model.WorkflowExecution, node string) []map[
 		"volumeMounts":    []any{map[string]any{"name": "work", "mountPath": "/work"}}}
 	pod := map[string]any{"nodeName": node, "restartPolicy": "Never", "automountServiceAccountToken": false, "terminationGracePeriodSeconds": 5,
 		"securityContext": map[string]any{"fsGroup": 65532}, "containers": []any{container}, "volumes": []any{map[string]any{"name": "work", "emptyDir": map[string]string{"sizeLimit": "256Mi"}}}}
+	egress := []any{
+		map[string]any{"to": []any{map[string]any{"namespaceSelector": map[string]any{"matchLabels": map[string]string{"kubernetes.io/metadata.name": "kube-system"}}}}, "ports": []any{map[string]any{"protocol": "UDP", "port": 53}, map[string]any{"protocol": "TCP", "port": 53}}},
+		map[string]any{"to": []any{map[string]any{"ipBlock": map[string]any{"cidr": "0.0.0.0/0", "except": []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16"}}}}},
+	}
 	return []map[string]any{
 		{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": ns, "labels": nsLabels}},
-		{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": metadata("isolation"), "spec": map[string]any{"podSelector": map[string]any{}, "policyTypes": []string{"Ingress", "Egress"}, "ingress": []any{}, "egress": []any{}}},
+		{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": metadata("isolation"), "spec": map[string]any{"podSelector": map[string]any{}, "policyTypes": []string{"Ingress", "Egress"}, "ingress": []any{}, "egress": egress}},
 		{"apiVersion": "batch/v1", "kind": "Job", "metadata": metadata("workflow"), "spec": map[string]any{"backoffLimit": 0, "activeDeadlineSeconds": run.TimeoutSeconds, "ttlSecondsAfterFinished": 300, "template": map[string]any{"metadata": map[string]any{"labels": labels}, "spec": pod}}},
 	}
 }

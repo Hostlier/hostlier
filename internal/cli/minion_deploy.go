@@ -40,7 +40,7 @@ func (s *session) prepareMinionDeployment() (*minionDeployment, func(), error) {
 	s.cwd = root
 	var project *model.Project
 	if _, statErr := os.Lstat(s.projectPath()); !os.IsNotExist(statErr) {
-		input, err := config.ReadProjectSources(s.projectPath(), "")
+		input, err := s.readProjectSources("")
 		if err != nil {
 			return nil, minionNoCleanup, err
 		}

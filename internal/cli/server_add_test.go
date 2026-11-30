@@ -172,7 +172,7 @@ if [ "$2" = list ]; then echo '[{"databaseId":1,"event":"pull_request"},{"databa
 		t.Fatal(err)
 	}
 	for _, kind := range []string{"cli", "controller"} {
-		if !strings.Contains(string(calls), "--workflow hostlier-"+kind+".yml --branch main --commit "+serverArtifactCommit+" --status success") || !strings.Contains(string(calls), "download 2 --repo example/hostlier --name hostlier-"+kind+"-linux-amd64") {
+		if !strings.Contains(string(calls), "--workflow hostlier-controller.yml --branch main --commit "+serverArtifactCommit+" --status success") || !strings.Contains(string(calls), "download 2 --repo example/hostlier --name hostlier-"+kind+"-linux-amd64") {
 			t.Fatal(string(calls))
 		}
 	}

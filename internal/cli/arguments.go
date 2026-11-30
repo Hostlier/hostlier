@@ -20,7 +20,7 @@ func parse(args []string) (arguments, error) {
 	values["mode"], values["memory-root"] = true, true
 	values["profile"], values["bind-root"] = true, true
 	// Register value-taking options so they cannot be mistaken for booleans.
-	for _, v := range strings.Fields("kind add schedule time-zone command args health-exec workload export path protocols ca-file backup-dir release-dir package compose dependencies architecture context service bridge-id connections engine-url client-id client-secret-ref family-id secret-name allow repository github version directory resource destination every retain to image before limit tail ssh ssh-config ssh-socket email auth auth-config data-config key public-key app app-prefix max-apps route-domain swarm from actions scope for device max-uses secrets create-secrets on url fingerprint controller-fingerprint target file route server socket name from-env domain runtime controller-hostname state-dir config port host hostname log-path operation revision storage output backup cursor input cpu memory replicas proxy component") {
+	for _, v := range strings.Fields("var var-file kind add schedule time-zone command args workflow workflow-input http-url http-method http-body timeout health-exec workload export path protocols ca-file backup-dir release-dir package compose dependencies architecture context service bridge-id connections engine-url client-id client-secret-ref family-id secret-name allow repository github version directory resource destination every retain to image before limit tail ssh ssh-config ssh-socket email auth auth-config data-config key public-key app app-prefix max-apps route-domain swarm from actions scope for device max-uses secrets create-secrets on url fingerprint controller-fingerprint target file route server socket name from-env domain runtime controller-hostname state-dir config port host hostname log-path operation revision storage output backup cursor input cpu memory replicas proxy component") {
 		values[v] = true
 	}
 	// Consume each command token once while retaining positional order.
@@ -42,7 +42,7 @@ func parse(args []string) (arguments, error) {
 		}
 		key := strings.TrimPrefix(value, "--")
 		// Reject duplicate flags so a later value cannot silently override earlier intent.
-		if _, ok := result.flags[key]; ok && !repeatableInitFlag(result, key) {
+		if _, ok := result.flags[key]; ok && !repeatableFlag(result, key) {
 			return result, model.Err("ARGUMENTS", "Duplicate --"+key)
 		}
 		// Recognized boolean flags do not consume a positional value.
@@ -56,8 +56,8 @@ func parse(args []string) (arguments, error) {
 			}
 			i++
 			result.flags[key] = args[i]
-			// Compose file and profile order is retained independently of ordinary single-value flags.
-			if repeatableInitFlag(result, key) {
+			// Ordered multi-value flags retain every supplied value in invocation order.
+			if repeatableFlag(result, key) {
 				result.repeated[key] = append(result.repeated[key], args[i])
 			}
 		} else {
@@ -71,8 +71,11 @@ func parse(args []string) (arguments, error) {
 	return result, nil
 }
 
-// repeatableInitFlag limits ordered multi-value options to the Compose initializer.
-func repeatableInitFlag(args arguments, key string) bool {
+// repeatableFlag permits ordered multi-value options for Compose init and deploy-time variables.
+func repeatableFlag(args arguments, key string) bool {
+	if key == "var" || key == "var-file" {
+		return true
+	}
 	return len(args.args) > 0 && args.args[0] == "init" && (key == "compose" || key == "profile")
 }
 

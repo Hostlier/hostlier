@@ -19,14 +19,30 @@ func validateProjectIdentity(p model.Project) (model.Project, error) {
 		return p, invalid("Application name must be lowercase with letters, digits, and hyphens")
 	}
 	// Bound image references and exclude shell or URL metacharacters.
-	if len(p.Image) > 512 || !imageRE.MatchString(p.Image) {
+	if !validProjectImage(p) {
 		return p, invalid("Invalid image reference")
 	}
 	// Require a usable TCP application port.
-	if (p.Port < 1 || p.Port > 65535) && p.Workload != "worker" && p.Kind != model.CronKind {
+	if requiresProjectPort(p) {
 		return p, invalid("Application port must be between 1 and 65535")
 	}
 	return p, nil
+}
+
+// validProjectImage skips container image validation for controller-managed cron targets.
+func validProjectImage(p model.Project) bool {
+	if model.IsControllerCron(p) {
+		return true
+	}
+	return len(p.Image) <= 512 && imageRE.MatchString(p.Image)
+}
+
+// requiresProjectPort checks TCP port bounds for request-serving workloads.
+func requiresProjectPort(p model.Project) bool {
+	if p.Workload == "worker" || p.Kind == model.CronKind {
+		return false
+	}
+	return p.Port < 1 || p.Port > 65535
 }
 
 // normalizeProjectRoute canonicalizes explicit routes and checks prefix stripping.

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"time"
 
 	"hostlier/pkg/workflowkit"
 )
@@ -96,6 +97,8 @@ func (e *Engine) dispatchCommand(s *session, run *Run, message workflowkit.Messa
 	switch message.Kind {
 	case "activity": // Reserve or replay one deterministic activity position.
 		return e.activity(s, run, message)
+	case "timer": // Schedule or replay one deterministic durable sleep timer.
+		return e.timer(s, run, message)
 	case "checkpoint", "activity-completed", "activity-failed": // Mutate only the current reserved activity.
 		return e.activityResult(s, run, message)
 	case "finished", "failed": // Publish a terminal orchestration result.
@@ -161,6 +164,72 @@ func (e *Engine) beginActivity(s *session, run *Run, step *Step) (workflowkit.Re
 	}
 	s.step = step
 	return workflowkit.Reply{Action: "execute", Execution: run.ID + "/" + step.ID, Attempt: step.Attempt, Checkpoint: step.Checkpoint}, false, nil
+}
+
+// timer durably schedules a sleep step or replays a fired timer without holding a worker pod.
+func (e *Engine) timer(s *session, run *Run, message workflowkit.Message) (workflowkit.Reply, bool, error) {
+	// Sequential execution prevents overlapping timers and activities.
+	if s.step != nil || !idPattern.MatchString(message.ID) || s.position >= 1000 {
+		return workflowkit.Reply{}, false, ErrConflict
+	}
+	var spec struct {
+		DurationMs int64 `json:"durationMs"`
+	}
+	// Reject zero, negative or excessive sleep durations before persisting timer state.
+	if err := json.Unmarshal(message.Data, &spec); err != nil || spec.DurationMs <= 0 || spec.DurationMs > 365*24*3600*1000 {
+		return workflowkit.Reply{}, false, errors.New("invalid workflow timer duration")
+	}
+	step, err := e.journal.WorkflowStep(run.ID, s.position)
+	// A failed history read must never fabricate a fresh timer.
+	if err != nil {
+		return workflowkit.Reply{}, false, err
+	}
+	if step != nil {
+		return e.existingTimer(s, run, step, message)
+	}
+	if s.position != run.Steps {
+		return workflowkit.Reply{}, false, ErrConflict
+	}
+	wakeAt := time.Now().UnixMilli() + spec.DurationMs
+	out, _ := json.Marshal(struct {
+		WakeAt int64 `json:"wakeAt"`
+	}{WakeAt: wakeAt})
+	step = &Step{Index: s.position, ID: message.ID, Name: "$timer", Input: message.Data, ResumeSafe: true, Recovery: CheckpointRecovery, Status: "sleeping", Output: out}
+	run.Steps++
+	run.Status, run.Outcome, run.Code = "cleanup", "queued", ""
+	run.ReadyAt, run.WakeAt = 0, wakeAt
+	err = e.commit(run, step, event("timer-scheduled", step, out))
+	return workflowkit.Reply{Action: "sleep", Data: out}, true, err
+}
+
+// existingTimer checks determinism and fires or continues sleeping according to persisted wakeAt.
+func (e *Engine) existingTimer(s *session, run *Run, step *Step, message workflowkit.Message) (workflowkit.Reply, bool, error) {
+	if step.ID != message.ID || step.Name != "$timer" || !sameJSON(step.Input, message.Data) {
+		return workflowkit.Reply{}, false, ErrConflict
+	}
+	if step.Status == "completed" {
+		s.position++
+		return workflowkit.Reply{Action: "replay", Data: step.Output}, false, nil
+	}
+	var state struct {
+		WakeAt int64 `json:"wakeAt"`
+	}
+	if err := json.Unmarshal(step.Output, &state); err != nil || state.WakeAt <= 0 {
+		return workflowkit.Reply{}, false, ErrConflict
+	}
+	if time.Now().UnixMilli() >= state.WakeAt {
+		step.Status = "completed"
+		run.ReadyAt, run.WakeAt = 0, 0
+		err := e.commit(run, step, event("timer-fired", step, step.Output))
+		if err == nil {
+			s.position++
+		}
+		return workflowkit.Reply{Action: "replay", Data: step.Output}, false, err
+	}
+	run.Status, run.Outcome, run.Code = "cleanup", "queued", ""
+	run.ReadyAt, run.WakeAt = 0, state.WakeAt
+	err := e.commit(run, step, event("timer-sleeping", step, step.Output))
+	return workflowkit.Reply{Action: "sleep", Data: step.Output}, true, err
 }
 
 // activityResult acknowledges checkpoints and completion only after the matching journal commit.

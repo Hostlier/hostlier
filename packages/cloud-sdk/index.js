@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import YAML from 'yaml';
 import { controllerRunner, cronLogPath, cronPath } from './controller.js';
+import { expandProjectVars, validateVarMap } from './vars.js';
 export { openHostlierMemory } from './memory.js';
 export { openHostlierMemoryController, readMemoryProject, startHostlierMemory, validateMemoryProject } from './memory-control.js';
 
@@ -17,20 +18,28 @@ function identifier(value) {
   return value;
 }
 
-function parseProject(source) {
+function parseProject(source, allowTemplates = false) {
   if (Buffer.byteLength(source) > sizeLimit) throw new Error('Bundle exceeds Hostlier’s 1 MiB configuration limit');
   const document = YAML.parseDocument(source, { uniqueKeys: true, strict: true });
   if (document.errors.length || document.warnings.length) throw new Error('Invalid bundled .hostlier YAML');
   const project = document.toJS({ maxAliasCount: 0 });
   if (!project || typeof project !== 'object' || Array.isArray(project)) throw new Error('Bundle must contain one project mapping');
-  rejectLocalInputs(project);
+  rejectLocalInputs(project, allowTemplates);
   return project;
 }
 
-function rejectLocalInputs(project) {
+function rejectLocalInputs(project, allowTemplates = false) {
   // A saved instance must not depend on mutable build files outside its pinned bundle.
-  if (project.source && (!project.source.image || Object.keys(project.source).some(key => key !== 'image')) || project.package || project.packages || Object.values(project.configs ?? {}).some(file => file?.file)) throw new Error('Cloud SDK bundles require a container image and inline configuration; local source files and project package hooks are unsupported');
-  for (const member of Object.values(project.sidecars ?? {})) rejectLocalInputs(member);
+  const templatedSource = allowTemplates && typeof project.source === 'string' && project.source.includes('${{');
+  const validImageSource = project.source && typeof project.source === 'object' && project.source.image && Object.keys(project.source).every(key => key === 'image');
+  const validWorkflowCronSource = project.kind === 'cron' && project.source && typeof project.source === 'object' && project.source.workflow && Object.keys(project.source).every(key => key === 'workflow');
+  const validConfigs = !(typeof project.configs === 'object' && project.configs !== null && Object.values(project.configs).some(file => file && typeof file === 'object' && file.file));
+  if (project.source && !templatedSource && !validImageSource && !validWorkflowCronSource || project.package || project.packages || !validConfigs) throw new Error('Cloud SDK bundles require a container image (or workflow source for kind: cron) and inline configuration; local source files and project package hooks are unsupported');
+  if (project.sidecars && typeof project.sidecars === 'object' && !Array.isArray(project.sidecars)) {
+    for (const member of Object.values(project.sidecars)) {
+      if (member && typeof member === 'object' && !Array.isArray(member)) rejectLocalInputs(member, allowTemplates);
+    }
+  }
 }
 
 function environment(values) {
@@ -86,18 +95,106 @@ function render(project) {
   return source;
 }
 
+const workflowDigestPattern = /^[a-f0-9]{64}$/;
+
+function normalizeCronWorkflowValue(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Workflow cron target must be an object');
+  const pkg = typeof value.package === 'string' ? value.package.trim() : '';
+  identifier(pkg);
+  const entry = { package: pkg };
+  if (value.digest !== undefined && value.digest !== '') {
+    if (typeof value.digest !== 'string' || !workflowDigestPattern.test(value.digest.trim())) throw new Error('Invalid Hostlier workflow digest');
+    entry.digest = value.digest.trim();
+  }
+  if (value.timeoutSeconds !== undefined && value.timeoutSeconds !== 0) {
+    if (!Number.isInteger(value.timeoutSeconds) || value.timeoutSeconds < 1 || value.timeoutSeconds > 86400) throw new Error('Workflow timeoutSeconds must be an integer between 1 and 86400');
+    entry.timeoutSeconds = value.timeoutSeconds;
+  }
+  const input = value.input === undefined ? {} : value.input;
+  const encoded = JSON.stringify(input);
+  if (encoded === undefined || Buffer.byteLength(encoded) >= 64 * 1024) throw new Error('Workflow input must be JSON smaller than 64 KiB');
+  entry.input = JSON.parse(encoded);
+  return entry;
+}
+
+function normalizeCronHTTPValue(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('HTTP cron target must be an object');
+  const url = typeof value.url === 'string' ? value.url.trim() : '';
+  if (!url || (!url.startsWith('https://') && !url.startsWith('http://'))) throw new Error('HTTP cron url must start with http:// or https://');
+  const method = (typeof value.method === 'string' && value.method.trim() ? value.method.trim() : 'GET').toUpperCase();
+  if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'].includes(method)) throw new Error('Invalid HTTP cron method');
+  const entry = { method, url };
+  if (value.headers !== undefined) {
+    if (!value.headers || typeof value.headers !== 'object' || Array.isArray(value.headers)) throw new Error('HTTP cron headers must be a string map');
+    entry.headers = { ...value.headers };
+  }
+  if (value.body !== undefined && value.body !== '') entry.body = String(value.body);
+  if (value.timeoutSeconds !== undefined && value.timeoutSeconds !== 0) {
+    if (!Number.isInteger(value.timeoutSeconds) || value.timeoutSeconds < 1 || value.timeoutSeconds > 300) throw new Error('HTTP cron timeoutSeconds must be an integer between 1 and 300');
+    entry.timeoutSeconds = value.timeoutSeconds;
+  }
+  return entry;
+}
+
+function applyCronHTTPs(project, cronHttp, cronHttps) {
+  if (cronHttp !== undefined) {
+    if (project.kind !== 'cron') throw new Error('cronHttp requires a kind: cron bundle');
+    project.http = normalizeCronHTTPValue(cronHttp);
+    delete project.source;
+    delete project.image;
+    delete project.command;
+    delete project.args;
+  }
+  if (cronHttps !== undefined) {
+    if (!cronHttps || typeof cronHttps !== 'object' || Array.isArray(cronHttps)) throw new Error('cronHttps must map cron job names to HTTP targets');
+    if (project.kind === 'cron') throw new Error('cronHttps applies to service-attached cron jobs, not standalone crons');
+    for (const [jobName, target] of Object.entries(cronHttps)) {
+      if (!Object.hasOwn(project.cron ?? {}, jobName)) throw new Error(`Bundle does not declare cron job ${jobName}`);
+      project.cron[jobName].http = normalizeCronHTTPValue(target);
+      delete project.cron[jobName].workflow;
+      delete project.cron[jobName].command;
+      delete project.cron[jobName].args;
+    }
+  }
+}
+
+function applyCronWorkflows(project, cronWorkflow, cronWorkflows) {
+  if (cronWorkflow !== undefined) {
+    if (project.kind !== 'cron') throw new Error('cronWorkflow requires a kind: cron bundle');
+    project.source = { workflow: normalizeCronWorkflowValue(cronWorkflow) };
+    delete project.image;
+    delete project.command;
+    delete project.args;
+  }
+  if (cronWorkflows !== undefined) {
+    if (!cronWorkflows || typeof cronWorkflows !== 'object' || Array.isArray(cronWorkflows)) throw new Error('cronWorkflows must map cron job names to workflow targets');
+    if (project.kind === 'cron') throw new Error('cronWorkflows applies to service-attached cron jobs, not standalone crons');
+    for (const [jobName, target] of Object.entries(cronWorkflows)) {
+      if (!Object.hasOwn(project.cron ?? {}, jobName)) throw new Error(`Bundle does not declare cron job ${jobName}`);
+      project.cron[jobName].workflow = normalizeCronWorkflowValue(target);
+      delete project.cron[jobName].command;
+      delete project.cron[jobName].args;
+    }
+  }
+}
+
 // Normalize only the cron defaults the controller adds to a reviewed project.
 function normalizeCron(project) {
+  const normalizeWorkflow = wf => {
+    if (wf && typeof wf === 'object' && !Array.isArray(wf) && wf.input === undefined) wf.input = {};
+  };
   const normalize = schedule => {
     if (typeof schedule?.schedule !== 'string') return;
     schedule.schedule = schedule.schedule.trim();
     if (!schedule.timeZone) schedule.timeZone = 'Etc/UTC';
     if (Array.isArray(schedule.args) && schedule.args.length === 0) delete schedule.args;
+    normalizeWorkflow(schedule.workflow);
   };
   if (project.kind === 'cron') {
     normalize(project);
     if (project.port === undefined) project.port = 0;
     if (project.env && Object.keys(project.env).length === 0) delete project.env;
+    normalizeWorkflow(project.source?.workflow);
   }
   for (const schedule of Object.values(project.cron ?? {})) normalize(schedule);
 }
@@ -125,8 +222,11 @@ async function locked(directory, task) {
 /** Bind an immutable vendor template to a direct controller credential. */
 export async function createHostlierCloud(options) {
   if (!options?.bundlePath || !options?.stateDirectory) throw new Error('bundlePath and stateDirectory are required');
-  const source = await readFile(resolve(options.bundlePath), 'utf8');
-  const template = parseProject(source);
+  const resolvedBundlePath = resolve(options.bundlePath);
+  const bundleDirectory = dirname(resolvedBundlePath);
+  const source = await readFile(resolvedBundlePath, 'utf8');
+  const template = parseProject(source, true);
+  const defaultVars = validateVarMap(options.vars, 'vars');
   const digest = createHash('sha256').update(source).digest('hex');
   const root = resolve(options.stateDirectory);
   const execute = options.run ?? await controllerRunner({ credentialFile: options.credentialFile, allowInsecureLocalhost: options.allowInsecureLocalhost });
@@ -199,7 +299,20 @@ export async function createHostlierCloud(options) {
   }
 
   function confirmedSpec(status, name) {
-    if (status?.name !== name || status.spec?.name !== name || typeof status.spec.image !== 'string' || !status.spec.image.includes('@sha256:') || status.spec.source && status.spec.source.image !== status.spec.image) throw new Error('Hostlier did not confirm the pinned deployed image; inspect status before another change');
+    if (status?.name !== name || status.spec?.name !== name) throw new Error('Hostlier did not confirm the pinned deployed image; inspect status before another change');
+    if (status.spec.kind === 'cron' && status.spec.http) {
+      if (typeof status.spec.http.url !== 'string' || !status.spec.http.url) {
+        throw new Error('Hostlier did not confirm a deployed HTTP cron URL; inspect status before another change');
+      }
+      return parseProject(render(status.spec));
+    }
+    if (status.spec.kind === 'cron' && status.spec.source?.workflow) {
+      if (typeof status.spec.source.workflow.digest !== 'string' || !workflowDigestPattern.test(status.spec.source.workflow.digest)) {
+        throw new Error('Hostlier did not confirm the pinned deployed workflow digest; inspect status before another change');
+      }
+      return parseProject(render(status.spec));
+    }
+    if (typeof status.spec.image !== 'string' || !status.spec.image.includes('@sha256:') || status.spec.source && status.spec.source.image !== status.spec.image) throw new Error('Hostlier did not confirm the pinned deployed image; inspect status before another change');
     return parseProject(render(status.spec));
   }
 
@@ -223,9 +336,32 @@ export async function createHostlierCloud(options) {
     if (!isDeepStrictEqual(await observed(name, signal, directory), project)) throw new Error('Hostlier desired configuration changed outside this SDK; inspect and reconcile it before another change');
   }
 
-  function createProject({ name, route, routes = {}, env = {}, secrets = {}, sidecarSecrets = {}, databaseName, compute, replicas }) {
+  async function resolveControllerDomain(signal) {
+    const response = await invoke(['domains', 'list', '--json'], signal);
+    let parsed;
+    try { parsed = JSON.parse(response.stdout); } catch { throw new Error('Hostlier returned invalid controller domains'); }
+    const domain = Array.isArray(parsed?.domains) ? parsed.domains[0] : undefined;
+    if (typeof domain !== 'string' || !domain) throw new Error('Controller has no configured domains for hostlier.domain');
+    return domain;
+  }
+
+  async function createProject({ name, route, routes = {}, env = {}, secrets = {}, sidecarSecrets = {}, vars, domain, swarm, architecture, databaseName, cronWorkflow, cronWorkflows, cronHttp, cronHttps, compute, replicas, signal }) {
     identifier(name);
-    const project = structuredClone(template);
+    const cloned = structuredClone(template);
+    cloned.name = name;
+    const mergedVars = { ...defaultVars, ...validateVarMap(vars, 'vars') };
+    const { project, expandedRoutes } = await expandProjectVars(cloned, {
+      vars: mergedVars,
+      domain: domain ?? options.domain,
+      server: options.server,
+      host: options.host,
+      swarm: swarm ?? options.swarm,
+      architecture: architecture ?? options.architecture,
+      bundleDirectory,
+      signal,
+      resolveDomain: () => resolveControllerDomain(signal),
+    });
+    rejectLocalInputs(project, false);
     project.name = name;
     if (!routes || typeof routes !== 'object' || Array.isArray(routes)) throw new Error('routes must map endpoint names to customer addresses');
     if (project.kind === 'cron') {
@@ -236,15 +372,22 @@ export async function createHostlierCloud(options) {
       for (const endpointName of Object.keys(routes)) if (!(endpointName in project.endpoints)) throw new Error('Route names an unknown endpoint');
       for (const [endpointName, endpoint] of Object.entries(project.endpoints)) {
         if (endpoint.exposure !== 'public') continue;
-        const address = endpointName === primary ? route ?? routes[endpointName] : routes[endpointName];
+        let address = endpointName === primary ? route ?? routes[endpointName] : routes[endpointName];
+        if (!address && (expandedRoutes.has(`endpoint:${endpointName}`) || (endpointName === primary && expandedRoutes.has('primary')))) {
+          address = typeof endpoint.route === 'string' && endpoint.route ? endpoint.route : (endpointName === primary ? project.route : undefined);
+        }
         if (typeof address !== 'string' || !address) throw new Error(`Customer route required for public endpoint ${endpointName}`);
         endpoint.route = address;
         if (endpointName === primary) project.route = address;
       }
     } else if (project.version === 1 || project.endpoint?.exposure === 'public') {
-      if (typeof route !== 'string' || !route) throw new Error('Customer route required for public application');
-      project.route = route;
-      if (project.endpoint) project.endpoint.route = route;
+      let resolvedRoute = route;
+      if (!resolvedRoute && expandedRoutes.has('primary')) {
+        resolvedRoute = project.endpoint?.route || project.route;
+      }
+      if (typeof resolvedRoute !== 'string' || !resolvedRoute) throw new Error('Customer route required for public application');
+      project.route = resolvedRoute;
+      if (project.endpoint) project.endpoint.route = resolvedRoute;
     } else if (route !== undefined) {
       throw new Error('Private application cannot receive a public route');
     }
@@ -252,6 +395,8 @@ export async function createHostlierCloud(options) {
     secretBindings(project.secrets, secrets);
     sidecarSecretBindings(project, sidecarSecrets);
     postgresDatabase(project, databaseName);
+    applyCronWorkflows(project, cronWorkflow, cronWorkflows);
+    applyCronHTTPs(project, cronHttp, cronHttps);
     if (compute) project.resources = resources(compute);
     if (replicas !== undefined) project.replicas = replicas;
     normalizeCron(project);
@@ -374,7 +519,7 @@ export async function createHostlierCloud(options) {
       const { name, signal } = input;
       const directory = pathFor(name);
       return locked(directory, async () => {
-        const project = createProject(input);
+        const project = await createProject(input);
         const metadata = { name, bundleDigest: digest, createDigest: createDigest(project) };
         await assertNoPending(directory);
         try { await readFile(join(directory, 'retired.json')); throw new Error('Purged instance name cannot be reused without a new identity'); }
@@ -390,7 +535,7 @@ export async function createHostlierCloud(options) {
       const { name, signal } = input;
       const directory = pathFor(name);
       return locked(directory, async () => {
-        const project = createProject(input);
+        const project = await createProject(input);
         await assertNoPending(directory);
         try { await readFile(join(directory, 'retired.json')); throw new Error('Purged instance name cannot be reused without a new identity'); }
         catch (error) { if (error.code !== 'ENOENT') throw error; }

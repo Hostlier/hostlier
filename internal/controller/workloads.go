@@ -9,6 +9,10 @@ import (
 
 // pinWorkload resolves every member before a reviewed group revision is created.
 func (c *Controller) pinWorkload(r *http.Request, p model.Project) (model.Project, []string, error) {
+	// Controller-managed standalone crons (workflow or HTTP) do not use a container image.
+	if model.IsControllerCron(p) {
+		return p, nil, nil
+	}
 	info, err := c.opts.Runtime.InspectImage(r.Context(), p.Image)
 	// A mutable or unavailable primary prevents group approval.
 	if err != nil {

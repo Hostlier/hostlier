@@ -23,16 +23,13 @@ func (s *session) scaffoldInitProject(root, kind string) (model.Project, error) 
 	if kind == "memory" {
 		return s.scaffoldInitMemory(p)
 	}
+	// Standalone cron omits all service and endpoint fields.
+	if kind == "cron" {
+		return s.scaffoldStandaloneCronProject(p)
+	}
 	var err error
 	// Container workloads need an explicit source without source-code discovery.
 	if p.Source, err = s.scaffoldInitSource(); err != nil {
-		return p, err
-	}
-	// Standalone cron omits all service and endpoint fields.
-	if kind == "cron" {
-		schedule, err := s.scaffoldInitCron()
-		p.Kind, p.Schedule, p.TimeZone = model.CronKind, schedule.Schedule, schedule.TimeZone
-		p.Command, p.Args = schedule.Command, schedule.Args
 		return p, err
 	}
 	// The primary application reserves this member identity.
@@ -40,6 +37,33 @@ func (s *session) scaffoldInitProject(root, kind string) (model.Project, error) 
 		return p, fmt.Errorf("Sidecar name app is reserved for the primary application; choose --name NAME")
 	}
 	return s.scaffoldInitService(p, kind == "sidecar")
+}
+
+func (s *session) scaffoldStandaloneCronProject(p model.Project) (model.Project, error) {
+	schedule, err := s.scaffoldInitCron()
+	if err != nil {
+		return p, err
+	}
+	p.Kind, p.Schedule, p.TimeZone = model.CronKind, schedule.Schedule, schedule.TimeZone
+	if schedule.HTTP != nil || schedule.Workflow != nil {
+		if s.hasContainerSourceFlags() {
+			return p, fmt.Errorf("HTTP and workflow cron init do not accept --image, --context or --architecture")
+		}
+		p.HTTP = schedule.HTTP
+		if schedule.Workflow != nil {
+			p.Source = &model.Source{Workflow: schedule.Workflow}
+		}
+		return p, nil
+	}
+	if p.Source, err = s.scaffoldInitSource(); err != nil {
+		return p, err
+	}
+	p.Command, p.Args = schedule.Command, schedule.Args
+	return p, nil
+}
+
+func (s *session) hasContainerSourceFlags() bool {
+	return s.flags["image"] != "" || s.flags["context"] != "" || s.flags["architecture"] != ""
 }
 
 // scaffoldInitMemory declares server paths without inspecting the laptop filesystem.
@@ -130,20 +154,85 @@ func (s *session) scaffoldInitSource() (*model.Source, error) {
 	return nil, fmt.Errorf("Workload init requires --image IMAGE or --context DIR; use --detect for app discovery")
 }
 
-// scaffoldInitCron shares the schedule and argv contract between standalone and attached jobs.
+// scaffoldInitCron shares the schedule and argv/workflow/HTTP contract between standalone and attached jobs.
 func (s *session) scaffoldInitCron() (model.CronSchedule, error) {
 	job := model.CronSchedule{Schedule: strings.TrimSpace(s.flags["schedule"]), TimeZone: defaultValue(s.flags["time-zone"], "Etc/UTC")}
 	// Scheduling must be explicit before a runnable job is proposed.
 	if job.Schedule == "" {
 		return job, fmt.Errorf("Cron init requires --schedule '0 7 * * *'")
 	}
+	if strings.TrimSpace(s.flags["http-url"]) != "" {
+		return s.scaffoldHTTPCron(job)
+	}
+	if strings.TrimSpace(s.flags["workflow"]) != "" {
+		return s.scaffoldWorkflowCron(job)
+	}
+	return s.scaffoldContainerCron(job)
+}
+
+func (s *session) scaffoldHTTPCron(job model.CronSchedule) (model.CronSchedule, error) {
+	if s.flags["workflow"] != "" || s.flags["command"] != "" || s.flags["args"] != "" {
+		return job, fmt.Errorf("Cron init cannot combine --http-url with --workflow, --command or --args")
+	}
+	h := &model.CronHTTP{
+		Method: defaultValue(strings.ToUpper(strings.TrimSpace(s.flags["http-method"])), "GET"),
+		URL:    strings.TrimSpace(s.flags["http-url"]),
+		Body:   s.flags["http-body"],
+	}
+	timeout, err := s.parseCronTimeout(300)
+	if err != nil {
+		return job, err
+	}
+	h.TimeoutSeconds = timeout
+	job.HTTP = h
+	return job, nil
+}
+
+func (s *session) scaffoldWorkflowCron(job model.CronSchedule) (model.CronSchedule, error) {
+	if s.flags["command"] != "" || s.flags["args"] != "" || s.flags["http-method"] != "" || s.flags["http-body"] != "" {
+		return job, fmt.Errorf("Cron init cannot combine --workflow with container or HTTP options")
+	}
+	wf := &model.CronWorkflow{Package: strings.TrimSpace(s.flags["workflow"])}
+	if rawInput, ok := s.flags["workflow-input"]; ok {
+		var decoded any
+		if err := json.Unmarshal([]byte(rawInput), &decoded); err != nil {
+			return job, fmt.Errorf("--workflow-input must be valid JSON")
+		}
+		wf.Input = decoded
+	}
+	timeout, err := s.parseCronTimeout(86400)
+	if err != nil {
+		return job, err
+	}
+	wf.TimeoutSeconds = timeout
+	job.Workflow = wf
+	return job, nil
+}
+
+func (s *session) scaffoldContainerCron(job model.CronSchedule) (model.CronSchedule, error) {
+	for _, flag := range []string{"http-method", "http-body", "workflow-input", "timeout"} {
+		if _, ok := s.flags[flag]; ok {
+			return job, fmt.Errorf("--%s requires --http-url or --workflow", flag)
+		}
+	}
 	var err error
-	// Every job has an explicit run-to-completion command.
 	if job.Command, err = s.initArgv("command", true); err != nil {
 		return job, err
 	}
 	job.Args, err = s.initArgv("args", false)
 	return job, err
+}
+
+func (s *session) parseCronTimeout(maxSeconds int) (int, error) {
+	raw, ok := s.flags["timeout"]
+	if !ok {
+		return 0, nil
+	}
+	seconds, err := strconv.Atoi(raw)
+	if err != nil || seconds < 1 || seconds > maxSeconds {
+		return 0, fmt.Errorf("--timeout must be an integer between 1 and %d seconds", maxSeconds)
+	}
+	return seconds, nil
 }
 
 // initArgv accepts literal JSON vectors without shell splitting or execution.

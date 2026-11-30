@@ -64,6 +64,11 @@ func (c *Controller) makePlan(r *http.Request, actor string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	spec, err = c.pinWorkflowCronSpec(spec)
+	// Resolve and pin installed workflow package digests for workflow-backed cron schedules.
+	if err != nil {
+		return nil, err
+	}
 	// Server-side deployment hooks review the same pinned project as the approved operation.
 	workflowPlans, err := c.prepareWorkflow(r.Context(), spec)
 	// An unplannable hook must not create an approvable deployment.

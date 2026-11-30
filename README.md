@@ -1,113 +1,68 @@
 # Hostlier
 
-Hostlier deploys containers to servers you control. A controller on the server
-runs apps, routes traffic, and manages HTTPS; a CLI on your laptop validates,
-plans, and deploys each change.
+**Hostlier is a self-hosted deployment platform for servers you control.**
 
-## Install Hostlier
+Install the **Hostlier controller** on your own Ubuntu server (or a fleet of servers) and deploy from your laptop with the **Hostlier CLI**. Hostlier handles the runtime, automatic HTTPS, secrets, databases, cron jobs, and rollbacks — with an explicit **plan → approve → deploy** workflow for every change.
 
-### Install the CLI on macOS or Linux
+## How it works
 
-Choose `darwin` for macOS or `linux` for Linux. Use `arm64` for Apple Silicon
-or ARM64 Linux, and `amd64` for Intel Macs or x86-64 Linux.
+Hostlier ships as two separate binaries published together on every [GitHub Release](https://github.com/Hostlier/hostlier/releases/latest):
 
-Download the matching CLI artifact with an authenticated GitHub CLI, or
-download and unzip it from a successful main-branch run. [Build Hostlier CLI](https://github.com/Hostlier/hostlier/actions/workflows/hostlier-cli.yml)
+- **`hostlier-controller`** runs on your server. It sets up and manages K3s (or reuses existing Docker), provisions automatic HTTPS with Caddy (or safely coexists with existing Nginx), stores encrypted secrets and deployment state, and streams live status.
+- **`hostlier`** runs on your laptop (macOS or Linux). It initializes projects, validates `.hostlier` files, previews deployment plans, requests approval, deploys updates, and serves a local dashboard.
 
-```sh
-os=darwin
-arch=arm64
-artifact="hostlier-cli-$os-$arch"
-run_id=$(gh run list --repo Hostlier/hostlier --workflow hostlier-cli.yml \
-  --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')
-gh run download "$run_id" --repo Hostlier/hostlier --name "$artifact"
-```
+## What you can run
 
-In the directory containing the downloaded archive and checksum, set `archive`
-to the filename you downloaded. Keep the extracted companion directories
-beside the binary.
+- **Apps & containers** — deploy from public/private registries or build directly from a local Dockerfile without pushing to a registry.
+- **Docker Compose projects** — convert supported `compose.yaml` files into `.hostlier` configs with `hostlier init --compose`.
+- **Automatic HTTPS & domains** — managed TLS certificates with Caddy, or automatic reuse of an existing Nginx + Certbot setup.
+- **Databases & storage** — optional packages for PostgreSQL, Redis, and Neo4j with credential bindings and scheduled backups.
+- **Cron jobs & durable workflows** — standalone scheduled tasks and checkpointed Go workflows.
+- **Multi-server fleets** — enroll additional Ubuntu servers over SSH and manage them from one CLI.
 
-```sh
-archive=hostlier-cli-darwin-arm64.tar.gz
-cli_dir="$HOME/.local/share/hostlier"
-mkdir -p "$cli_dir" "$HOME/.local/bin"
-if command -v sha256sum >/dev/null 2>&1; then
-  sha256sum -c "$archive.sha256"
-else
-  shasum -a 256 -c "$archive.sha256"
-fi &&
-  tar -xzf "$archive" -C "$cli_dir" &&
-  ln -s "$cli_dir/hostlier" "$HOME/.local/bin/hostlier" &&
-  export PATH="$HOME/.local/bin:$PATH" &&
-  hostlier --help
-```
+## Quick start
 
-Add the PATH line to your shell startup file for future sessions. If the
-artifact has expired, run `make cli-release` in a source checkout and use the
-archive and checksum in `dist/releases/`. [Build guide](docs/guides/build.md)
+### 1. Install the controller on your server
 
-### Install the controller on Ubuntu
+You need an Ubuntu 24.04 or 26.04 LTS server with DNS for your domain pointed at it and inbound TCP ports `80` and `443` open.
 
-Point your deployment domain, controller hostname, and app hostnames at the
-server. Allow inbound TCP 80 and 443. On the server, choose `amd64` or `arm64`
-and download the controller archive and checksum into a fresh directory.
-[Controller releases](https://github.com/Hostlier/hostlier/releases/latest)
+Replace `apps.example.com` with your domain. Preview the installation first, then apply it:
 
 ```sh
-arch=amd64
-archive="hostlier-controller-linux-$arch.tar.gz"
-release=https://github.com/Hostlier/hostlier/releases/latest/download
-curl -fLO "$release/$archive" &&
-  curl -fLO "$release/$archive.sha256" &&
-  sha256sum -c "$archive.sha256" &&
-  tar -xzf "$archive"
+# Preview what the installer will change
+curl -fsSL https://raw.githubusercontent.com/Hostlier/hostlier/main/scripts/install-controller.sh \
+  | sudo sh -s -- --domain apps.example.com --dry-run
+
+# Apply the installation
+curl -fsSL https://raw.githubusercontent.com/Hostlier/hostlier/main/scripts/install-controller.sh \
+  | sudo sh -s -- --domain apps.example.com
 ```
 
-Keep `collector-image/` beside the extracted binary. Replace
-`apps.example.com` with your domain, then preview and apply the installation.
-The installer starts `hostlier.service` and uses K3s for a new install.
+The script downloads the matching release archive for your server architecture (`amd64` or `arm64`), verifies its SHA-256 checksum, installs `hostlier-controller` and `hostlier.service`, and sets up K3s and HTTPS.
+
+> Need a macOS control plane, manual archive download, or controller upgrades? See [Install on your server](docs/guides/install.md) and [Controller maintenance](docs/controller-maintenance.md).
+
+### 2. Install the CLI on your laptop
+
+Works on macOS (Apple Silicon and Intel) and Linux (`amd64` and `arm64`):
 
 ```sh
-sudo ./hostlier-controller init --domain apps.example.com --dry-run
-sudo ./hostlier-controller init --domain apps.example.com
+curl -fsSL https://raw.githubusercontent.com/Hostlier/hostlier/main/scripts/install-cli.sh | sh
 ```
 
-### Install the control plane on macOS
+The script downloads the matching CLI archive from [GitHub Releases](https://github.com/Hostlier/hostlier/releases/latest), verifies its SHA-256 checksum, installs `hostlier` (with its companion files) under `~/.local/share/hostlier`, and links it to `~/.local/bin/hostlier`.
 
-Use `arm64` for Apple Silicon or `amd64` for Intel. Run these commands in a
-fresh directory as your logged-in user and replace `apps.example.com` with
-your domain. The installer starts a per-user LaunchAgent. Enrolled Linux
-workers run the workloads.
+Both install scripts accept `--version vX.Y.Z` to pin a specific release tag.
 
-```sh
-arch=arm64
-binary="hostlier-controller-darwin-$arch"
-release=https://github.com/Hostlier/hostlier/releases/latest/download
-curl -fLO "$release/$binary" &&
-  curl -fLO "$release/$binary.sha256" &&
-  shasum -a 256 -c "$binary.sha256" &&
-  chmod +x "$binary" &&
-  "./$binary" init --domain apps.example.com --dry-run
-```
+### 3. Connect and deploy your first app
 
-Apply after reviewing the preview.
-
-```sh
-"./$binary" init --domain apps.example.com
-```
-
-See the setup guides for remote workers or for running a dedicated memory
-controller. [macOS control plane](docs/guides/install.md#install-the-control-plane-on-macos) · [Memory controller](docs/guides/memory.md)
-
-## Deploy your first app
-
-1. Connect the CLI from your laptop:
+1. Pair your laptop with your controller:
 
    ```sh
    hostlier connect https://hostlier.apps.example.com --name production
    ```
 
-2. Save this file as `.hostlier` in your app directory:
+2. Create a `.hostlier` file in your project directory (or run `hostlier init` to scaffold one):
 
    ```yaml
    version: 2
@@ -120,7 +75,7 @@ controller. [macOS control plane](docs/guides/install.md#install-the-control-pla
      route: https://hello.apps.example.com
    ```
 
-3. Validate, review, and deploy:
+3. Validate, preview the plan, and deploy:
 
    ```sh
    hostlier app validate
@@ -129,30 +84,33 @@ controller. [macOS control plane](docs/guides/install.md#install-the-control-pla
    hostlier app status hello
    ```
 
-Hostlier resolves the image during planning, asks for deployment approval, and
-serves the app over HTTPS. Publish a new image and run `hostlier app deploy` again
-to update it.
+Hostlier resolves the image digest during planning, asks for approval, starts the workload, and serves it over HTTPS. Push a new image and run `hostlier app deploy` again to roll out an update.
 
-The CLI and Cloud SDKs use gRPC through the saved controller address. When
-upgrading, update the controller and its managed proxy before the CLI, then
-reinstall Cloud SDKs and rebuild backend projects. Custom proxies must forward
-the [controller gRPC route](STREAMING.md) over HTTP/2.
+## Upgrading
 
-## Guides
+The CLI and Cloud SDKs communicate with the controller over gRPC (`HTTP/2`). When upgrading across versions, update the controller first (`sudo hostlier-controller update`), then re-run `install-cli.sh`. Custom reverse proxies must forward the [controller gRPC route](STREAMING.md) over HTTP/2.
 
+## Documentation
+
+**Getting started & apps**
+- [Install and setup (Ubuntu, macOS control plane, fleets)](docs/guides/install.md)
+- [Initialize apps and convert Docker Compose](docs/guides/init.md)
+- [Deploy and update apps](docs/guides/deploy.md)
+- [Private container images](docs/guides/private-images.md)
+- [Databases and storage](docs/guides/databases.md)
+- [Cron jobs](docs/guides/cron.md)
+- [Products and Go workflows](docs/guides/products-and-workflows.md)
+- [Minion apps](docs/guides/minion.md)
+
+**Operations & fleet management**
 - [Server SSH and automatic unprivileged access](docs/guides/server-ssh.md)
 - [Controller updates and migration previews](docs/controller-maintenance.md)
-- [Docker to k3s migration, backups and rollback](docs/runtime-migration.md)
-
-- [Install and connect](docs/guides/install.md)
-- [Deploy and update apps](docs/guides/deploy.md)
-- [Private images](docs/guides/private-images.md)
-- [Databases and storage](docs/guides/databases.md)
-- [Memory controllers and native shared storage](docs/guides/memory.md)
-- [Minion apps](docs/guides/minion.md)
+- [Docker to K3s migration, backups, and rollback](docs/runtime-migration.md)
+- [Application grouping and swarm permissions (K3s)](docs/guides/swarms.md)
+- [Memory controllers and shared storage](docs/guides/memory.md)
 - [All guides](GUIDE.md)
 
-To build Hostlier from source or contribute, see the [build guide](docs/guides/build.md)
-and [validation notes](VALIDATION.md).
-
-See [application grouping and swarm permissions](docs/guides/swarms.md) for the K3s-only grouping CLI.
+**Building from source**
+- [Build and release guide](docs/guides/build.md)
+- [Architecture notes](IMPLEMENTATION.md)
+- [Validation and current limits](VALIDATION.md)

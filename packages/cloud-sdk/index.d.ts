@@ -19,6 +19,16 @@ export interface CloudOptions {
   /** Only for localhost integration tests. Remote controllers require HTTPS. */
   allowInsecureLocalhost?: boolean;
   server?: string;
+  /** Default target host for ${{ hostlier.host }} (defaults to "local"). */
+  host?: string;
+  /** Default domain for ${{ hostlier.domain }}; omitted values query the controller lazily. */
+  domain?: string;
+  /** Default swarm name for ${{ hostlier.swarm }}. */
+  swarm?: string;
+  /** Default target architecture for ${{ hostlier.architecture }}. */
+  architecture?: string;
+  /** Default deploy-time values for ${{ var.NAME }} expressions; per-instance vars override these. */
+  vars?: Record<string, unknown>;
   /** Test transport injection; normal SDK use calls the controller API directly. */
   run?: HostlierRunner;
 }
@@ -29,8 +39,24 @@ export interface CreateInstance {
   env?: Record<string, string>;
   secrets?: Record<string, string>;
   sidecarSecrets?: Record<string, Record<string, string>>;
+  /** Deploy-time values for ${{ var.NAME }} expressions in the bundled .hostlier (strings, numbers, booleans, arrays, or objects). */
+  vars?: Record<string, unknown>;
+  /** Overrides ${{ hostlier.domain }} for this instance. */
+  domain?: string;
+  /** Overrides ${{ hostlier.swarm }} for this instance. */
+  swarm?: string;
+  /** Overrides ${{ hostlier.architecture }} for this instance. */
+  architecture?: string;
   /** Overrides only workflow.steps[id=database].config.database for PostgreSQL new-database mode. */
   databaseName?: string;
+  /** Sets or overrides the workflow target of a standalone kind: cron bundle. */
+  cronWorkflow?: CronWorkflow;
+  /** Sets or overrides workflow targets for named jobs under a service's cron map. */
+  cronWorkflows?: Record<string, CronWorkflow>;
+  /** Sets or overrides the HTTP target of a standalone kind: cron bundle. */
+  cronHttp?: CronHTTP;
+  /** Sets or overrides HTTP targets for named jobs under a service's cron map. */
+  cronHttps?: Record<string, CronHTTP>;
   compute?: Compute;
   replicas?: number;
   signal?: AbortSignal;
@@ -62,12 +88,27 @@ export interface HostlierCloud {
 }
 export declare function createHostlierCloud(options: CloudOptions): Promise<HostlierCloud>;
 
+export interface CronHTTP {
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD';
+  url: string;
+  headers?: Record<string, string>;
+  body?: string;
+  timeoutSeconds?: number;
+}
+export interface CronWorkflow {
+  package: string;
+  digest?: string;
+  input?: unknown;
+  timeoutSeconds?: number;
+}
 export interface CronStatus {
   name: string;
   status: 'scheduled' | 'paused';
   schedule: string;
   timeZone: string;
   revision: string;
+  workflow?: { package: string; digest: string };
+  http?: { method: string; url: string };
 }
 export interface CronRun {
   id: string;
