@@ -7,6 +7,10 @@ public routes. The existing Caddy or Nginx installation is preserved.
 Applications have a maintenance window while writers stop and data is copied.
 The Docker daemon and unrelated containers remain operator-managed.
 
+For a host that also runs a separate K3s cluster, see the
+[same-server cutover runner](guides/same-server-cutover.md) for coordinating the
+old cluster's workload restore with the Docker migration.
+
 To inspect the server using your saved CLI login before scheduling downtime, run
 `hostlier server controller migrate plan --to k3s --backup-dir NEW_SERVER_DIRECTORY`.
 See [controller maintenance](controller-maintenance.md) for remote preview,

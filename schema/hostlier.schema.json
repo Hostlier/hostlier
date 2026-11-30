@@ -1,0 +1,313 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Hostlier/hostlier/main/schema/hostlier.schema.json",
+  "title": "Hostlier Project Configuration",
+  "description": "Declarative manifest for Hostlier services, workers, scheduled cron jobs, and memory exports (.hostlier, hostlier.toml, or hostlier.json).",
+  "oneOf": [
+    { "$ref": "#/$defs/serviceProjectV2" },
+    { "$ref": "#/$defs/serviceProjectV1" },
+    { "$ref": "#/$defs/cronContainerProject" },
+    { "$ref": "#/$defs/cronHTTPProject" },
+    { "$ref": "#/$defs/cronWorkflowProject" },
+    { "$ref": "#/$defs/memoryProject" }
+  ],
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$",
+      "description": "Lowercase identifier using letters, digits, and hyphens."
+    },
+    "memoryQuantity": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*(Ki|Mi|Gi|Ti)$",
+      "examples": ["64Mi", "256Mi", "1Gi"]
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cpu": { "type": "string", "examples": ["0.25", "0.5", "1", "2"] },
+        "memory": { "$ref": "#/$defs/memoryQuantity" }
+      }
+    },
+    "containerSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "image": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "container": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "dockerfile": { "type": "string" },
+            "context": { "type": "string" },
+            "archive": { "type": "string" },
+            "architecture": { "type": "string", "enum": ["amd64", "arm64"] }
+          }
+        }
+      }
+    },
+    "endpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["exposure"],
+      "properties": {
+        "exposure": { "type": "string", "enum": ["public", "private", "none", "loopback"] },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "route": { "type": "string" },
+        "protocol": { "type": "string", "enum": ["http", "grpc", "tcp"] },
+        "httpVersions": { "type": "array", "items": { "type": "string" } },
+        "streaming": { "type": "boolean" },
+        "webSocket": { "type": "boolean" },
+        "idleTimeoutSeconds": { "type": "integer", "minimum": 1 },
+        "upstreamServerName": { "type": "string" },
+        "consumers": { "type": "array", "items": { "$ref": "#/$defs/identifier" } },
+        "http": { "type": "object" },
+        "grpc": { "type": "object" }
+      }
+    },
+    "health": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string" },
+        "exec": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 600 }
+      }
+    },
+    "cronHTTP": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url"],
+      "properties": {
+        "method": {
+          "type": "string",
+          "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "get", "post", "put", "patch", "delete", "head"],
+          "default": "GET"
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https?://",
+          "maxLength": 2048,
+          "description": "Target HTTP or HTTPS URL without embedded credentials."
+        },
+        "headers": {
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": { "pattern": "^[A-Za-z0-9-]+$" },
+          "additionalProperties": { "type": "string", "maxLength": 4096 }
+        },
+        "body": { "type": "string", "maxLength": 65536 },
+        "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 300, "default": 30 }
+      }
+    },
+    "cronWorkflow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["package"],
+      "properties": {
+        "package": { "$ref": "#/$defs/identifier", "description": "Installed Go workflow package name." },
+        "digest": { "type": "string", "pattern": "^[a-f0-9]{64}$", "description": "Optional pinned SHA-256 package digest." },
+        "input": { "description": "JSON input passed to every scheduled run (< 64 KiB)." },
+        "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 86400, "default": 3600 }
+      }
+    },
+    "serviceCronEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schedule"],
+      "properties": {
+        "schedule": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "timeZone": { "type": "string", "default": "Etc/UTC" },
+        "command": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "args": { "type": "array", "items": { "type": "string" } },
+        "http": { "$ref": "#/$defs/cronHTTP" },
+        "workflow": { "$ref": "#/$defs/cronWorkflow" }
+      },
+      "oneOf": [
+        { "required": ["command"], "not": { "anyOf": [{ "required": ["http"] }, { "required": ["workflow"] }] } },
+        { "required": ["http"], "not": { "anyOf": [{ "required": ["command"] }, { "required": ["args"] }, { "required": ["workflow"] }] } },
+        { "required": ["workflow"], "not": { "anyOf": [{ "required": ["command"] }, { "required": ["args"] }, { "required": ["http"] }] } }
+      ]
+    },
+    "cronContainerProject": {
+      "title": "Standalone Container Cron",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "kind", "name", "schedule", "source"],
+      "properties": {
+        "$schema": { "type": "string" },
+        "vars": { "type": "object" },
+        "version": { "const": 2 },
+        "kind": { "const": "cron" },
+        "name": { "$ref": "#/$defs/identifier" },
+        "swarm": { "$ref": "#/$defs/identifier" },
+        "schedule": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "timeZone": { "type": "string", "default": "Etc/UTC" },
+        "source": { "$ref": "#/$defs/containerSource" },
+        "image": { "type": "string" },
+        "command": { "type": "array", "items": { "type": "string" } },
+        "args": { "type": "array", "items": { "type": "string" } },
+        "env": { "type": "object", "additionalProperties": { "type": "string" } },
+        "secrets": { "type": "object", "additionalProperties": { "type": "string" } },
+        "configs": { "type": "object" },
+        "security": { "type": "object" },
+        "shutdown": { "type": "object" },
+        "resources": { "$ref": "#/$defs/limits" },
+        "requests": { "$ref": "#/$defs/limits" }
+      }
+    },
+    "cronHTTPProject": {
+      "title": "Standalone HTTP Cron",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "kind", "name", "schedule", "http"],
+      "properties": {
+        "$schema": { "type": "string" },
+        "vars": { "type": "object" },
+        "version": { "const": 2 },
+        "kind": { "const": "cron" },
+        "name": { "$ref": "#/$defs/identifier" },
+        "swarm": { "$ref": "#/$defs/identifier" },
+        "schedule": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "timeZone": { "type": "string", "default": "Etc/UTC" },
+        "http": { "$ref": "#/$defs/cronHTTP" },
+        "secrets": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    },
+    "cronWorkflowProject": {
+      "title": "Standalone Workflow Cron",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "kind", "name", "schedule", "source"],
+      "properties": {
+        "$schema": { "type": "string" },
+        "vars": { "type": "object" },
+        "version": { "const": 2 },
+        "kind": { "const": "cron" },
+        "name": { "$ref": "#/$defs/identifier" },
+        "swarm": { "$ref": "#/$defs/identifier" },
+        "schedule": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "timeZone": { "type": "string", "default": "Etc/UTC" },
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["workflow"],
+          "properties": { "workflow": { "$ref": "#/$defs/cronWorkflow" } }
+        },
+        "resources": { "$ref": "#/$defs/limits" },
+        "requests": { "$ref": "#/$defs/limits" }
+      }
+    },
+    "memoryProject": {
+      "title": "Memory Export Project",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "kind", "name", "exports"],
+      "properties": {
+        "$schema": { "type": "string" },
+        "vars": { "type": "object" },
+        "version": { "const": 3 },
+        "kind": { "const": "memory" },
+        "name": { "$ref": "#/$defs/identifier" },
+        "exports": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "protocols"],
+            "properties": {
+              "path": { "type": "string", "pattern": "^/" },
+              "protocols": { "type": "array", "items": { "type": "string", "enum": ["webdav", "s3"] }, "minItems": 1 },
+              "readOnly": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "serviceProjectV2": {
+      "title": "Application Service or Worker (v2)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "name"],
+      "not": { "required": ["kind"] },
+      "properties": {
+        "$schema": { "type": "string" },
+        "vars": { "type": "object" },
+        "version": { "const": 2 },
+        "name": { "$ref": "#/$defs/identifier" },
+        "swarm": { "$ref": "#/$defs/identifier" },
+        "workload": { "type": "string", "enum": ["service", "worker"], "default": "service" },
+        "source": { "$ref": "#/$defs/containerSource" },
+        "image": { "type": "string" },
+        "package": { "type": "string" },
+        "packages": { "type": "object" },
+        "endpoint": { "$ref": "#/$defs/endpoint" },
+        "endpoints": { "type": "object", "additionalProperties": { "$ref": "#/$defs/endpoint" } },
+        "primaryEndpoint": { "type": "string" },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "route": { "type": "string" },
+        "proxy": { "type": "object", "additionalProperties": false, "properties": { "stripPrefix": { "type": "boolean" } } },
+        "health": { "$ref": "#/$defs/health" },
+        "command": { "type": "array", "items": { "type": "string" } },
+        "args": { "type": "array", "items": { "type": "string" } },
+        "shutdown": { "type": "object" },
+        "replicas": { "type": "integer", "minimum": 0 },
+        "sleepAfter": { "type": "string" },
+        "autoscaling": { "type": "object" },
+        "resources": { "$ref": "#/$defs/limits" },
+        "requests": { "$ref": "#/$defs/limits" },
+        "env": { "type": "object", "additionalProperties": { "type": "string" } },
+        "secrets": { "type": "object", "additionalProperties": { "type": "string" } },
+        "configs": { "type": "object" },
+        "volumes": { "type": "object" },
+        "binds": { "type": "object" },
+        "networks": { "type": "object" },
+        "security": { "type": "object" },
+        "dependencies": { "type": "object" },
+        "bindings": { "type": "object", "additionalProperties": { "type": "string" } },
+        "workflow": { "type": "object" },
+        "fused": { "type": "object" },
+        "sidecars": { "type": "object" },
+        "namespaceImage": { "type": "string" },
+        "required": { "type": "boolean" },
+        "cron": { "type": "object", "additionalProperties": { "$ref": "#/$defs/serviceCronEntry" } }
+      }
+    },
+    "serviceProjectV1": {
+      "title": "Application Service (v1)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "name", "image", "port"],
+      "not": { "required": ["kind"] },
+      "properties": {
+        "$schema": { "type": "string" },
+        "vars": { "type": "object" },
+        "version": { "const": 1 },
+        "name": { "$ref": "#/$defs/identifier" },
+        "swarm": { "$ref": "#/$defs/identifier" },
+        "image": { "type": "string", "minLength": 1 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "route": { "type": "string" },
+        "proxy": { "type": "object", "additionalProperties": false, "properties": { "stripPrefix": { "type": "boolean" } } },
+        "health": { "$ref": "#/$defs/health" },
+        "replicas": { "type": "integer", "minimum": 0 },
+        "sleepAfter": { "type": "string" },
+        "autoscaling": { "type": "object" },
+        "resources": { "$ref": "#/$defs/limits" },
+        "requests": { "$ref": "#/$defs/limits" },
+        "env": { "type": "object", "additionalProperties": { "type": "string" } },
+        "secrets": { "type": "object", "additionalProperties": { "type": "string" } },
+        "volumes": { "type": "object" },
+        "binds": { "type": "object" },
+        "networks": { "type": "object" },
+        "dependencies": { "type": "object" },
+        "bindings": { "type": "object", "additionalProperties": { "type": "string" } },
+        "workflow": { "type": "object" },
+        "fused": { "type": "object" },
+        "cron": { "type": "object", "additionalProperties": { "$ref": "#/$defs/serviceCronEntry" } }
+      }
+    }
+  }
+}

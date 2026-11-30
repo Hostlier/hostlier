@@ -205,9 +205,12 @@ func readYAML(path string, target any) error {
 	if err != nil {
 		return err
 	}
-	// Support TOML project manifests alongside YAML using the exact same strict validation pipeline.
+	// Support TOML and JSON project manifests alongside YAML using the exact same strict validation pipeline.
 	if IsTOMLPath(path) {
 		return DecodeTOML(data, target)
+	}
+	if IsJSONPath(path) {
+		return DecodeJSON(data, target)
 	}
 	return DecodeYAML(data, target)
 }

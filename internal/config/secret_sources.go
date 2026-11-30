@@ -61,6 +61,10 @@ func decodeProjectSources(tree *yaml.Node, namespace string, opts VariableOption
 		return input, invalid("Expected a project document")
 	}
 	root := tree.Content[0]
+	// Allow an optional top-level editor $schema reference without leaking it into deployment plans.
+	if err := stripProjectSchema(root); err != nil {
+		return input, err
+	}
 	// Expand deploy-time and built-in magic variables before computing secret namespaces and lowering secrets.
 	if err := expandProjectTemplate(root, opts); err != nil {
 		return input, err

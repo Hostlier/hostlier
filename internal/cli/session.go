@@ -159,15 +159,12 @@ func (s *session) projectPath() string {
 	return file
 }
 
-// defaultProjectFile prefers .hostlier and falls back to hostlier.toml when present.
+// defaultProjectFile prefers .hostlier, then hostlier.toml, then hostlier.json when present.
 func defaultProjectFile(cwd string) string {
-	primary := filepath.Join(cwd, ".hostlier")
-	if _, err := os.Lstat(primary); err == nil {
-		return ".hostlier"
-	}
-	tomlPath := filepath.Join(cwd, "hostlier.toml")
-	if _, err := os.Lstat(tomlPath); err == nil {
-		return "hostlier.toml"
+	for _, candidate := range []string{".hostlier", "hostlier.toml", "hostlier.json"} {
+		if _, err := os.Lstat(filepath.Join(cwd, candidate)); err == nil {
+			return candidate
+		}
 	}
 	return ".hostlier"
 }
