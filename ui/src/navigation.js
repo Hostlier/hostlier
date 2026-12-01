@@ -9,6 +9,7 @@ export const destinations=[
  {key:'operations',label:'Activity',group:'Controller',icon:'history',description:'Recent changes across your controller.'},
  {key:'settings',label:'Settings',group:'Controller',icon:'settings',description:'Connections, access, and controller configuration.'},
  {key:'observability',label:'Metrics & logs',group:'Controller settings',icon:'activity',description:'Controller-wide monitoring signals.'},
+ {key:'workflows',label:'Workflows & packages',group:'Controller settings',icon:'activity',description:'Durable workflow runs, timers, and installed packages.'},
  {key:'resources',label:'Databases & caches',group:'Controller settings',icon:'database',description:'Shared databases and caches.'},
  {key:'hosts',label:'Servers',group:'Controller settings',icon:'server',description:'Your controller and enrolled servers.'},
  {key:'recovery',label:'Backups & recovery',group:'Controller settings',icon:'restart',description:'Backup schedules and recovery history.'},

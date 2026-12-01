@@ -98,15 +98,31 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 // observe caches snapshots while retaining the last observation on connection loss.
 func (s *Server) observe(ctx context.Context) {
 	var latest *model.StatusSnapshot
+	var lastGen int64
+	var lastTelemetry int64
 	// This callback is invoked serially by the single upstream observer.
 	err := s.remote.WatchStatus(ctx, func(event client.StatusEvent) error {
 		// Disconnection is separate from the freshness of previously observed data.
 		// Switching controllers discards observations from the previous authority.
 		if event.Reset {
 			latest = nil
+			lastGen = 0
+			lastTelemetry = 0
 		}
 		// New samples replace cached values only after full upstream delivery.
 		if event.Snapshot != nil {
+			telCount := int64(0)
+			if event.Snapshot.Telemetry != nil {
+				telCount = event.Snapshot.Telemetry.Accepted + event.Snapshot.Telemetry.Rejected
+			}
+			// Clear short read cache immediately when controller state or telemetry advances.
+			if latest != nil && (event.Snapshot.Generation != lastGen || telCount != lastTelemetry) {
+				s.readMu.Lock()
+				s.pageReads = make(map[string]*readEntry)
+				s.readMu.Unlock()
+			}
+			lastGen = event.Snapshot.Generation
+			lastTelemetry = telCount
 			latest = event.Snapshot
 		}
 		data, err := json.Marshal(client.StatusEvent{Reset: event.Reset, Connected: event.Connected, Snapshot: latest})

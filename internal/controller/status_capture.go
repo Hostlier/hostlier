@@ -67,6 +67,17 @@ func (s *statusCapture) touch() {
 	}
 }
 
+// notify wakes the shared capture loop immediately when active stream viewers are listening.
+func (s *statusCapture) notify() {
+	if s == nil || !s.wanted() {
+		return
+	}
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
 // wanted avoids collecting diagnostics when nobody is observing deployments.
 func (s *statusCapture) wanted() bool {
 	s.mu.Lock()

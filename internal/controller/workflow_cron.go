@@ -327,16 +327,22 @@ func (c *Controller) isWorkflowCronTarget(appName, job string) bool {
 	return err == nil
 }
 
-// workflowCronStatus reads the persisted pause/scheduled status of a workflow cron.
-func (c *Controller) workflowCronStatus(target string) (string, error) {
+// workflowCronDetails reads persisted schedule status and timing metadata for a controller cron.
+func (c *Controller) workflowCronDetails(target string) (workflowrun.Schedule, string, error) {
 	schedule, err := c.store.GetWorkflowSchedule(target)
 	if err != nil {
-		return "", model.Err("NOT_FOUND", "Workflow cron schedule not found")
+		return workflowrun.Schedule{}, "", model.Err("NOT_FOUND", "Workflow cron schedule not found")
 	}
 	if schedule.Paused {
-		return "paused", nil
+		return schedule, "paused", nil
 	}
-	return "scheduled", nil
+	return schedule, "scheduled", nil
+}
+
+// workflowCronStatus reads the persisted pause/scheduled status of a workflow cron.
+func (c *Controller) workflowCronStatus(target string) (string, error) {
+	_, status, err := c.workflowCronDetails(target)
+	return status, err
 }
 
 // workflowCronRuns returns bounded recent runs enriched with live durable workflow status.

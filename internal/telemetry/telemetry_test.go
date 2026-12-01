@@ -299,3 +299,25 @@ func TestHistoryRefusesHardLinks(t *testing.T) {
 		t.Fatal(string(body), err)
 	}
 }
+
+// TestVolumeResourceDimensionsPreserved keeps allowlisted volume names distinct without copying untrusted labels.
+func TestVolumeResourceDimensionsPreserved(t *testing.T) {
+	s := testStore(t)
+	stamp := s.now().UnixNano()
+	payload := []byte(fmt.Sprintf(`{"resourceMetrics":[{"resource":{"attributes":[{"key":"io.hostlier.app","value":{"stringValue":"forged"}},{"key":"k8s.volume.name","value":{"stringValue":"data"}},{"key":"k8s.volume.type","value":{"stringValue":"persistentVolumeClaim"}}]},"scopeMetrics":[{"metrics":[{"name":"k8s.volume.capacity","unit":"By","gauge":{"dataPoints":[{"timeUnixNano":"%d","asInt":"1073741824"}]}}]}]}]}`, stamp))
+	res, err := s.Ingest(context.Background(), "metrics", payload, Scope{"collector", "k3s"}, resolveFixture)
+	if err != nil || res.Accepted != 1 {
+		t.Fatal(res, err)
+	}
+	page, err := s.Query(context.Background(), Query{Signal: "metrics", Application: "verified-app"})
+	if err != nil || len(page.Records) != 1 {
+		t.Fatal(page, err)
+	}
+	attrs := page.Records[0].Attributes
+	if string(attrs["k8s.volume.name"]) != `{"stringValue":"data"}` || string(attrs["k8s.volume.type"]) != `{"stringValue":"persistentVolumeClaim"}` {
+		t.Fatalf("expected volume dimensions preserved, got %#v", attrs)
+	}
+	if _, leaked := attrs["io.hostlier.app"]; leaked {
+		t.Fatalf("untrusted resource attribute leaked into metric attributes: %#v", attrs)
+	}
+}

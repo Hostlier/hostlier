@@ -19,7 +19,7 @@ func (d *decoder) metrics(groups []resourceMetrics) error {
 		if err := groupCount(len(group.Scopes)); err != nil {
 			return err
 		}
-		id, err := d.identity(group.Resource)
+		id, dims, err := d.identity(group.Resource)
 		// Stop on failed validation or I/O before exposing a successful observation.
 		if err != nil {
 			// Skip absent values without inventing observations.
@@ -37,7 +37,7 @@ func (d *decoder) metrics(groups []resourceMetrics) error {
 			// Visit each scope observation under the shared request budget.
 			for _, metric := range scope.Metrics {
 				// Stop on failed validation or I/O before exposing a successful observation.
-				if err = d.metric(id, metric); err != nil {
+				if err = d.metric(id, dims, metric); err != nil {
 					return err
 				}
 			}
@@ -47,7 +47,7 @@ func (d *decoder) metrics(groups []resourceMetrics) error {
 }
 
 // metric chooses exactly one OTLP metric type before processing its points.
-func (d *decoder) metric(id Identity, m metric) error {
+func (d *decoder) metric(id Identity, dims map[string]json.RawMessage, m metric) error {
 	kind, selected, err := selectMetric(m)
 	// Stop on failed validation or I/O before exposing a successful observation.
 	if err != nil {
@@ -64,7 +64,7 @@ func (d *decoder) metric(id Identity, m metric) error {
 			d.result.Rejected++
 			continue
 		}
-		r, err := d.number(id, m, kind, raw)
+		r, err := d.number(id, dims, m, kind, raw)
 		// Stop on failed validation or I/O before exposing a successful observation.
 		if err != nil {
 			return err
@@ -77,7 +77,7 @@ func (d *decoder) metric(id Identity, m metric) error {
 }
 
 // number decodes finite OTLP gauge/sum values and retains point attributes.
-func (d *decoder) number(id Identity, m metric, kind string, raw json.RawMessage) (Record, error) {
+func (d *decoder) number(id Identity, dims map[string]json.RawMessage, m metric, kind string, raw json.RawMessage) (Record, error) {
 	var p numberPoint
 	// Reject number point before accepting untrusted telemetry.
 	if json.Unmarshal(raw, &p) != nil {
@@ -110,6 +110,7 @@ func (d *decoder) number(id Identity, m metric, kind string, raw json.RawMessage
 	if err != nil {
 		return Record{}, err
 	}
+	mergeMetricDimensions(attrs, dims)
 	stamp, err := timestamp(p.Time, d.now)
 	// Stop on failed validation or I/O before exposing a successful observation.
 	if err != nil {
@@ -121,6 +122,17 @@ func (d *decoder) number(id Identity, m metric, kind string, raw json.RawMessage
 		return Record{}, err
 	}
 	return Record{StartTime: start, IntValue: integerString, Signal: "metrics", Identity: id, Name: m.Name, Unit: m.Unit, Kind: kind, Value: value, ObservedAt: stamp, Attributes: attrs}, nil
+}
+
+// mergeMetricDimensions copies absent allowlisted resource dimensions within attribute bounds.
+func mergeMetricDimensions(attrs, dims map[string]json.RawMessage) {
+	// Visit each retained resource dimension under the attribute cap.
+	for k, v := range dims {
+		// Preserve point-level attributes and never exceed MaxAttributes.
+		if _, exists := attrs[k]; !exists && len(attrs) < MaxAttributes {
+			attrs[k] = v
+		}
+	}
 }
 
 // logs validates complete log groups before their atomic insertion.
@@ -135,7 +147,7 @@ func (d *decoder) logs(groups []resourceLogs) error {
 		if err := groupCount(len(group.Scopes)); err != nil {
 			return err
 		}
-		id, err := d.identity(group.Resource)
+		id, _, err := d.identity(group.Resource)
 		// Stop on failed validation or I/O before exposing a successful observation.
 		if err != nil {
 			// Skip absent values without inventing observations.

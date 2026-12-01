@@ -15,7 +15,11 @@ export function Panel(title,caption) {
 }
 export function Facts(values) {
   const node=element('dl','facts');
-  for(const [label,value] of values) {const row=element('div');row.append(element('dt','',label),element('dd','',value??'—'));node.append(row);}
+  for(const [label,value] of values) {
+    const row=element('div'), dd=element('dd');
+    if(value?.nodeType) dd.append(value); else text(dd,value??'—');
+    row.append(element('dt','',label),dd);node.append(row);
+  }
   return node;
 }
 export function JsonDetails(label,value,open=false) {

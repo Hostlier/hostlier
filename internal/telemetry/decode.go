@@ -124,12 +124,13 @@ func decode(signal string, body []byte, scope Scope, resolve Resolver, now time.
 	return d.records, d.result, err
 }
 
-// identity verifies resource metadata before admitting any records from that resource.
-func (d *decoder) identity(r resourceAttributes) (Identity, error) {
+// identity verifies resource metadata before admitting any records from that resource,
+// and retains allowlisted non-identity metric dimensions such as Kubernetes volume names.
+func (d *decoder) identity(r resourceAttributes) (Identity, map[string]json.RawMessage, error) {
 	attrs, err := attributes(r.Attributes)
 	// Stop on failed validation or I/O before exposing a successful observation.
 	if err != nil {
-		return Identity{}, err
+		return Identity{}, nil, err
 	}
 	resource := Resource{}
 	// Validate each bounded entry before carrying it into the next stage.
@@ -155,16 +156,33 @@ func (d *decoder) identity(r resourceAttributes) (Identity, error) {
 	id, err := d.resolve(resource)
 	// Stop on failed validation or I/O before exposing a successful observation.
 	if err != nil {
-		return Identity{}, err
+		return Identity{}, nil, err
 	}
 	// Validate each bounded entry before carrying it into the next stage.
 	for _, s := range []string{id.Application, id.Revision, id.Component, id.Pod, id.Node, id.Instance} {
 		// Reject identity length before accepting untrusted telemetry.
 		if len(s) > 256 {
-			return Identity{}, invalid("identity length")
+			return Identity{}, nil, invalid("identity length")
 		}
 	}
-	return id, nil
+	return id, volumeDimensions(attrs), nil
+}
+
+// volumeDimensions retains only allowlisted non-identity Kubernetes volume attributes.
+func volumeDimensions(attrs map[string]json.RawMessage) map[string]json.RawMessage {
+	var dims map[string]json.RawMessage
+	// Copy only explicitly allowlisted volume dimension keys.
+	for _, key := range []string{"k8s.volume.name", "k8s.volume.type"} {
+		// Retain present keys without allocating when absent.
+		if raw, ok := attrs[key]; ok {
+			// Lazily allocate the small dimension map.
+			if dims == nil {
+				dims = make(map[string]json.RawMessage, 2)
+			}
+			dims[key] = raw
+		}
+	}
+	return dims
 }
 
 // admit counts rejected and accepted records alike to bound request processing.

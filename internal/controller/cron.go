@@ -162,12 +162,22 @@ func (c *Controller) apiCronStatus(r *http.Request, app *Application, job string
 	target, name, swarmID := cronTarget(app.Name, job), app.Name, app.SwarmID
 	if model.IsControllerCron(spec) {
 		c.mu.Unlock()
-		wfStatus, err := c.workflowCronStatus(target)
+		schedule, wfStatus, err := c.workflowCronDetails(target)
 		c.mu.Lock()
 		if err != nil {
 			return nil, err
 		}
-		return c.checkedCronReply(name, swarmID, app, cronStatus(target, wfStatus, app.Revision, spec))
+		reply := cronStatus(target, wfStatus, app.Revision, spec)
+		if schedule.NextRunAt > 0 {
+			reply["nextRunAt"] = schedule.NextRunAt
+		}
+		if schedule.LastRunAt > 0 {
+			reply["lastRunAt"] = schedule.LastRunAt
+		}
+		if schedule.LastRunID != "" {
+			reply["lastRunId"] = schedule.LastRunID
+		}
+		return c.checkedCronReply(name, swarmID, app, reply)
 	}
 	if job == "" {
 		return cronStatus(target, app.Status, app.Revision, spec), nil

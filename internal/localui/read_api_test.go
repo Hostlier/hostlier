@@ -51,7 +51,7 @@ func (r *pageRemote) Request(ctx context.Context, method, path string, body, res
 func TestPageRoutesAndReadAuthority(t *testing.T) {
 	s, _ := testUIServer(t)
 	// Every supported route returns the embedded shell, including a direct-link page refresh.
-	for _, path := range []string{"/logs", "/tunnels/demo", "/overview", "/deployments", "/operations", "/observability", "/deployments/my-app", "/operations/op-1", "/resources", "/resources/cache", "/hosts", "/hosts/worker", "/recovery", "/recovery/job-1", "/access", "/settings"} {
+	for _, path := range []string{"/logs", "/tunnels/demo", "/overview", "/deployments", "/operations", "/observability", "/deployments/my-app", "/operations/op-1", "/resources", "/resources/cache", "/hosts", "/hosts/worker", "/recovery", "/recovery/job-1", "/access", "/settings", "/workflows", "/workflows/run-1"} {
 		response := uiCall(s, "GET", path, "", "", "")
 		// Direct page navigation must return the embedded shell.
 		if response.Code != 200 || !strings.Contains(response.Body.String(), `id="page-content"`) {
@@ -80,6 +80,10 @@ func TestPageReadPathValidation(t *testing.T) {
 		"/api/recovery/jobs": "/v1/recovery-jobs", "/api/recovery/policies": "/v1/backup-policies", "/api/recovery/backups": "/v1/backups", "/api/recovery/destinations": "/v1/backup-destinations", "/api/recovery/job-1": "/v1/recovery-jobs/job-1",
 		"/api/access/clients": "/v1/clients", "/api/access/authorizations": "/v1/authorizations", "/api/access/approval": "/v1/human/status",
 		"/api/settings/domains": "/v1/domains", "/api/settings/secrets": "/v1/secrets", "/api/settings/doctor": "/v1/doctor", "/api/deployments/my-app/workflows": "/v1/workflows/my-app",
+		"/api/workflows": "/v1/workflow-runs", "/api/workflows/run-1": "/v1/workflow-runs/run-1", "/api/workflows/run-1/history?after=5": "/v1/workflow-runs/run-1/history?after=5",
+		"/api/packages": "/v1/packages", "/api/swarms": "/v1/swarms", "/api/memory": "/v1/memory", "/api/memory/vault/grants": "/v1/memory/vault/grants", "/api/controller/capabilities": "/v1/controller/capabilities",
+		"/api/deployments/my-app/cron": "/v1/apps/my-app/cron", "/api/deployments/my-app/cron/runs": "/v1/apps/my-app/cron/runs", "/api/deployments/my-app/cron/runs/r1/logs": "/v1/apps/my-app/cron/runs/r1/logs",
+		"/api/deployments/my-app/cron/jobs/nightly": "/v1/apps/my-app/cron/jobs/nightly", "/api/deployments/my-app/cron/jobs/nightly/runs": "/v1/apps/my-app/cron/jobs/nightly/runs", "/api/deployments/my-app/cron/jobs/nightly/runs/r2/logs": "/v1/apps/my-app/cron/jobs/nightly/runs/r2/logs",
 
 		"/api/deployments": "/v1/apps", "/api/operations": "/v1/status", "/api/deployments/my-app": "/v1/apps/my-app", "/api/deployments/my-app/logs?component=worker": "/v1/apps/my-app/logs?component=worker", "/api/operations/op-1": "/v1/operations/op-1", "/api/operations/op-1/events": "/v1/logs?operationId=op-1", "/api/observability?signal=metrics&app=my-app&limit=20": "/v1/telemetry/history?app=my-app&limit=20&signal=metrics",
 	} {
@@ -100,7 +104,7 @@ func TestPageReadPathValidation(t *testing.T) {
 	before := len(remote.paths)
 	remote.mu.Unlock()
 	// Invalid identities, numeric bounds and unrelated endpoints never reach the remote client.
-	for _, path := range []string{"/api/activity?from=invalid", "/api/activity?app=a%2Fb", "/api/activity?from=2026-11-02T12:00:00Z&to=2026-11-01T12:00:00Z", "/api/activity?app=a&app=b", "/api/observability?signal=logs&beforeTime=2026-11-01T11:00:00Z", "/api/observability?signal=logs&level=invalid", "/api/tunnels/demo/connect", "/api/tunnels/a%2Fb", "/api/secrets", "/api/recovery/receipt/export", "/api/resources/cache/connection", "/api/settings/secrets/password", "/api/hosts/worker/proxy/secrets", "/api/deployments/a%2Fb", "/api/observability?signal=traces", "/api/observability?signal=logs&limit=201", "/api/observability?signal=logs&before=-1", "/api/observability?signal=metrics&component=..", "/api/deployments/a/logs?component=a%2Fb"} {
+	for _, path := range []string{"/api/activity?from=invalid", "/api/activity?app=a%2Fb", "/api/activity?from=2026-11-02T12:00:00Z&to=2026-11-01T12:00:00Z", "/api/activity?app=a&app=b", "/api/observability?signal=logs&beforeTime=2026-11-01T11:00:00Z", "/api/observability?signal=logs&level=invalid", "/api/tunnels/demo/connect", "/api/tunnels/a%2Fb", "/api/secrets", "/api/recovery/receipt/export", "/api/resources/cache/connection", "/api/settings/secrets/password", "/api/hosts/worker/proxy/secrets", "/api/deployments/a%2Fb", "/api/observability?signal=traces", "/api/observability?signal=logs&limit=201", "/api/observability?signal=logs&before=-1", "/api/observability?signal=metrics&component=..", "/api/deployments/a/logs?component=a%2Fb", "/api/workflows/run-1/result", "/api/workflows/run-1/history?after=-1", "/api/deployments/my-app/cron/action"} {
 		// Malformed selectors must fail before authenticated network work.
 		if response := uiCall(s, "GET", path, "", s.token, ""); response.Code != 400 {
 			t.Fatalf("invalid %s: %d", path, response.Code)

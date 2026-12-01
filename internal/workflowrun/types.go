@@ -92,15 +92,17 @@ type View struct {
 	Status      string `json:"status"`
 	Code        string `json:"code,omitempty"`
 	Attempt     int    `json:"attempt"`
+	Recoveries  int    `json:"recoveries,omitempty"`
 	Steps       int    `json:"steps"`
 	Revision    int64  `json:"revision"`
+	WakeAt      int64  `json:"wakeAt,omitempty"`
 	CreatedAt   int64  `json:"createdAt"`
 	UpdatedAt   int64  `json:"updatedAt"`
 }
 
 // Public returns metadata only; history export is the explicit private-data read.
 func (r Run) Public() View {
-	return View{Kind: r.ExecutionKind(), OperationID: r.OperationID, Application: r.Application, ID: r.ID, Package: r.Request.Package, Digest: r.Request.Digest, Name: r.Name, Version: r.Version, Status: r.Status, Code: r.Code, Attempt: r.Attempt, Steps: r.Steps, Revision: r.Revision, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+	return View{Kind: r.ExecutionKind(), OperationID: r.OperationID, Application: r.Application, ID: r.ID, Package: r.Request.Package, Digest: r.Request.Digest, Name: r.Name, Version: r.Version, Status: r.Status, Code: r.Code, Attempt: r.Attempt, Recoveries: r.Recoveries, Steps: r.Steps, Revision: r.Revision, WakeAt: r.WakeAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }
 
 // Journal commits run transitions, optional activity state and history atomically.

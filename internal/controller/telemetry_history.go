@@ -102,6 +102,9 @@ func (c *Controller) ingestTelemetry(r *http.Request, credential TelemetryCollec
 	c.telemetry.rejected += int64(result.Rejected)
 	c.telemetry.lastReceived = time.Now().UTC()
 	c.telemetry.mu.Unlock()
+	if result.Accepted > 0 {
+		c.observations.notify()
+	}
 	// A fully accepted batch uses the standard empty OTLP success response.
 	if result.Rejected == 0 {
 		return map[string]any{}, nil

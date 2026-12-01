@@ -38,11 +38,39 @@ func pageReadRoute(r *http.Request) (string, error) {
 		return telemetryReadPath(r)
 	}
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	// Cron read routes allow bounded nested job/run/log selectors under one deployment identity.
+	if len(parts) >= 4 && parts[0] == "api" && parts[1] == "deployments" && parts[3] == "cron" && validReadIdentity(parts[2]) {
+		return deploymentCronReadPath(parts)
+	}
 	// A named detail route contains a single canonical identifier and optional documented suffix.
 	if len(parts) < 3 || len(parts) > 4 || parts[0] != "api" || !validReadIdentity(parts[2]) {
 		return "", model.Err("NOT_FOUND", "Dashboard read endpoint not found")
 	}
 	return namedReadPath(r, parts)
+}
+
+// deploymentCronReadPath maps only read-only cron status, run history and redacted run log routes.
+func deploymentCronReadPath(parts []string) (string, error) {
+	app := url.PathEscape(parts[2])
+	tail := parts[4:]
+	prefix := "/v1/apps/" + app + "/cron"
+	if len(tail) >= 2 && tail[0] == "jobs" {
+		if !validReadIdentity(tail[1]) {
+			return "", model.Err("NOT_FOUND", "Dashboard read endpoint not found")
+		}
+		prefix += "/jobs/" + url.PathEscape(tail[1])
+		tail = tail[2:]
+	}
+	if len(tail) == 0 {
+		return prefix, nil
+	}
+	if len(tail) == 1 && tail[0] == "runs" {
+		return prefix + "/runs", nil
+	}
+	if len(tail) == 3 && tail[0] == "runs" && validReadIdentity(tail[1]) && tail[2] == "logs" {
+		return prefix + "/runs/" + url.PathEscape(tail[1]) + "/logs", nil
+	}
+	return "", model.Err("NOT_FOUND", "Dashboard read endpoint not found")
 }
 
 // namedReadPath maps only deployment/operation details and their bounded diagnostic endpoints.
@@ -74,7 +102,7 @@ func namedReadPath(r *http.Request, parts []string) (string, error) {
 			return "/v1/logs?" + url.Values{"operationId": {parts[2]}}.Encode(), nil
 		}
 	}
-	return domainDetailRoute(parts)
+	return domainDetailRoute(r, parts)
 }
 
 // validReadIdentity prevents encoded separators, traversal and ambiguous path interpretation.

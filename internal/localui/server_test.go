@@ -222,3 +222,29 @@ func TestExpiredUISessionReturnsStructuredError(t *testing.T) {
 		t.Fatal("invalid expired-session response")
 	}
 }
+
+// TestLocalUIDomainAndHostProposalsUseApprovals verifies domain and server enrollment use retained approvals.
+func TestLocalUIDomainAndHostProposalsUseApprovals(t *testing.T) {
+	s, remote := testUIServer(t)
+	// Reject malformed domains and host pins before contacting the controller.
+	if w := uiCall(s, "POST", "/api/settings/domains", `{"domain":"bad domain"}`, s.token, s.origin); w.Code == 200 {
+		t.Fatal("invalid domain accepted")
+	}
+	if w := uiCall(s, "POST", "/api/hosts/enroll", `{"name":"worker-1","url":"http://insecure.example","fingerprint":"bad"}`, s.token, s.origin); w.Code == 200 {
+		t.Fatal("invalid host enrollment accepted")
+	}
+	if len(remote.paths) != 0 {
+		t.Fatalf("invalid proposals reached controller: %v", remote.paths)
+	}
+	// Valid domain proposal routes strictly through /v1/approvals.
+	w := uiCall(s, "POST", "/api/settings/domains", `{"domain":"Apps.Example.COM"}`, s.token, s.origin)
+	if w.Code != 200 || remote.intent["path"] != "/v1/domains" || remote.intent["body"].(map[string]any)["domain"] != "apps.example.com" {
+		t.Fatalf("domain proposal failed: %d %s %#v", w.Code, w.Body.String(), remote.intent)
+	}
+	// Valid host enrollment proposal routes strictly through /v1/approvals.
+	pin := "sha256:" + strings.Repeat("a", 64)
+	w = uiCall(s, "POST", "/api/hosts/enroll", `{"name":"worker-1","url":"https://worker-1.example.com:8443","fingerprint":"`+pin+`"}`, s.token, s.origin)
+	if w.Code != 200 || remote.intent["path"] != "/v1/hosts" || remote.intent["body"].(map[string]any)["name"] != "worker-1" {
+		t.Fatalf("host proposal failed: %d %s %#v", w.Code, w.Body.String(), remote.intent)
+	}
+}

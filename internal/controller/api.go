@@ -84,6 +84,7 @@ func (c *Controller) dispatchResponse(r *http.Request, local bool) ([]byte, erro
 	if err == nil && r.Method != http.MethodGet && r.Method != http.MethodHead {
 		err = c.store.Save(c.state)
 		c.signalJobChange()
+		c.observations.notify()
 	}
 	// Errors carry no state references and are serialized after releasing the lock.
 	if err != nil {

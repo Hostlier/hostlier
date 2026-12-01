@@ -1,5 +1,6 @@
 import {element,routeLink} from './primitives.js';
 import {text,Button,EmptyState} from './components.js';
+import {flattenAttributes,formatIdentity,shortHash} from './format.js';
 
 const hour=3600000, retention=30*24*hour;
 const localInput=value=>{const d=new Date(value);return new Date(value-d.getTimezoneOffset()*60000).toISOString().slice(0,16);};
@@ -86,10 +87,17 @@ export class HistoryView {
    const row=element('details','history-entry');row.dataset.id=id;row.recordSignature=signature;row.open=previous?.open||false;
    const summary=element('summary');const stamp=record.timestamp||record.observedAt;const message=this.kind==='activity'?record.message:bodyText(record);
    summary.append(element('time','history-time',new Date(stamp).toLocaleString()),element('span','history-level',severity(record)),element('span','history-message',message));row.append(summary);
-   const detail=element('div','history-entry-detail');if(!this.app)detail.append(element('p','muted',record.application||record.identity?.application||'Controller'));
+   const detail=element('div','history-entry-detail');
+   const sourceLabel=record.application?record.application:record.identity?formatIdentity(record.identity,{omitApp:!!this.app}):'Controller';
+   if(!this.app||record.identity?.component){const metaRow=element('div','history-detail-meta');metaRow.append(element('span','muted',sourceLabel));if(record.identity?.instance){const podChip=element('span','hash-chip','pod '+shortHash(record.identity.instance));podChip.title=record.identity.instance;metaRow.append(podChip);}detail.append(metaRow);}
    detail.append(element('pre','code-block',message));if(record.actor)detail.append(element('p','muted','Requested by '+record.actor));
    if(record.operationId)detail.append(routeLink('View operation →','/operations/'+encodeURIComponent(record.operationId)+(this.app?'?app='+encodeURIComponent(this.app):'')));
-   if(record.attributes&&Object.keys(record.attributes).length)detail.append(element('pre','code-block',JSON.stringify(record.attributes,null,2)));
+   if(record.attributes&&Object.keys(record.attributes).length){
+    const flat=flattenAttributes(record.attributes);
+    const chips=element('div','series-attrs');
+    for(const [k,v] of Object.entries(flat)){if(k==='log.file.path')continue;chips.append(element('span','attr-chip',`${k}: ${v}`));}
+    if(chips.children.length)detail.append(chips);
+   }
    row.append(detail);if(previous){if(cursor===previous)cursor=previous.nextElementSibling;previous.remove();}this.list.insertBefore(row,cursor);
   }
   for(const [id,node]of existing)if(!retained.has(id))node.remove();

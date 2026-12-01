@@ -1,4 +1,5 @@
 // Shared DOM components. User and controller values are always assigned as text.
+import {shortHash, looksLikeHash} from './format.js';
 export const text = (node, value) => { const next=String(value??'—');if(node.textContent!==next)node.textContent=next; };
 export const bytes = value => value == null ? '—' : value >= 1073741824 ? `${(value / 1073741824).toFixed(2)} GiB` : `${(value / 1048576).toFixed(0)} MiB`;
 
@@ -172,7 +173,8 @@ function operationRow() {
       node.href='/operations/'+encodeURIComponent(op.id);
       text(title, op.name);
       text(kind, op.kind);
-      text(id, op.id);
+      text(id, looksLikeHash(op.id) ? shortHash(op.id) : op.id);
+      id.title = op.id || '';
       status.update(op.status, ['succeeded', 'running', 'completed'].includes(op.status) ? 'active' : ['failed', 'interrupted'].includes(op.status) ? 'attention' : 'default');
     },
   };
