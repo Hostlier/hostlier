@@ -48,13 +48,13 @@ func (r *supervisedFixture) EnsureCollector(_ context.Context, value model.Colle
 }
 
 // managedFixture provides real persistent state and harmless synthetic OCI image assets.
-func managedFixture(t *testing.T) (*Controller, *supervisedFixture, *time.Time) {
+func managedFixture(t *testing.T) (*Controller, *supervisedFixture, *testClock) {
 	t.Helper()
 	root := t.TempDir()
-	now := time.Date(2026, 10, 29, 18, 0, 0, 0, time.UTC)
+	clock := newTestClock(time.Date(2026, 10, 29, 18, 0, 0, 0, time.UTC))
 	runtime := &supervisedFixture{}
 	// Require the fixture result before continuing the authority or lifecycle check.
-	c := newTestController(t, root, runtime, func() time.Time { return now })
+	c := newTestController(t, root, runtime, clock.Now)
 	c.opts.ManagedCollector = true
 	binary := filepath.Join(t.TempDir(), "binary")
 	// Require the fixture result before continuing the authority or lifecycle check.
@@ -67,18 +67,18 @@ func managedFixture(t *testing.T) (*Controller, *supervisedFixture, *time.Time) 
 	}
 	// Require the fixture result before continuing the authority or lifecycle check.
 	t.Cleanup(func() { c.Close(context.Background()) })
-	return c, runtime, &now
+	return c, runtime, clock
 }
 
 // TestManagedCollectorRotation retains working authority until healthy replacement and retries pending credentials.
 func TestManagedCollectorRotation(t *testing.T) {
-	c, runtime, now := managedFixture(t)
+	c, runtime, clock := managedFixture(t)
 	// Require the fixture result before continuing the authority or lifecycle check.
 	if err := c.reconcileManagedCollector(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	first := runtime.attempts[0].Token
-	*now = now.Add(28 * 24 * time.Hour)
+	clock.Add(28 * 24 * time.Hour)
 	runtime.failure = true
 	err := c.reconcileManagedCollector(context.Background())
 	c.recordManagedCollector(err)

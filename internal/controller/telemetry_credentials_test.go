@@ -72,13 +72,13 @@ func verifyTelemetryCredentialIsolation(t *testing.T, c *Controller, token strin
 
 // TestTelemetryCredentialExpiry verifies the fixed lifetime and runtime binding.
 func TestTelemetryCredentialExpiry(t *testing.T) {
-	now := time.Now()
-	c := newTestController(t, t.TempDir(), &recordingRuntime{}, func() time.Time { return now }) // Advance only the credential clock.
+	clock := newTestClock(time.Now())
+	c := newTestController(t, t.TempDir(), &recordingRuntime{}, clock.Now) // Advance only the credential clock.
 	defer c.Close(context.Background())
 	_, created := call(t, c, true, "POST", "/v1/telemetry/collectors", map[string]any{"name": "expiry"}, "")
 	request := httptest.NewRequest("POST", "/v1/telemetry/otlp/metrics", nil)
 	request.Header.Set("Authorization", "Bearer "+created["token"].(string))
-	now = now.Add(31 * 24 * time.Hour)
+	clock.Add(31 * 24 * time.Hour)
 	// Crossing the fixed lifetime removes authority without an explicit revocation call.
 	if _, err := c.telemetryAuthority(request); err == nil {
 		t.Fatal("expired token accepted")
@@ -119,14 +119,14 @@ func TestTelemetryCredentialsRotateBeyondCapacity(t *testing.T) {
 // verifyTelemetryRotation rotates more than the active credential limit through the actual API.
 func verifyTelemetryRotation(t *testing.T, mode string) {
 	t.Helper()
-	now := time.Now()
-	c := newTestController(t, t.TempDir(), &recordingRuntime{}, func() time.Time { return now }) // Inject deterministic credential expiry.
+	clock := newTestClock(time.Now())
+	c := newTestController(t, t.TempDir(), &recordingRuntime{}, clock.Now) // Inject deterministic credential expiry.
 	defer c.Close(context.Background())
 	previous, token := "", ""
 	// Seventy issuances exceed the 64-credential limit without growing live authority.
 	for i := 0; i < 70; i++ {
 		if mode == "expired" { // Expiration advances before each replacement is requested.
-			now = now.Add(31 * 24 * time.Hour)
+			clock.Add(31 * 24 * time.Hour)
 		} else if previous != "" { // Revocation applies to the previous token only.
 			status, _ := call(t, c, true, "POST", "/v1/telemetry/collectors/"+previous+"/revoke", map[string]any{}, "")
 			if status != 200 { // A failed revocation must not be mistaken for successful rotation.

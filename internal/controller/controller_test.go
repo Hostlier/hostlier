@@ -78,6 +78,38 @@ func (r *recordingRuntime) Doctor(context.Context) (any, error) {
 	return map[string]bool{"ok": true}, nil
 }
 
+// testClock provides a race-free controllable clock for controller tests with background schedulers.
+type testClock struct {
+	mu  sync.RWMutex
+	now time.Time
+}
+
+// newTestClock creates a synchronized test clock initialized to start.
+func newTestClock(start time.Time) *testClock {
+	return &testClock{now: start}
+}
+
+// Now returns the current test clock value safely across goroutines.
+func (c *testClock) Now() time.Time {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.now
+}
+
+// Add advances the test clock by d.
+func (c *testClock) Add(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+}
+
+// AddDate advances the test clock by the given years, months, and days.
+func (c *testClock) AddDate(years, months, days int) {
+	c.mu.Lock()
+	c.now = c.now.AddDate(years, months, days)
+	c.mu.Unlock()
+}
+
 // newTestController supports new test controller in the integration fixture.
 func newTestController(t *testing.T, dir string, r model.Runtime, now func() time.Time) *Controller {
 	t.Helper()
@@ -169,10 +201,10 @@ func closeController(t *testing.T, c *Controller) {
 // TestPairingBothDirectionsRevocationExpiryAndRestart verifies pairing both directions revocation expiry and restart.
 func TestPairingBothDirectionsRevocationExpiryAndRestart(t *testing.T) {
 	dir := t.TempDir()
-	now := time.Now()
+	clock := newTestClock(time.Now())
 	r := &recordingRuntime{}
 	// Use the test clock to exercise durable enrollment expiry.
-	c := newTestController(t, dir, r, func() time.Time { return now })
+	c := newTestController(t, dir, r, clock.Now)
 	status, _ := call(t, c, false, "GET", "/v1/status", nil, "")
 	// Require the expected HTTP status for this request.
 	if status != 401 {
@@ -192,7 +224,7 @@ func TestPairingBothDirectionsRevocationExpiryAndRestart(t *testing.T) {
 	}
 	closeController(t, c)
 	// Preserve the same test clock across controller restart.
-	c = newTestController(t, dir, r, func() time.Time { return now })
+	c = newTestController(t, dir, r, clock.Now)
 	defer closeController(t, c)
 	status, _ = call(t, c, false, "POST", "/v1/pairing/redeem", map[string]any{"name": "replay", "token": issued["token"]}, "")
 	// Require the expected HTTP status for this request.
@@ -207,7 +239,7 @@ func TestPairingBothDirectionsRevocationExpiryAndRestart(t *testing.T) {
 		t.Fatal(status)
 	}
 	_, late := call(t, c, true, "POST", "/v1/pairing/tokens", map[string]any{"name": "late"}, "")
-	now = now.Add(time.Hour)
+	clock.Add(time.Hour)
 	status, _ = call(t, c, false, "POST", "/v1/pairing/redeem", map[string]any{"name": "late", "token": late["token"]}, "")
 	// Require the expected HTTP status for this request.
 	if status != 403 {

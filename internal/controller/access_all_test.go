@@ -118,9 +118,9 @@ func TestAllAccessRevocationStopsPendingExecution(t *testing.T) {
 
 // TestAllAccessHasNoLifetimeOrUseCeiling distinguishes unlimited grants from invalid legacy grants.
 func TestAllAccessHasNoLifetimeOrUseCeiling(t *testing.T) {
-	now := time.Now()
+	clock := newTestClock(time.Now())
 	// A controlled clock avoids waiting for real credential expiry.
-	c := newTestController(t, t.TempDir(), &recordingRuntime{}, func() time.Time { return now })
+	c := newTestController(t, t.TempDir(), &recordingRuntime{}, clock.Now)
 	defer closeController(t, c)
 	_, actor, id := pairedScopeFixture(t, c, deploymentScope{})
 	// Grant mutations and checks share the persistence writer's state lock.
@@ -128,7 +128,7 @@ func TestAllAccessHasNoLifetimeOrUseCeiling(t *testing.T) {
 	defer c.mu.Unlock()
 	g := c.state.Authorizations[id]
 	g.Uses = 1000000
-	now = now.AddDate(20, 0, 0)
+	clock.AddDate(20, 0, 0)
 	// Unlimited authority remains usable long after bounded windows have expired.
 	if !c.authorizationLive(g) || !c.hasLiveAuthorization(actor) {
 		t.Fatal("all-access credential expired or exhausted")
