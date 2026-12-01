@@ -90,7 +90,7 @@ When testing connected operations, assert the fake transport received the expect
 
 ## Optional UI and framework limits
 
-A UI build uses `ui: { entry: "ui.tsx", title: "Your app" }` in `minion.json`; omit `ui` for headless use. Config entry/output paths are relative to that file. The generated shell already loads the browser JavaScript and CSS. Use a root hostname: the current artifact generator does not implement arbitrary SPA deep-link routing, path-prefix hosting or custom route ports.
+A UI build uses `ui: { entry: "ui.tsx", title: "Your app" }` in `minion.json`; omit `ui` for headless use. Config entry/output paths are relative to that file. The generated shell loads the browser JavaScript and CSS and injects `<meta name="minion-base-path">` when deployed under a path prefix (for example `apps.example.com/crm`), so `createActionClient` and `createStreamClient` automatically target `<basePath>/api/actions/<name>`. Arbitrary client-side SPA deep-link routing and custom route ports are not generated automatically.
 
 Only the browser-safe client belongs in the UI dependency graph. A normal import of the backend, `@fused/minion/grpc`, Node APIs or the Minion server fails the browser build. A type-only app import keeps input and output inference without shipping server code.
 

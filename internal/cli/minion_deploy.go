@@ -104,6 +104,11 @@ func (s *session) readMinionProject(d *minionDeployment) (model.Project, error) 
 				p.Env = map[string]string{}
 			}
 			p.Env["MINION_ORIGIN"] = d.project.Env["MINION_ORIGIN"]
+			if d.project.Env["MINION_BASE_PATH"] != "" {
+				p.Env["MINION_BASE_PATH"] = d.project.Env["MINION_BASE_PATH"]
+			} else {
+				delete(p.Env, "MINION_BASE_PATH")
+			}
 		}
 	}
 	return p, err

@@ -308,12 +308,12 @@ func (s *session) resolvePackageRoute(p *model.Project, originEnv string) error 
 		return err
 	}
 	endpoint.Route = strings.TrimPrefix(parsed.URL, "https://")
-	setPackageEndpoint(p, primary, *endpoint, originEnv, parsed.Hostname)
+	setPackageEndpoint(p, primary, *endpoint, originEnv, parsed.Hostname, parsed.Path)
 	return nil
 }
 
 // setPackageEndpoint updates both endpoint representations and the optional origin binding.
-func setPackageEndpoint(p *model.Project, primary string, endpoint model.Endpoint, originEnv, hostname string) {
+func setPackageEndpoint(p *model.Project, primary string, endpoint model.Endpoint, originEnv, hostname, routePath string) {
 	// Keep named listeners consistent with the primary view.
 	if len(p.Endpoints) > 0 {
 		p.Endpoints[primary] = endpoint
@@ -329,6 +329,13 @@ func setPackageEndpoint(p *model.Project, primary string, endpoint model.Endpoin
 			p.Env = map[string]string{}
 		}
 		p.Env[originEnv] = "https://" + hostname
+		if originEnv == "MINION_ORIGIN" {
+			if routePath != "" && routePath != "/" {
+				p.Env["MINION_BASE_PATH"] = routePath
+			} else {
+				delete(p.Env, "MINION_BASE_PATH")
+			}
+		}
 	}
 }
 

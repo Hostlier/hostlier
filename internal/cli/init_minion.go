@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"hostlier/internal/config"
 	"hostlier/internal/model"
 )
 
@@ -212,41 +213,45 @@ func validateMinionInitField(key, value string) error {
 	return nil
 }
 
-// validateMinionInitRoute accepts only the root HTTPS hostname supported by the Minion compiler.
+// validateMinionInitRoute accepts an HTTPS hostname with an optional normalized path prefix.
 func validateMinionInitRoute(value string) error {
-	// Bare hostnames are the common interactive entry format.
-	if !strings.Contains(value, "://") {
-		value = "https://" + value
+	// Bare hostnames (with optional paths) are the common interactive entry format.
+	raw := value
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
 	}
-	parsed, err := url.Parse(value)
+	parsed, err := url.Parse(raw)
 	// URL parsing failure must not expose the supplied value through the parser error.
-	if err != nil {
-		return fmt.Errorf("Enter a root HTTPS hostname without a port or path")
+	if err != nil || !minionInitHTTPSURL(parsed) || !regexp.MustCompile(`(?i)^[a-z0-9.-]+\.[a-z]{2,}$`).MatchString(parsed.Hostname()) {
+		return fmt.Errorf("Enter an HTTPS hostname with an optional path prefix and no port")
 	}
-	valid := minionInitRootURL(parsed)
-	// Hostnames follow the same contract used by the TypeScript artifact generator.
-	if !valid || !regexp.MustCompile(`(?i)^[a-z0-9.-]+\.[a-z]{2,}$`).MatchString(parsed.Hostname()) {
-		return fmt.Errorf("Enter a root HTTPS hostname without a port or path")
+	if _, err := config.ParseRoute(raw, nil, ""); err != nil {
+		return fmt.Errorf("Enter an HTTPS hostname with an optional path prefix and no port")
 	}
 	return nil
 }
 
-// minionInitRootURL keeps URL structure checks separate from hostname validation.
-func minionInitRootURL(parsed *url.URL) bool {
-	return parsed.Scheme == "https" && parsed.Port() == "" && parsed.User == nil && parsed.RawQuery == "" && parsed.Fragment == "" && (parsed.Path == "" || parsed.Path == "/")
+// minionInitHTTPSURL keeps URL structure checks separate from hostname and path validation.
+func minionInitHTTPSURL(parsed *url.URL) bool {
+	return parsed.Scheme == "https" && parsed.Port() == "" && parsed.User == nil && parsed.RawQuery == "" && parsed.Fragment == ""
 }
 
 // finishMinionInit aligns the source deployment with the saved build settings and describes remaining work.
 func finishMinionInit(app *initApp) error {
 	setup := app.Minion
-	route := setup.value("route")
-	// An optional scheme is normalized for the generated browser-origin setting.
-	if !strings.Contains(route, "://") {
-		route = "https://" + route
+	parsed, err := config.ParseRoute(setup.value("route"), nil, "")
+	if err != nil {
+		return err
 	}
-	parsed, _ := url.Parse(route)
-	app.Project.Endpoint.Route = parsed.Hostname()
-	app.Project.Env = map[string]string{"MINION_ORIGIN": "https://" + parsed.Hostname(), "PORT": fmt.Sprint(app.Project.Endpoint.Port)}
+	app.Project.Endpoint.Route = strings.TrimPrefix(parsed.URL, "https://")
+	env := map[string]string{"MINION_ORIGIN": "https://" + parsed.Hostname, "PORT": fmt.Sprint(app.Project.Endpoint.Port)}
+	if parsed.Path != "/" {
+		env["MINION_BASE_PATH"] = parsed.Path
+		if app.Project.Health != nil && (app.Project.Health.Path == "" || app.Project.Health.Path == "/healthz") {
+			app.Project.Health.Path = parsed.Path + "/healthz"
+		}
+	}
+	app.Project.Env = env
 	app.Notes = append(app.Notes, "From "+app.Directory+", run hostlier deploy. It installs Minion if needed, builds the application, and requests Fused consent when required.")
 	return nil
 }

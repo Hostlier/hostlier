@@ -22,8 +22,7 @@ type DeviceCredential struct {
 
 // EncodeDeviceCredential stores no private material in public profile metadata.
 func EncodeDeviceCredential(token string, key ed25519.PrivateKey) string {
-	data, _ := json.Marshal(DeviceCredential{Token: token, PrivateKey: base64.RawStdEncoding.EncodeToString(key)})
-	return "device-v1:" + base64.RawStdEncoding.EncodeToString(data)
+	return deviceauth.EncodeCredential(token, key)
 }
 
 // decodeDeviceCredential preserves legacy profiles while validating new device-bound credentials.

@@ -42,7 +42,7 @@ First test the app's action with an injected fake transport and verify endpoint/
 
 The transport reconnects after channel loss but does not automatically repeat `Execute`. A failed mutation may already have happened: check its outcome or use the provider's supported idempotency contract before retrying. The action's abort signal is cooperative, not rollback.
 
-Current limits: bounded JSON responses; selected unary `bridge:<alias>` calls and OAuth metadata RPCs are supported. Streaming/binary execution, Engine-hosted Unified App attachments, `fused.db`, worker snapshot/replay, durable webhook receivers and reverse Bridge action serving are separate features. Consult installed package exports if these capabilities change.
+Current limits: bounded JSON responses, streaming provider execution (`streamOperation` / `MinionEngineTransport.executeStream`), durable webhook receivers (`defineWebhook` / `MinionEngineTransport.subscribeWebhooks`), Fused-hosted Unified App attachments (`defineUnifiedApps` / `callUnifiedApp` over Engine's HTTP execution API via `FUSED_ENGINE_URL`), selected unary `bridge:<alias>` calls, and OAuth metadata RPCs are supported. `fused.db`, worker snapshot/replay, and reverse Bridge action serving remain separate features. Consult installed package exports if these capabilities change.
 
 ## Native packaging and consent
 

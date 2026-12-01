@@ -113,3 +113,33 @@ func TestFusedIdentityReview(t *testing.T) {
 		t.Fatal("identity absent from review")
 	}
 }
+
+// TestFusedEngineURLLowering verifies optional HTTP Engine origins are validated and lowered into FUSED_ENGINE_URL.
+func TestFusedEngineURLLowering(t *testing.T) {
+	original := fusedProject()
+	original.Fused.EngineURL = "https://engine.example/"
+	p, err := ValidateProject(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Env["FUSED_ENGINE_URL"] != "https://engine.example" {
+		t.Fatalf("unexpected FUSED_ENGINE_URL: %q", p.Env["FUSED_ENGINE_URL"])
+	}
+	second, err := ValidateProject(p)
+	if err != nil || !reflect.DeepEqual(p, second) {
+		t.Fatal("EngineURL normalization is not stable", err)
+	}
+	for name, badURL := range map[string]string{
+		"plaintext remote": "http://engine.example",
+		"grpc scheme":      "grpcs://engine.example",
+		"with path":        "https://engine.example/v1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := fusedProject()
+			bad.Fused.EngineURL = badURL
+			if _, err := ValidateProject(bad); err == nil {
+				t.Fatalf("accepted invalid engineUrl %q", badURL)
+			}
+		})
+	}
+}

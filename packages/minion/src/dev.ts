@@ -96,7 +96,11 @@ export async function startMinionDev(configFile: string, options: DevOptions = {
       delete env.FUSED_LICENSE_KEY;
       if (config.fused) {
         env.FUSED_ENGINE_GRPC_URL ??= config.fused.grpcUrl;
+        if ('engineUrl' in config.fused && config.fused.engineUrl) env.FUSED_ENGINE_URL ??= config.fused.engineUrl;
         if ('appId' in config.fused) env.FUSED_APP_ID ??= config.fused.appId;
+      }
+      if (config.basePath) {
+        env.MINION_BASE_PATH ??= config.basePath;
       }
       candidate = spawn(process.execPath, [resolve(built.directory, 'server.mjs')], { cwd: built.directory, env, stdio: ['ignore', 'pipe', 'pipe'] });
       candidate.stdout?.on('data', chunk => options.stdout?.write(chunk));

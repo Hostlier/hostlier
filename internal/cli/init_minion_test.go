@@ -168,3 +168,15 @@ func TestMinionInitRejectsMalformedSecrets(t *testing.T) {
 		}
 	}
 }
+
+// TestMinionInitAcceptsPathBasedRoute verifies hostlier init preserves normalized path prefixes and sets MINION_BASE_PATH.
+func TestMinionInitAcceptsPathBasedRoute(t *testing.T) {
+	root := initFixture(t, map[string]string{"minion.json": `{"name":"crm","entry":"app.ts"}`, "app.ts": "export default {};"})
+	if _, err := invoke([]string{"init", "--route", "https://apps.example.com/crm/"}, "", initOptions(t, root)); err != nil {
+		t.Fatal(err)
+	}
+	project := initReadProject(t, filepath.Join(root, ".hostlier"))
+	if project.Endpoint.Route != "apps.example.com/crm" || project.Env["MINION_ORIGIN"] != "https://apps.example.com" || project.Env["MINION_BASE_PATH"] != "/crm" || project.Health.Path != "/crm/healthz" {
+		t.Fatalf("unexpected path-based init project: %+v", project)
+	}
+}

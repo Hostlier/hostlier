@@ -33,7 +33,7 @@ Example `minion.json` (replace deployment values before deploying):
 }
 ```
 
-The service identity, version, operation and domains above are illustrative; select the real Registry contract before building. Select an available concrete Node 24+ release/digest for the target deployment. Paths resolve relative to `minion.json`. Omit `ui` for API-only use. If the application has a separate access secret, add a mapping such as `"secrets": { "APP_ACCESS_TOKEN": "my-minion-app-access" }` and implement the corresponding app authentication adapter.
+The service identity, version, operation and domains above are illustrative; select the real Registry contract before building. `route` accepts either a root HTTPS hostname (`my-minion.example.com`) or a normalized HTTPS path prefix (`apps.example.com/my-minion`, without a custom route port); path routes set `MINION_BASE_PATH` and serve health checks at both `/healthz` and `<basePath>/healthz`. Select an available concrete Node 24+ release/digest for the target deployment. Paths resolve relative to `minion.json`. Omit `ui` for API-only use. If the application has a separate access secret, add a mapping such as `"secrets": { "APP_ACCESS_TOKEN": "my-minion-app-access" }` and use a built-in auth preset (`bearerTokenAuth`, `basicAuth`, `cookieSessionAuth`, `combineAuth`) or a custom `authenticate` adapter.
 
 ```sh
 hostlier minion prepare minion.json

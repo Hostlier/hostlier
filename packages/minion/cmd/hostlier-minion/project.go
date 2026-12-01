@@ -188,7 +188,7 @@ func primary(p model.Project) *model.Endpoint {
 	return p.Endpoint
 }
 
-// setOrigin restricts Minion to same-origin HTTP actions and a root HTTPS route.
+// setOrigin binds Minion to its explicit HTTPS origin and optional mounted path prefix.
 func setOrigin(p *model.Project) error {
 	e := primary(*p)
 	// A runtime port must come from an actual deployment endpoint.
@@ -200,16 +200,20 @@ func setOrigin(p *model.Project) error {
 		p.Env = map[string]string{}
 	}
 	p.Env["PORT"] = strconv.Itoa(e.Port)
-	// Hostlier may prompt for the hostname after planning.
+	// Hostlier may prompt for the route after planning.
 	if e.Route == "" {
 		return nil
 	}
 	route, err := config.ParseRoute(e.Route, nil, "")
-	// Minion serves actions from the origin root, so path routes are unsupported.
-	if err != nil || route.Path != "/" {
-		return errors.New("Minion requires a root HTTPS hostname")
+	if err != nil {
+		return errors.New("Minion requires a valid HTTPS route")
 	}
 	p.Env["MINION_ORIGIN"] = "https://" + route.Hostname
+	if route.Path != "/" {
+		p.Env["MINION_BASE_PATH"] = route.Path
+	} else {
+		delete(p.Env, "MINION_BASE_PATH")
+	}
 	return nil
 }
 

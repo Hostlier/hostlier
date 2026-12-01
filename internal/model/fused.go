@@ -4,6 +4,7 @@ package model
 // Provider credentials and Engine management credentials are never part of this declaration.
 type FusedConnection struct {
 	GRPCURL     string `json:"grpcUrl" yaml:"grpcUrl"`
+	EngineURL   string `json:"engineUrl,omitempty" yaml:"engineUrl,omitempty"`
 	AppID       string `json:"appId" yaml:"appId"`
 	TokenSecret string `json:"tokenSecret" yaml:"tokenSecret"`
 }

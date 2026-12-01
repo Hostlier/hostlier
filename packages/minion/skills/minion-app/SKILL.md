@@ -16,7 +16,7 @@ Locate `@fused/minion` in the app dependencies or `packages/minion` in a Hostlie
 Read [authoring.md](references/authoring.md) for the concrete action and JSX pattern. Choose action names, input/output schemas and UI states for the actual task, then implement them together.
 
 - Export `buildMinion({ actions, authenticate? })` as the backend's default export. Declare individual actions with `defineAction` and `zod/mini` schemas.
-- Actions require authentication by default. Supply an adapter that verifies the application's session and returns a principal or `null`. Use `access: 'public'` only for deliberately anonymous capabilities; read-only behavior alone does not make sensitive data public.
+- Actions require authentication by default. Use the built-in auth presets (`bearerTokenAuth`, `basicAuth`, `cookieSessionAuth`, `combineAuth`) from `@fused/minion` / `@fused/minion/auth` or supply a custom `authenticate` adapter that returns a principal or `null`. HTTP actions receive `setCookie` to manage signed session cookies via `cookieSessionAuth`. Use `access: 'public'` only for deliberately anonymous capabilities; read-only behavior alone does not make sensitive data public.
 - Add `authorize(user, input)` for app-level ownership or permission checks. Identity cannot be trusted merely because it appeared in an input field or request header.
 - The UI imports `createActionClient` from `@fused/minion/client`, plus a **type-only** backend import. Render with `createRoot` into `#app`. CSS imports and React's automatic JSX transform are supported.
 - Keep provider calls and Engine credentials on the server. Browser action requests use same-origin cookies; a headers callback can carry a separate application session token, never the Fused execution token.
@@ -40,4 +40,4 @@ For a UI, build the browser bundle and exercise its real action flow when a brow
 
 The generated build refuses an existing output directory; choose a new build identifier instead of deleting another build blindly. A local build does not publish a Fused app, connect accounts or deploy anything.
 
-Report the working entry points, checks performed, and any missing runtime identity or credentials that prevent live verification. Do not claim Engine database APIs, worker replay, durable webhooks or reverse Bridge hosting: these are not provided by this Minion runtime.
+Report the working entry points, checks performed, and any missing runtime identity or credentials that prevent live verification. Do not claim Engine database APIs (`fused.db`), worker replay, or reverse Bridge hosting: these are not provided by this Minion runtime.

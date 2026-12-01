@@ -35,6 +35,10 @@ func normalizeFusedConnection(p model.Project) (model.Project, error) {
 		p.Secrets = map[string]string{}
 	}
 	expected := map[string]string{"FUSED_ENGINE_GRPC_URL": strings.TrimRight(p.Fused.GRPCURL, "/"), "FUSED_APP_ID": p.Fused.AppID}
+	// Expose Engine's HTTP origin when configured (e.g. for Fused-hosted Unified App attachments).
+	if p.Fused.EngineURL != "" {
+		expected["FUSED_ENGINE_URL"] = strings.TrimRight(p.Fused.EngineURL, "/")
+	}
 	// Each generated variable must have one unambiguous producer.
 	for name, value := range expected {
 		// Already-normalized revisions are valid, but authored conflicts cannot be silently overwritten.
@@ -64,7 +68,21 @@ func validateFusedConnection(f model.FusedConnection) error {
 	if !fusedTransport(u) {
 		return invalid("Fused gRPC requires TLS except for loopback development")
 	}
-	return validateFusedPort(u.Port())
+	if err := validateFusedPort(u.Port()); err != nil {
+		return err
+	}
+	if f.EngineURL != "" {
+		eu, err := url.Parse(f.EngineURL)
+		if err != nil || !fusedOrigin(eu) {
+			return invalid("Fused requires an HTTP(S) Engine origin without credentials or paths")
+		}
+		ip := net.ParseIP(eu.Hostname())
+		if eu.Scheme != "https" && !(eu.Scheme == "http" && ip != nil && ip.IsLoopback()) {
+			return invalid("Fused Engine HTTP requires TLS except for loopback development")
+		}
+		return validateFusedPort(eu.Port())
+	}
+	return nil
 }
 
 // fusedOrigin admits only a single endpoint authority with an optional root slash.

@@ -29,7 +29,7 @@ sharing the app; it contains code, not credentials.
 
 ```ts
 import * as z from 'zod/mini';
-import { buildMinion, defineAction } from '@fused/minion';
+import { buildMinion, defineAction, services } from '@fused/minion';
 
 export default buildMinion({
   authenticate: request => sessions.authenticate(request), // Your app's own session check.
@@ -47,7 +47,10 @@ export default buildMinion({
 ```
 
 - Actions require authentication by default. `authenticate` returns
-  `{ id, userRef?, serviceUserRefs? }` or `null`. Use `access: 'public'` only for deliberately
+  `{ id, userRef?, serviceUserRefs? }` or `null`. Optional built-in auth presets (`bearerTokenAuth`,
+  `basicAuth`, `cookieSessionAuth`, `combineAuth`) are exported from `@fused/minion` and
+  `@fused/minion/auth`; HTTP actions can call `setCookie` (or `sessions.setSession`/`clearSession`)
+  to manage signed `HttpOnly` session cookies. Use `access: 'public'` only for deliberately
   anonymous actions, and `authorize(user, input)` for ownership checks.
 - `signal` cancellation is cooperative; it cannot undo a completed provider call.
 
@@ -82,30 +85,40 @@ and `build` default to `minion.json` and accept either a positional config path 
 
 ## Connect Fused for integration calls
 
-### Declare the operations
+### Select native service operations
 
-Declare each integration call with `defineServices` / `defineOperation`, using the exact
-`endpoint_name` and schemas of an already published Engine SDK/API app version:
+Prefer native generated service bindings over handwritten operation schemas. Declare the real
+service identity, pinned provider version, and exact operation list once in `minion.json` under
+`fused.services`:
 
-```ts
-import { defineOperation, defineServices } from '@fused/minion';
-
-const services = defineServices({
-  crm: {
-    createCustomer: defineOperation({
-      endpoint: 'EXACT_PUBLISHED_ENDPOINT',
-      input: z.object({ name: z.string() }),
-      output: z.object({ id: z.string() }),
-    }),
-  },
-});
+```json
+{
+  "fused": {
+    "engineUrl": "https://engine.example.com",
+    "grpcUrl": "https://grpc.example.com",
+    "version": "1.0.0",
+    "tokenSecret": "customers-engine-token-v1",
+    "services": {
+      "crm": { "service": "@example/crm", "version": "2026-01-01", "operations": ["createCustomer"] }
+    }
+  }
+}
 ```
 
-Call them only inside an action. Options include `selector` (`resourceId`, `endUserRef`,
-`authType`, `authName`), `idempotencyKey` and `{ maxPages }` where the operation paginates.
-Local declarations only validate and type calls. They do not register services, publish
-capabilities or widen permissions; Engine enforces the selected app version's scope on every
-call, and a new selection needs a new app version. Never guess endpoint names.
+Run `hostlier minion prepare` (or `hostlier minion build`) with `FUSED_API_KEY` in the build
+environment to read the selected contracts and generate `.minion/services.d.ts` and
+`.minion/fused-contract.json`. Application code imports only `services` from `@fused/minion`
+(never generated files) and calls `services.<alias>.<operation>(input, options)` inside an active
+action. Supported options include `selector` (`resourceId`, `endUserRef`, `authType`, `authName`),
+`bucketId` (among approved buckets), `idempotencyKey`, and `{ maxPages }` where the operation
+paginates. Build emits `fused-access.json` and `hostlier-pending.json`; run
+`hostlier fused provision NAME --file .../hostlier-pending.json` to complete owner consent and
+export `.hostlier`.
+
+The older `defineServices` / `defineOperation` helpers and explicit `appId` builds remain available
+as a compatibility path for existing apps. Engine enforces the immutable app version's approved
+scope on every call, and a wider selection needs a new version and consent. Never guess endpoint
+names.
 
 ### Keep three credentials separate
 
@@ -113,7 +126,8 @@ call, and a new selection needs a new app version. Never guess endpoint names.
 2. **Engine execution token**: authenticates the backend's calls to Engine. It is a Hostlier
    secret, not an Engine management key or Bridge installation credential.
 3. **Provider connection**: stays in Fused's credential bucket. Route users with
-   session-derived `userRef` / `serviceUserRefs` (keys match your `defineServices` keys).
+   session-derived `userRef` / `serviceUserRefs` (keys match your `fused.services` aliases, or
+   legacy `defineServices` keys).
 
 ### Bind the app on Hostlier
 
@@ -163,9 +177,16 @@ extra operations just to get past a missing capability; report the gap. See
 - The transport reconnects after a lost channel but never resends `Execute`. A failed mutation
   may already have happened: check the outcome or use the provider's idempotency support before
   retrying.
-- Supported: bounded JSON responses, unary `bridge:<alias>` calls and OAuth connection metadata.
-  Not supported: streaming or binary results, `fused.db`, worker replay, durable webhooks,
-  reverse Bridge serving and Engine-hosted Unified App attachments.
+- Supported: bounded JSON responses, streaming provider responses and SSE actions
+  (`defineStreamAction`, `streamOperation`, `createStreamClient`), durable webhook receivers
+  (`defineWebhook`, `buildMinion({ webhooks })` over Engine's `SubscribeWebhooks` gRPC stream),
+  Fused-hosted Unified App attachments (`defineUnifiedApps` / `callUnifiedApp` over Engine's HTTP
+  execution API when `fused.engineUrl` / `FUSED_ENGINE_URL` is configured), unary `bridge:<alias>`
+  calls, and OAuth connection metadata.
+  Not supported: `fused.db`, Engine-worker snapshot/replay, and reverse Bridge action serving.
+- Routing: Minion supports both root HTTPS hostnames (`customers.example.com`) and normalized HTTPS
+  path prefixes (`apps.example.com/customers`), setting `MINION_BASE_PATH`, prefixing UI assets and
+  `<meta name="minion-base-path">`, and serving health on both `/healthz` and `<basePath>/healthz`.
 
 ## Build and deploy
 

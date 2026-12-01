@@ -167,3 +167,33 @@ func TestMinionPackageOnlyProject(t *testing.T) {
 		t.Fatal("missing source entry was accepted")
 	}
 }
+
+// TestMinionPathBasedRoute verifies both init and plan accept normalized HTTPS path prefixes.
+func TestMinionPathBasedRoute(t *testing.T) {
+	t.Chdir(t.TempDir())
+	initRes, err := initProject(packagekit.InitRequest{Version: 1, DefaultName: "crm", Route: "https://apps.example.com/crm/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var initProj model.Project
+	if err := json.Unmarshal(initRes.Project, &initProj); err != nil {
+		t.Fatal(err)
+	}
+	if initProj.Endpoint.Route != "apps.example.com/crm" || initProj.Env["MINION_ORIGIN"] != "https://apps.example.com" || initProj.Env["MINION_BASE_PATH"] != "/crm" || initProj.Health.Path != "/crm/healthz" {
+		t.Fatalf("unexpected init path route project: %+v", initProj)
+	}
+
+	root := t.TempDir()
+	fixture(t, filepath.Join(root, "minion.json"), `{"name":"crm","route":"apps.example.com/tools/crm"}`)
+	planRes, err := plan(packagekit.ProjectPlanRequest{Version: 1, Architecture: "amd64", ProjectDir: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var planned model.Project
+	if err := json.Unmarshal(planRes.Project, &planned); err != nil {
+		t.Fatal(err)
+	}
+	if planned.Env["MINION_ORIGIN"] != "https://apps.example.com" || planned.Env["MINION_BASE_PATH"] != "/tools/crm" {
+		t.Fatalf("unexpected planned path route env: %+v", planned.Env)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"hostlier/internal/config"
 	"hostlier/internal/model"
@@ -87,17 +88,21 @@ func prepare(req packagekit.InitRequest) (packagekit.InitResponse, error) {
 	req.Port = cmp.Or(req.Port, 8080)
 	app.Route = cmp.Or(req.Route, app.Route)
 	env := map[string]string{"PORT": strconv.Itoa(req.Port)}
-	// Leave hostname selection to deploy when it was omitted at init.
+	healthPath := "/healthz"
+	// Leave route selection to deploy when it was omitted at init.
 	if app.Route != "" {
 		route, err := config.ParseRoute(app.Route, nil, "")
-		// The UI and action client share a root HTTPS origin.
-		if err != nil || route.Path != "/" {
-			return result, errors.New("Use a root HTTPS deployment hostname")
+		if err != nil {
+			return result, errors.New("Use an HTTPS deployment hostname with an optional path prefix")
 		}
-		app.Route = route.Hostname
+		app.Route = strings.TrimPrefix(route.URL, "https://")
 		env["MINION_ORIGIN"] = "https://" + route.Hostname
+		if route.Path != "/" {
+			env["MINION_BASE_PATH"] = route.Path
+			healthPath = route.Path + "/healthz"
+		}
 	}
-	project := model.Project{Version: 2, Name: app.Name, Source: &model.Source{Container: &model.ContainerSource{Context: filepath.Join(app.Outdir, "artifact"), Architecture: app.Architecture}}, Endpoint: &model.Endpoint{Exposure: "public", Port: req.Port, Route: app.Route}, Health: &model.Health{Path: "/healthz", TimeoutSeconds: 30}, Env: env, Fused: app.Fused, Secrets: app.Secrets}
+	project := model.Project{Version: 2, Name: app.Name, Source: &model.Source{Container: &model.ContainerSource{Context: filepath.Join(app.Outdir, "artifact"), Architecture: app.Architecture}}, Endpoint: &model.Endpoint{Exposure: "public", Port: req.Port, Route: app.Route}, Health: &model.Health{Path: healthPath, TimeoutSeconds: 30}, Env: env, Fused: app.Fused, Secrets: app.Secrets}
 	result.Project, err = json.Marshal(project)
 	// Return a project only when its entire configuration can be encoded.
 	if err != nil {

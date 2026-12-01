@@ -6,7 +6,7 @@ import (
 	"encoding/base64"
 	"net/http"
 
-	"hostlier/internal/client"
+	"hostlier/internal/deviceauth"
 	"hostlier/internal/model"
 )
 
@@ -140,7 +140,7 @@ func (c *Controller) createAccessToken(r *http.Request, actor string) (any, erro
 		"name":          input.Name,
 		"type":          clientType,
 		"controllerUrl": c.publicOrigin(),
-		"credential":    client.EncodeDeviceCredential(rawToken, private),
+		"credential":    deviceauth.EncodeCredential(rawToken, private),
 		"access":        grant.Scope,
 		"preset":        grant.Preset,
 		"actions":       grant.Actions,
