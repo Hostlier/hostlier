@@ -31,8 +31,23 @@ func (c *Controller) initializeSwarms() error {
 			return model.Err("INCOMPATIBLE_STATE", "Invalid swarm application membership")
 		}
 	}
+	if err := c.validateSwarmSecrets(); err != nil {
+		return err
+	}
 	c.state.SwarmVersion = 1
 	return c.store.Save(c.state)
+}
+
+// validateSwarmSecrets ensures every swarm-scoped secret points at a known swarm ID.
+func (c *Controller) validateSwarmSecrets() error {
+	for _, secret := range c.state.Secrets {
+		if secret != nil && secret.SwarmID != "" {
+			if _, ok := c.state.Swarms[secret.SwarmID]; !ok {
+				return model.Err("INCOMPATIBLE_STATE", "Invalid swarm secret membership")
+			}
+		}
+	}
+	return nil
 }
 
 // swarm resolves an exact display name or immutable ID, never an implicit creation.

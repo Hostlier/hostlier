@@ -40,7 +40,7 @@ func RunWithOptions(ctx context.Context, args []string, in io.Reader, out, errOu
 	if s.command == "agent" {
 		return s.controllerProcess()
 	}
-	local := map[string]func() error{"workflow": s.localWorkflow, "minion": s.minionCommand, "sdk": s.sdk, "ui": s.ui, "skills": s.skills, "validate": s.validate, "server": s.server, "disconnect": s.disconnect, "connect": s.connect, "reauth": s.reauth, "init": s.init, "package": s.packages, "controller": s.localController}
+	local := map[string]func() error{"secret": s.localSecret, "workflow": s.localWorkflow, "minion": s.minionCommand, "sdk": s.sdk, "ui": s.ui, "skills": s.skills, "validate": s.validate, "server": s.server, "disconnect": s.disconnect, "connect": s.connect, "reauth": s.reauth, "init": s.init, "package": s.packages, "controller": s.localController}
 	// Run commands whose work is confined to local configuration or enrollment.
 	if handler := local[s.command]; handler != nil {
 		return handler()

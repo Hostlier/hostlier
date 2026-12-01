@@ -389,6 +389,7 @@ func (c *Controller) valid(e *Enrollment) error {
 // references pins available secret revisions for the exact deployment being reviewed.
 func (c *Controller) references(spec model.Project, exact map[string]SecretRef) (map[string]SecretRef, error) {
 	refs := map[string]SecretRef{}
+	swarmID := c.projectSwarmID(spec)
 	// Check every retained secret revision so older credentials remain protected.
 	for env, name := range model.SecretBindings(spec) {
 		secret := c.state.Secrets[name]
@@ -396,8 +397,8 @@ func (c *Controller) references(spec model.Project, exact map[string]SecretRef) 
 		if secret == nil {
 			return nil, model.Err("SECRET_NOT_FOUND", "Referenced secret unavailable")
 		}
-		if secret.Owner != "" && secret.Owner != spec.Name {
-			return nil, model.Err("SECRET_OWNER", "Secret belongs to another application")
+		if err := checkSecretAccess(secret, spec.Name, swarmID); err != nil {
+			return nil, err
 		}
 		rev := secret.Current
 		// Use the pinned rollback revision rather than the current secret revision.
@@ -411,6 +412,27 @@ func (c *Controller) references(spec model.Project, exact map[string]SecretRef) 
 		refs[env] = SecretRef{name, rev}
 	}
 	return refs, nil
+}
+
+// projectSwarmID resolves the target swarm ID for secret access checks during planning.
+func (c *Controller) projectSwarmID(spec model.Project) string {
+	if spec.Swarm != "" {
+		if group, err := c.swarm(spec.Swarm); err == nil {
+			return group.ID
+		}
+	}
+	return c.appSwarmID(spec.Name)
+}
+
+// checkSecretAccess enforces app-owner and swarm boundaries before pinning a secret reference.
+func checkSecretAccess(secret *Secret, appName, swarmID string) error {
+	if secret.Owner != "" && secret.Owner != appName {
+		return model.Err("SECRET_OWNER", "Secret belongs to another application")
+	}
+	if secret.SwarmID != "" && secret.SwarmID != model.SwarmName(swarmID) {
+		return model.Err("SECRET_SWARM", "Secret belongs to another swarm")
+	}
+	return nil
 }
 
 // routeFree rejects routes that overlap active or accepted applications.

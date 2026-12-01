@@ -84,7 +84,7 @@ func (c *Controller) prepareWorkflowStep(ctx context.Context, spec model.Project
 	if err = c.sealManagedContext(&plan, previous, inputs); err != nil {
 		return plan, err
 	}
-	plan.SecretRefs, err = c.references(model.Project{Secrets: step.Secrets}, nil)
+	plan.SecretRefs, err = c.references(model.Project{Name: spec.Name, Swarm: spec.Swarm, Secrets: step.Secrets}, nil)
 	// Pin secret revisions without exposing their contents in the review.
 	if err != nil {
 		return plan, err

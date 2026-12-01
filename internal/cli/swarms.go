@@ -131,12 +131,21 @@ func validateSwarmSelectionFlags(args arguments) error {
 	if len(args.args) == 0 {
 		return model.Err("ARGUMENTS", "--swarm requires a command")
 	}
-	switch args.args[0] {
+	if commandSupportsSwarmFlag(args.args) {
+		return nil
+	}
+	return model.Err("ARGUMENTS", "--swarm is supported by deploy, update, plan, rollback, app list, authorize, pairing code and secret set/import/list")
+}
+
+// commandSupportsSwarmFlag reports whether the parsed command path honors --swarm.
+func commandSupportsSwarmFlag(args []string) bool {
+	switch args[0] {
 	case "deploy", "update", "plan", "rollback", "list", "authorize":
-		return nil
+		return true
+	case "pairing":
+		return len(args) > 1 && args[1] == "code"
+	case "secret":
+		return len(args) > 1 && (args[1] == "set" || args[1] == "import" || args[1] == "list")
 	}
-	if args.args[0] == "pairing" && len(args.args) > 1 && args.args[1] == "code" {
-		return nil
-	}
-	return model.Err("ARGUMENTS", "--swarm is supported by deploy, update, plan, rollback, app list, authorize and pairing code")
+	return false
 }

@@ -5,6 +5,7 @@ type Secret struct {
 	Current   string            `json:"current"`
 	Revisions map[string]string `json:"revisions"`
 	Owner     string            `json:"owner,omitempty"`
+	SwarmID   string            `json:"swarmId,omitempty"`
 }
 
 // SecretRef pins a named secret revision without exposing its value.

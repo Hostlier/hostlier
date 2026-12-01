@@ -3,6 +3,7 @@ package cli
 import (
 	"net/url"
 	"os"
+	"strings"
 
 	"hostlier/internal/client"
 	"hostlier/internal/model"
@@ -95,14 +96,20 @@ func (s *session) clients() error {
 
 // secret validates secret identity and sends encrypted-at-rest revision updates.
 func (s *session) secret() error {
-	var e error
-
+	// Import an entire .env file into encrypted swarm, app, or global secrets.
+	if s.sub == "import" {
+		return s.secretImport()
+	}
 	// List revision metadata without reading secret values.
 	if s.sub == "list" {
 		if s.flags["app"] != "" {
-			return model.Err("ARGUMENTS", "--app is only valid with secret set")
+			return model.Err("ARGUMENTS", "--app is only valid with secret set or secret import")
 		}
-		return s.getPrint("/v1/secrets")
+		path := "/v1/secrets"
+		if swarm := strings.TrimSpace(s.flags["swarm"]); swarm != "" {
+			path += "?swarm=" + url.QueryEscape(swarm)
+		}
+		return s.getPrint(path)
 	}
 	// Reject this path: Secret name required.
 	if s.target == "" {
@@ -110,30 +117,38 @@ func (s *session) secret() error {
 	}
 	// Send explicit deletions through server-side retained-reference checks.
 	if s.sub == "delete" {
-		if s.flags["app"] != "" {
-			return model.Err("ARGUMENTS", "--app is only valid with secret set")
+		if s.flags["app"] != "" || s.flags["swarm"] != "" {
+			return model.Err("ARGUMENTS", "--app and --swarm are only valid with secret set or secret import")
 		}
 		var result any
 		// Require the controller to accept the protected secret operation before reporting success.
-		if e = s.request("DELETE", "/v1/secrets/"+url.PathEscape(s.target), struct{}{}, &result); e != nil {
-			return e
+		if err := s.request("DELETE", "/v1/secrets/"+url.PathEscape(s.target), struct{}{}, &result); err != nil {
+			return err
 		}
 		return s.print(result)
 	}
-	value, e := s.secretValue()
-	// Stop before upload when the selected secret source could not be read.
-	if e != nil {
-		return e
-	}
+	return s.secretSet()
+}
 
+// secretSet uploads one encrypted secret value scoped globally, to one app, or to a swarm.
+func (s *session) secretSet() error {
+	if s.flags["app"] != "" && s.flags["swarm"] != "" {
+		return model.Err("ARGUMENTS", "Use either --app or --swarm with secret set, not both")
+	}
+	value, err := s.secretValue()
+	if err != nil {
+		return err
+	}
 	var metadata secretMetadata
-	// Require the controller to accept the protected secret operation before reporting success.
 	body := map[string]any{"value": value, "requestId": client.RequestID()}
 	if s.flags["app"] != "" {
 		body["owner"] = s.flags["app"]
 	}
-	if e = s.request("PUT", "/v1/secrets/"+url.PathEscape(s.target), body, &metadata); e != nil {
-		return e
+	if s.flags["swarm"] != "" {
+		body["swarm"] = s.flags["swarm"]
+	}
+	if err := s.request("PUT", "/v1/secrets/"+url.PathEscape(s.target), body, &metadata); err != nil {
+		return err
 	}
 	return s.print(metadata)
 }

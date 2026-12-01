@@ -62,6 +62,24 @@ Existing action permissions remain separate: `apps.scale`, `apps.start`, `apps.r
 
 Grants bind the immutable group ID and selected controller identity. Expiry and revocation still apply. Moving an app removes its former group's access to its status, logs, plans, operations and approval receipts, including watches.
 
+## Swarm secrets from `.env` files
+
+Import a `.env` file directly into encrypted Hostlier secrets scoped to a swarm so every app, worker, and cron job in that swarm can reference them (while apps in other swarms are blocked):
+
+```sh
+# Preview derived secret names and bindings offline (never prints secret values)
+hostlier secret import .env.prod --swarm billing --dry-run
+
+# Upload encrypted secrets scoped to the billing swarm
+hostlier secret import .env.prod --swarm billing
+
+# List secrets in a swarm, or set an individual swarm secret
+hostlier secret list --swarm billing
+hostlier secret set billing-extra-key --swarm billing --from-env EXTRA_KEY
+```
+
+By default, importing into `--swarm billing` converts `DATABASE_URL` → `billing-database-url` so different swarms never collide; override the prefix with `--prefix CUSTOM-` (or `--prefix ""`). Empty values are skipped and reported in `skipped`. Reference the imported secrets in `.hostlier`, `hostlier.toml`, or `hostlier.json` using the printed `bindings` (`secret://billing-database-url`).
+
 ## Upgrade and recovery
 
 Backfill is saved before controller workers and listeners start. It preserves existing project specifications and plan fingerprints. Creating the first named swarm writes controller state version 3, which older controllers reject. Deleting all named groups does not remove this downgrade fence.

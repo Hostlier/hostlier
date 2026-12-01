@@ -94,7 +94,7 @@ func (c *Controller) createSwarm(r *http.Request) (any, error) {
 	return group, nil
 }
 
-// deleteSwarm requires an empty group, including retained deleted apps and interrupted work.
+// deleteSwarm requires an empty group, including retained deleted apps, secrets, and interrupted work.
 func (c *Controller) deleteSwarm(r *http.Request, group model.Swarm) (any, error) {
 	if err := emptyBody(r); err != nil {
 		return nil, err
@@ -105,15 +105,8 @@ func (c *Controller) deleteSwarm(r *http.Request, group model.Swarm) (any, error
 	if group.ID == model.DefaultSwarm {
 		return nil, model.Err("SWARM_PERMANENT", "The default swarm cannot be deleted")
 	}
-	for name := range c.state.Applications {
-		if c.appSwarmID(name) == group.ID {
-			return nil, model.Err("SWARM_NOT_EMPTY", "Move or purge all retained applications before deleting the swarm")
-		}
-	}
-	for _, op := range c.state.Operations {
-		if model.SwarmName(op.SwarmID) == group.ID && (op.Status == "queued" || op.Status == "running" || op.Status == "interrupted") {
-			return nil, model.Err("SWARM_BUSY", "Swarm has accepted or interrupted work")
-		}
+	if err := c.swarmDeleteBlockers(group.ID); err != nil {
+		return nil, err
 	}
 	delete(c.state.Swarms, group.ID)
 	c.state.Generation++
@@ -124,6 +117,50 @@ func (c *Controller) deleteSwarm(r *http.Request, group model.Swarm) (any, error
 	}
 	c.log("Swarm deleted: "+group.Name, "", "info")
 	return map[string]bool{"deleted": true}, nil
+}
+
+// swarmDeleteBlockers refuses swarm removal while apps, active work, or secrets remain attached.
+func (c *Controller) swarmDeleteBlockers(swarmID string) error {
+	if c.swarmHasApps(swarmID) {
+		return model.Err("SWARM_NOT_EMPTY", "Move or purge all retained applications before deleting the swarm")
+	}
+	if c.swarmHasActiveWork(swarmID) {
+		return model.Err("SWARM_BUSY", "Swarm has accepted or interrupted work")
+	}
+	if c.swarmHasSecrets(swarmID) {
+		return model.Err("SWARM_NOT_EMPTY", "Delete all swarm secrets before deleting the swarm")
+	}
+	return nil
+}
+
+// swarmHasApps reports whether any retained application belongs to swarmID.
+func (c *Controller) swarmHasApps(swarmID string) bool {
+	for name := range c.state.Applications {
+		if c.appSwarmID(name) == swarmID {
+			return true
+		}
+	}
+	return false
+}
+
+// swarmHasActiveWork reports whether swarmID has queued, running, or interrupted operations.
+func (c *Controller) swarmHasActiveWork(swarmID string) bool {
+	for _, op := range c.state.Operations {
+		if model.SwarmName(op.SwarmID) == swarmID && (op.Status == "queued" || op.Status == "running" || op.Status == "interrupted") {
+			return true
+		}
+	}
+	return false
+}
+
+// swarmHasSecrets reports whether any stored secret is scoped to swarmID.
+func (c *Controller) swarmHasSecrets(swarmID string) bool {
+	for _, secret := range c.state.Secrets {
+		if secret != nil && secret.SwarmID == swarmID {
+			return true
+		}
+	}
+	return false
 }
 
 // moveSwarmApp changes only metadata after both source and destination were reviewed.
