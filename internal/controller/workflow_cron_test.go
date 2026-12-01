@@ -232,3 +232,46 @@ func TestWorkflowBackedStandaloneAndServiceCron(t *testing.T) {
 		t.Fatalf("expected service delete to clean up workflow cron schedule, got %v", err)
 	}
 }
+
+// TestWorkflowCronSchedulerParksWhenIdleAndComputesNextWake verifies the scheduler avoids idle polling and sleeps until the earliest due schedule.
+func TestWorkflowCronSchedulerParksWhenIdleAndComputesNextWake(t *testing.T) {
+	base := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	clock := newTestClock(base)
+	c := newTestController(t, t.TempDir(), &recordingRuntime{}, clock.Now)
+	defer closeController(t, c)
+
+	if wait, armed := c.tickWorkflowCrons(base); armed || wait != 0 {
+		t.Fatalf("expected parked scheduler with no schedules, got wait=%v armed=%v", wait, armed)
+	}
+
+	soon := workflowrun.Schedule{
+		Target:    "soon",
+		App:       "soon",
+		Driver:    "http",
+		Schedule:  "0 * * * *",
+		TimeZone:  "Etc/UTC",
+		NextRunAt: base.Add(15 * time.Second).UnixMilli(),
+	}
+	if err := c.store.SaveWorkflowSchedule(soon); err != nil {
+		t.Fatal(err)
+	}
+	if wait, armed := c.tickWorkflowCrons(base); !armed || wait != 15*time.Second {
+		t.Fatalf("expected 15s wait for upcoming schedule, got wait=%v armed=%v", wait, armed)
+	}
+
+	soon.NextRunAt = base.Add(10 * time.Minute).UnixMilli()
+	if err := c.store.SaveWorkflowSchedule(soon); err != nil {
+		t.Fatal(err)
+	}
+	if wait, armed := c.tickWorkflowCrons(base); !armed || wait != workflowCronMaxSleep {
+		t.Fatalf("expected wait capped at %v, got wait=%v armed=%v", workflowCronMaxSleep, wait, armed)
+	}
+
+	soon.Paused = true
+	if err := c.store.SaveWorkflowSchedule(soon); err != nil {
+		t.Fatal(err)
+	}
+	if wait, armed := c.tickWorkflowCrons(base); armed || wait != 0 {
+		t.Fatalf("expected parked scheduler when all schedules are paused, got wait=%v armed=%v", wait, armed)
+	}
+}

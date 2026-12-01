@@ -18,22 +18,38 @@ import (
 const (
 	workflowCronHistoryLimit = 20
 	workflowCronCatchup      = 5 * time.Minute
+	workflowCronMaxSleep     = time.Minute
 )
 
-// startWorkflowCronScheduler runs a durable ticker that launches approved workflow cron schedules.
+// startWorkflowCronScheduler runs a durable scheduler that wakes when the next workflow cron is due.
 func (c *Controller) startWorkflowCronScheduler() {
 	c.workflowCronWake = make(chan struct{}, 1)
 	c.wg.Add(1)
 	go func() {
 		defer c.wg.Done()
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
+		var timer *time.Timer
+		defer func() {
+			if timer != nil {
+				timer.Stop()
+			}
+		}()
 		for {
-			c.tickWorkflowCrons(c.opts.Now())
+			wait, armed := c.tickWorkflowCrons(c.opts.Now())
+			var timerCh <-chan time.Time
+			if armed {
+				if timer == nil {
+					timer = time.NewTimer(wait)
+				} else {
+					timer.Reset(wait)
+				}
+				timerCh = timer.C
+			} else if timer != nil {
+				timer.Stop()
+			}
 			select {
 			case <-c.ctx.Done():
 				return
-			case <-ticker.C:
+			case <-timerCh:
 			case <-c.workflowCronWake:
 			}
 		}
@@ -257,6 +273,7 @@ func (c *Controller) deleteObsoleteServiceControllerCrons(spec model.Project) er
 	if err != nil {
 		return err
 	}
+	deleted := false
 	for _, schedule := range existing {
 		if !isObsoleteServiceControllerCron(spec, schedule) {
 			continue
@@ -267,6 +284,10 @@ func (c *Controller) deleteObsoleteServiceControllerCrons(spec model.Project) er
 		if delErr != nil {
 			return delErr
 		}
+		deleted = true
+	}
+	if deleted {
+		c.wakeWorkflowCrons()
 	}
 	return nil
 }
@@ -361,7 +382,11 @@ func (c *Controller) workflowCronAction(op *Operation) (string, error) {
 	c.workflowCronMu.Lock()
 	defer c.workflowCronMu.Unlock()
 	if op.Action == "delete" {
-		return "", c.store.DeleteWorkflowSchedule(target)
+		if err := c.store.DeleteWorkflowSchedule(target); err != nil {
+			return "", err
+		}
+		c.wakeWorkflowCrons()
+		return "", nil
 	}
 	schedule, err := c.store.GetWorkflowSchedule(target)
 	if err != nil {
@@ -370,7 +395,11 @@ func (c *Controller) workflowCronAction(op *Operation) (string, error) {
 	switch op.Action {
 	case "pause":
 		schedule.Paused = true
-		return "", c.store.SaveWorkflowSchedule(schedule)
+		if err := c.store.SaveWorkflowSchedule(schedule); err != nil {
+			return "", err
+		}
+		c.wakeWorkflowCrons()
+		return "", nil
 	case "resume":
 		return "", c.resumeWorkflowCronSchedule(schedule)
 	case "run":
@@ -439,40 +468,61 @@ func (c *Controller) launchScheduledRun(schedule workflowrun.Schedule, owner, re
 }
 
 // tickWorkflowCrons fires due unpaused schedules with overlap protection and deterministic request IDs.
-func (c *Controller) tickWorkflowCrons(now time.Time) {
+// It returns the delay until the next wake-up and whether a timer should be armed.
+func (c *Controller) tickWorkflowCrons(now time.Time) (time.Duration, bool) {
 	c.workflowCronMu.Lock()
 	defer c.workflowCronMu.Unlock()
 	schedules, err := c.store.ListWorkflowSchedules()
 	if err != nil {
-		return
+		if c.ctx != nil && c.ctx.Err() != nil {
+			return 0, false
+		}
+		return workflowCronMaxSleep, true
 	}
 	nowMs := now.UnixMilli()
+	var earliestNext int64
 	for _, schedule := range schedules {
-		if schedule.Paused || schedule.NextRunAt <= 0 || nowMs < schedule.NextRunAt {
+		if schedule.Paused || schedule.NextRunAt <= 0 {
 			continue
 		}
-		tickMs := schedule.NextRunAt
-		nextAt, err := nextCronTime(schedule.Schedule, schedule.TimeZone, now)
-		if err != nil {
-			continue
-		}
-		schedule.NextRunAt = nextAt
-		// Enforce concurrencyPolicy: Forbid and the 5-minute missed-start window.
-		if nowMs-tickMs <= workflowCronCatchup.Milliseconds() && !c.workflowCronRunActive(schedule.LastRunID) {
-			reqID := fmt.Sprintf("cron-%s-%d", sanitizeCronRequestTarget(schedule.Target), tickMs/1000)
-			if run, err := c.launchScheduledRun(schedule, schedule.Owner, reqID); err == nil {
-				schedule.LastRunAt = nowMs
-				schedule.LastRunID = run.ID
-				schedule.RecentRuns = appendWorkflowScheduleRun(schedule.RecentRuns, workflowrun.ScheduleRun{
-					ID:          run.ID,
-					Trigger:     "scheduled",
-					CreatedAt:   now.UTC().Format(time.RFC3339),
-					ScheduledAt: time.UnixMilli(tickMs).UTC().Format(time.RFC3339),
-				})
+		if nowMs >= schedule.NextRunAt {
+			tickMs := schedule.NextRunAt
+			nextAt, err := nextCronTime(schedule.Schedule, schedule.TimeZone, now)
+			if err != nil {
+				continue
 			}
+			schedule.NextRunAt = nextAt
+			// Enforce concurrencyPolicy: Forbid and the 5-minute missed-start window.
+			if nowMs-tickMs <= workflowCronCatchup.Milliseconds() && !c.workflowCronRunActive(schedule.LastRunID) {
+				reqID := fmt.Sprintf("cron-%s-%d", sanitizeCronRequestTarget(schedule.Target), tickMs/1000)
+				if run, err := c.launchScheduledRun(schedule, schedule.Owner, reqID); err == nil {
+					schedule.LastRunAt = nowMs
+					schedule.LastRunID = run.ID
+					schedule.RecentRuns = appendWorkflowScheduleRun(schedule.RecentRuns, workflowrun.ScheduleRun{
+						ID:          run.ID,
+						Trigger:     "scheduled",
+						CreatedAt:   now.UTC().Format(time.RFC3339),
+						ScheduledAt: time.UnixMilli(tickMs).UTC().Format(time.RFC3339),
+					})
+				}
+			}
+			_ = c.store.SaveWorkflowSchedule(schedule)
 		}
-		_ = c.store.SaveWorkflowSchedule(schedule)
+		if earliestNext == 0 || schedule.NextRunAt < earliestNext {
+			earliestNext = schedule.NextRunAt
+		}
 	}
+	if earliestNext == 0 {
+		return 0, false
+	}
+	wait := time.Duration(earliestNext-nowMs) * time.Millisecond
+	if wait < 0 {
+		wait = 0
+	}
+	if wait > workflowCronMaxSleep {
+		wait = workflowCronMaxSleep
+	}
+	return wait, true
 }
 
 // workflowCronRunActive reports whether the previous scheduled run is still executing or waiting on a timer.
