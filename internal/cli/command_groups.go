@@ -74,6 +74,7 @@ var commandGroups = map[string][]helpEntry{
 		{"doctor", "Check server health"},
 	},
 	"access": {
+		{"token", "Issue scoped API keys and multi-device CLI tokens"},
 		{"approve", "Approve a reviewed request"},
 		{"approval", "Track an approval request"},
 		{"authorize", "Authorize a deployment window"},

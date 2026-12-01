@@ -101,9 +101,73 @@ test('hosts page enrolls a fleet server and displays pending passkey approval de
   assert.equal(feedback.hidden, false);
   assert.match(feedback.textContent, /Approval required/);
   assert.match(feedback.textContent, /1234567890ABCDEF/);
-  const reviewLink = feedback.querySelector('a[href="https://controller.example.com/v1/human/review/apr-host"]');
+  const reviewLink = feedback.querySelector('a[href="https://controller.example.com/approve?request=apr-host"]');
   assert.ok(reviewLink);
   // Click Dismiss to stop any pending timer cleanly.
   const dismiss = [...feedback.querySelectorAll('button')].find(b => b.textContent === 'Dismiss');
   dismiss.dispatchEvent(new window.Event('click', {bubbles: true}));
+});
+
+test('settings renders Fused Engine admin config and account connect forms', async () => {
+  let engineUrl = 'https://eng.usefused.com';
+  const {document, window, calls} = setup('/settings', (endpoint, body) => {
+    if (endpoint === '/api/settings/domains') return {domains: []};
+    if (endpoint === '/api/settings/secrets') return {secrets: []};
+    if (endpoint === '/api/settings/doctor') return {ready: true};
+    if (endpoint === '/api/fused') return {engineUrl, connections: {}};
+    if (endpoint === '/api/fused/config' && body) {
+      engineUrl = body.engineUrl;
+      return {id: 'apr-fused-cfg', status: 'approved', code: 'ABCDEF0123456789'};
+    }
+    if (endpoint === '/api/approvals/apr-fused-cfg/execute') return {engineUrl};
+    if (endpoint === '/api/fused/connect' && body) return {id: 'apr-fused-conn', status: 'approved', code: 'ABCDEF0123456789'};
+    if (endpoint === '/api/approvals/apr-fused-conn/execute') return {name: 'default', authorizationUrl: 'https://fused.internal/oauth/authorize?state=abc'};
+    throw new Error('Unexpected ' + endpoint);
+  });
+  await flush();
+
+  const cfgForm = document.querySelector('.fused-config-form');
+  assert.ok(cfgForm);
+  cfgForm.querySelector('input[name="engineUrl"]').value = 'https://fused.internal';
+  cfgForm.dispatchEvent(new window.Event('submit', {bubbles: true, cancelable: true}));
+  await flush();
+  assert.ok(calls.some(c => c.endpoint === '/api/fused/config' && c.body?.engineUrl === 'https://fused.internal'));
+
+  const connForm = document.querySelector('.fused-connect-form');
+  assert.ok(connForm);
+  connForm.dispatchEvent(new window.Event('submit', {bubbles: true, cancelable: true}));
+  await flush();
+  assert.ok(calls.some(c => c.endpoint === '/api/fused/connect' && c.body?.name === 'default'));
+  assert.ok(document.querySelector('a[href="https://fused.internal/oauth/authorize?state=abc"]'));
+});
+
+test('access page generates a scoped API key and displays SDK JSON and CLI connect command', async () => {
+  const {document, window, calls} = setup('/access', (endpoint, body) => {
+    if (endpoint === '/api/access/clients') return {clients: []};
+    if (endpoint === '/api/access/authorizations') return {authorizations: {}};
+    if (endpoint === '/api/access/approval') return {enrolled: true, humanApprovalRequired: true, method: 'passkey'};
+    if (endpoint === '/api/access/presets') return {presets: [{name: 'fused-deployer', title: 'Minion & Fused deployer', description: 'Deploy Fused apps'}]};
+    if (endpoint === '/api/access/tokens' && body) return {id: 'apr-tok', status: 'approved', code: 'ABCDEF0123456789'};
+    if (endpoint === '/api/approvals/apr-tok/execute') return {
+      clientId: 'cli-123',
+      name: 'minion-ci',
+      controllerUrl: 'https://controller.example.com',
+      credential: 'device-v1:tok:privkey',
+    };
+    throw new Error('Unexpected ' + endpoint);
+  });
+  await flush();
+
+  const form = document.querySelector('.token-create-form');
+  assert.ok(form);
+  form.querySelector('input[name="name"]').value = 'minion-ci';
+  form.querySelector('input[name="apps"]').value = 'minion-stocks';
+  form.dispatchEvent(new window.Event('submit', {bubbles: true, cancelable: true}));
+  await flush();
+
+  assert.ok(calls.some(c => c.endpoint === '/api/access/tokens' && c.body?.name === 'minion-ci' && c.body?.preset === 'fused-deployer'));
+  const box = document.querySelector('.issued-credential-box');
+  assert.ok(box && !box.hidden);
+  assert.match(box.textContent, /device-v1:tok:privkey/);
+  assert.match(box.textContent, /--credential-stdin/);
 });

@@ -32,6 +32,42 @@ type hostEnrollIntent struct {
 	Fingerprint string `json:"fingerprint"`
 }
 
+// accessTokenIntent limits API key / scoped CLI token creation proposals to known fields.
+type accessTokenIntent struct {
+	Name            string   `json:"name"`
+	Type            string   `json:"type,omitempty"`
+	Preset          string   `json:"preset,omitempty"`
+	Swarm           string   `json:"swarm,omitempty"`
+	Apps            []string `json:"apps,omitempty"`
+	Actions         []string `json:"actions,omitempty"`
+	Secrets         []string `json:"secrets,omitempty"`
+	CreateSecrets   []string `json:"createSecrets,omitempty"`
+	DurationSeconds int64    `json:"durationSeconds,omitempty"`
+	NoExpiry        bool     `json:"noExpiry,omitempty"`
+	MaxUses         int      `json:"maxUses,omitempty"`
+	UnlimitedUses   bool     `json:"unlimitedUses,omitempty"`
+	AppPrefix       string   `json:"appPrefix,omitempty"`
+	MaxApps         int      `json:"maxApps,omitempty"`
+	RouteDomain     string   `json:"routeDomain,omitempty"`
+	KeepApps        bool     `json:"keepApps,omitempty"`
+}
+
+// fusedConfigIntent updates the controller's admin-only default Fused Engine URL.
+type fusedConfigIntent struct {
+	EngineURL string `json:"engineUrl"`
+}
+
+// fusedConnectIntent initiates a browser OAuth connection to the configured Fused Engine.
+type fusedConnectIntent struct {
+	Name      string `json:"name,omitempty"`
+	EngineURL string `json:"engineUrl,omitempty"`
+}
+
+// fusedDisconnectIntent disconnects one named Fused OAuth connection.
+type fusedDisconnectIntent struct {
+	Name string `json:"name"`
+}
+
 // approvalView carries only a review locator and the controller's verified receipt status.
 type approvalView struct {
 	ID        string `json:"id"`
@@ -54,7 +90,30 @@ func (s *Server) actionAPI(r *http.Request) (any, error) {
 	if r.Method == "POST" && r.URL.Path == "/api/hosts/enroll" {
 		return s.proposeHostEnroll(r)
 	}
+	// Creating a scoped API key or CLI token always goes through controller approval.
+	if r.Method == "POST" && r.URL.Path == "/api/access/tokens" {
+		return s.proposeAccessToken(r)
+	}
+	// Setting the controller's Fused Engine URL is an admin-only approval-gated mutation.
+	if r.Method == "POST" && r.URL.Path == "/api/fused/config" {
+		return s.proposeFusedConfig(r)
+	}
+	// Connecting or disconnecting a Fused account goes through controller approval.
+	if r.Method == "POST" && r.URL.Path == "/api/fused/connect" {
+		return s.proposeFusedConnect(r)
+	}
+	if r.Method == "POST" && r.URL.Path == "/api/fused/disconnect" {
+		return s.proposeFusedDisconnect(r)
+	}
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if r.Method == "POST" && len(parts) == 5 && parts[0] == "api" && parts[1] == "access" && parts[4] == "revoke" {
+		if parts[2] == "clients" && validPathSegment(parts[3]) {
+			return s.submitApproval(r, map[string]any{"method": "POST", "path": "/v1/clients/" + url.PathEscape(parts[3]) + "/revoke", "body": map[string]any{}})
+		}
+		if parts[2] == "authorizations" && validPathSegment(parts[3]) {
+			return s.submitApproval(r, map[string]any{"method": "POST", "path": "/v1/authorizations/" + url.PathEscape(parts[3]) + "/revoke", "body": map[string]any{}})
+		}
+	}
 	// Do not expose a generic proxy or allow arbitrary controller path construction.
 	if len(parts) < 3 || len(parts) > 4 || parts[0] != "api" || parts[1] != "approvals" {
 		return nil, model.Err("NOT_FOUND", "Dashboard endpoint not found")
@@ -144,6 +203,73 @@ func (s *Server) proposeHostEnroll(r *http.Request) (any, error) {
 		body["url"] = intent.URL
 	}
 	return s.submitApproval(r, map[string]any{"method": "POST", "path": "/v1/hosts", "body": body})
+}
+
+// proposeAccessToken validates a scoped API key or CLI token request before proposing it.
+func (s *Server) proposeAccessToken(r *http.Request) (any, error) {
+	var intent accessTokenIntent
+	if err := decodeStrictJSON(r, &intent, "Expected a valid access token request"); err != nil {
+		return nil, err
+	}
+	intent.Name = strings.TrimSpace(intent.Name)
+	if intent.Name == "" || len(intent.Name) > 100 {
+		return nil, model.Err("INVALID_REQUEST", "Enter a token name (1–100 characters)")
+	}
+	return s.submitApproval(r, map[string]any{"method": "POST", "path": "/v1/access/tokens", "body": intent})
+}
+
+// proposeFusedConfig proposes updating the controller's default Fused Engine URL (admin-only on controller).
+func (s *Server) proposeFusedConfig(r *http.Request) (any, error) {
+	var intent fusedConfigIntent
+	if err := decodeStrictJSON(r, &intent, "Expected a Fused Engine URL"); err != nil {
+		return nil, err
+	}
+	raw := strings.TrimRight(strings.TrimSpace(intent.EngineURL), "/")
+	if raw != "" && !validPeerOrigin(raw) {
+		return nil, model.Err("INVALID_REQUEST", "Fused Engine URL must be an HTTPS origin such as https://eng.usefused.com")
+	}
+	return s.submitApproval(r, map[string]any{"method": "PUT", "path": "/v1/fused/config", "body": map[string]any{"engineUrl": raw}})
+}
+
+// proposeFusedConnect proposes initiating a Fused OAuth connection via the controller's callback.
+func (s *Server) proposeFusedConnect(r *http.Request) (any, error) {
+	var intent fusedConnectIntent
+	if err := decodeStrictJSON(r, &intent, "Expected a Fused connection name"); err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(intent.Name)
+	if name == "" {
+		name = "default"
+	}
+	if !validPathSegment(name) {
+		return nil, model.Err("INVALID_REQUEST", "Enter a valid connection name")
+	}
+	body := map[string]any{}
+	if engineURL := strings.TrimRight(strings.TrimSpace(intent.EngineURL), "/"); engineURL != "" {
+		if !validPeerOrigin(engineURL) {
+			return nil, model.Err("INVALID_REQUEST", "Fused Engine URL must be an HTTPS origin")
+		}
+		body["engineUrl"] = engineURL
+	}
+	return s.submitApproval(r, map[string]any{"method": "POST", "path": "/v1/fused/" + url.PathEscape(name) + "/connect", "body": body})
+}
+
+// proposeFusedDisconnect proposes revoking and removing one Fused connection.
+func (s *Server) proposeFusedDisconnect(r *http.Request) (any, error) {
+	var intent fusedDisconnectIntent
+	if err := decodeStrictJSON(r, &intent, "Expected a Fused connection name"); err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(intent.Name)
+	if !validPathSegment(name) {
+		return nil, model.Err("INVALID_REQUEST", "Enter a valid connection name")
+	}
+	return s.submitApproval(r, map[string]any{"method": "DELETE", "path": "/v1/fused/" + url.PathEscape(name), "body": map[string]any{}})
+}
+
+// validPathSegment ensures an identifier is a single safe URL path segment.
+func validPathSegment(value string) bool {
+	return value != "" && len(value) <= 128 && !strings.ContainsAny(value, "/%?#\\\x00\r\n") && value != "." && value != ".."
 }
 
 // validPeerOrigin checks that an optional enrolled host URL is an HTTPS origin with no path or userinfo.

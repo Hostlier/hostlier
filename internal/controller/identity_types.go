@@ -9,6 +9,7 @@ type Client struct {
 	DeploymentGrant     string `json:"deploymentGrant,omitempty"`
 	PublicKey           string `json:"publicKey,omitempty"`
 	EnrollmentEmailHash string `json:"enrollmentEmailHash,omitempty"`
+	Type                string `json:"type,omitempty"`
 	ID                  string `json:"id"`
 	Name                string `json:"name"`
 	Verifier            string `json:"verifier,omitempty"`

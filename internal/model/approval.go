@@ -20,6 +20,7 @@ func RequiresHumanApproval(method, path string) bool {
 		"/v1/access/passkey/register/begin": true, "/v1/access/passkey/register/finish": true,
 		"/v1/access/passkey/decision/begin": true, "/v1/access/passkey/decision/finish": true,
 		"/v1/access/passkey/pair/begin": true, "/v1/access/passkey/pair/finish": true,
+		"/v1/access/passkey/oauth/begin": true, "/v1/access/passkey/oauth/finish": true,
 		"/v1/email/begin": true, "/v1/email/verify": true,
 		"/v1/plans": true, "/v1/resource-plans": true, "/v1/planning": true, "/v1/provisioning": true,
 		"/v1/pairing/redeem": true, "/v1/pairing/requests": true, "/v1/pairing/poll": true,

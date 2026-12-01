@@ -13,7 +13,11 @@ func (c *Controller) swarmAppReadRoute(r *http.Request, p []string, g *Authoriza
 	if r.Method != "GET" || !(len(p) == 3 || len(p) == 4 && (p[3] == "logs" || p[3] == "usage") || cronReadPath(p)) {
 		return false
 	}
-	if !grantCoversApp(g, p[2]) && !(g.Scope == "actions" && (g.SwarmID != "" || containsName(g.Actions, model.SwarmsView) || containsName(g.Actions, model.SwarmsManage)) && len(g.Apps) == 0) {
+	unscopedRead := g.Scope == "actions" && actionGrantUnscoped(g) && ((len(p) == 3 || cronReadPath(p)) && containsName(g.Actions, model.AppsRead) || len(p) == 4 && p[3] == "logs" && containsName(g.Actions, model.LogsRead) || len(p) == 4 && p[3] == "usage" && containsName(g.Actions, model.MetricsRead))
+	if unscopedRead {
+		return c.authorizationLive(g)
+	}
+	if !grantCoversApp(g, p[2]) && !(g.Scope == "actions" && (g.SwarmID != "" || containsName(g.Actions, model.SwarmsView) || containsName(g.Actions, model.SwarmsManage)) && len(g.Apps) == 0 && !sandboxGrant(g)) {
 		return false
 	}
 	id := c.appSwarmID(p[2])

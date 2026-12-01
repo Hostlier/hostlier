@@ -18,18 +18,41 @@ func (s *session) pairingScope() (map[string]any, error) {
 	if mode, present := s.flags["scope"]; present && mode != "deploy" && mode != "actions" {
 		return nil, model.Err("ARGUMENTS", "Restricted pairing supports --scope deploy or actions; omit all permission flags for all access")
 	}
-	duration, err := time.ParseDuration(s.flags["for"])
-	// Partial restrictions cannot silently escalate to full administrative authority.
-	if err != nil || duration < time.Minute || s.flags["app"] == "" && s.flags["actions"] == "" {
-		return nil, model.Err("ARGUMENTS", "Restricted access requires --app APP or --actions PERMISSIONS, and --for DURATION (1 minute–8 hours); omit all permission flags for all access")
+	preset := strings.TrimSpace(s.flags["preset"])
+	if preset != "" {
+		scope["preset"] = preset
 	}
-	uses, err := strconv.Atoi(defaultValue(s.flags["max-uses"], "20"))
-	// Numeric errors and explicit zero values must remain errors.
-	if err != nil || uses < 1 {
-		return nil, model.Err("ARGUMENTS", "Invalid maximum use count")
+	if s.flags["no-expiry"] != "" && s.flags["for"] != "" {
+		return nil, model.Err("ARGUMENTS", "Use either --for DURATION or --no-expiry, not both")
 	}
-	if s.flags["scope"] == "actions" && s.flags["actions"] == "" || s.flags["scope"] == "deploy" && s.flags["actions"] != "" {
-		return nil, model.Err("ARGUMENTS", "Action permissions require --actions and --scope actions (or omit --scope)")
+	if s.flags["no-expiry"] != "" {
+		scope["noExpiry"] = true
+	} else {
+		duration, err := parseDuration(s.flags["for"])
+		// Partial restrictions cannot silently escalate to full administrative authority.
+		if err != nil || duration < time.Minute {
+			return nil, model.Err("ARGUMENTS", "Restricted access requires --for DURATION (1m–365d) or --no-expiry; omit all permission flags for all access")
+		}
+		scope["durationSeconds"] = int64(duration / time.Second)
+	}
+	if s.flags["app"] == "" && s.flags["actions"] == "" && preset == "" && s.flags["app-prefix"] == "" {
+		return nil, model.Err("ARGUMENTS", "Restricted access requires --preset PRESET, --actions PERMISSIONS, --app APP, or --app-prefix PREFIX-")
+	}
+	if s.flags["unlimited"] != "" && s.flags["max-uses"] != "" {
+		return nil, model.Err("ARGUMENTS", "Use either --max-uses N or --unlimited, not both")
+	}
+	if s.flags["unlimited"] != "" {
+		scope["unlimitedUses"] = true
+	} else {
+		uses, err := strconv.Atoi(defaultValue(s.flags["max-uses"], "20"))
+		// Numeric errors and explicit zero values must remain errors.
+		if err != nil || uses < 1 {
+			return nil, model.Err("ARGUMENTS", "Invalid maximum use count")
+		}
+		scope["maxUses"] = uses
+	}
+	if s.flags["scope"] == "actions" && s.flags["actions"] == "" && preset == "" || s.flags["scope"] == "deploy" && (s.flags["actions"] != "" || preset != "") {
+		return nil, model.Err("ARGUMENTS", "Action permissions require --actions or --preset with --scope actions (or omit --scope)")
 	}
 	if s.flags["app"] != "" {
 		scope["apps"] = strings.Split(s.flags["app"], ",")
@@ -38,12 +61,25 @@ func (s *session) pairingScope() (map[string]any, error) {
 		scope["actions"] = strings.Split(s.flags["actions"], ",")
 	}
 	if s.flags["swarm"] != "" {
-		if s.flags["actions"] == "" {
-			return nil, model.Err("ARGUMENTS", "--swarm requires --actions")
+		if s.flags["actions"] == "" && preset == "" {
+			return nil, model.Err("ARGUMENTS", "--swarm requires --actions or --preset")
 		}
 		scope["swarm"] = s.flags["swarm"]
 	}
-	scope["durationSeconds"], scope["maxUses"] = int64(duration/time.Second), uses
+	if s.flags["app-prefix"] != "" {
+		maxApps, err := optionalCount(s.flags["max-apps"], 5, "Invalid maximum app count")
+		if err != nil {
+			return nil, err
+		}
+		scope["appPrefix"] = s.flags["app-prefix"]
+		scope["maxApps"] = maxApps
+		if s.flags["route-domain"] != "" {
+			scope["routeDomain"] = s.flags["route-domain"]
+		}
+		if s.flags["keep-apps"] != "" {
+			scope["keepApps"] = true
+		}
+	}
 	s.addPairingSecrets(scope)
 	return scope, nil
 }
@@ -62,7 +98,7 @@ func (s *session) addPairingSecrets(scope map[string]any) {
 // hasPairingRestrictions distinguishes omitted permission flags from explicit empty values.
 func (s *session) hasPairingRestrictions() bool {
 	// Each supported permission flag narrows the requested connection.
-	for _, name := range []string{"swarm", "actions", "scope", "app", "secrets", "create-secrets", "for", "max-uses"} {
+	for _, name := range []string{"preset", "swarm", "actions", "scope", "app", "app-prefix", "max-apps", "route-domain", "keep-apps", "secrets", "create-secrets", "for", "no-expiry", "max-uses", "unlimited"} {
 		// Flag presence is intentional even when its value is invalid.
 		if _, present := s.flags[name]; present {
 			return true

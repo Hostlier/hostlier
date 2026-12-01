@@ -63,7 +63,7 @@ function heading(title, intro) {
   document.title = `Hostlier · ${title.replace(/\.$/, '')}`;
 }
 function lockControls() {
-  for (const field of document.querySelectorAll('#scope input, #actions button')) field.disabled = busy || complete || expired;
+  for (const field of document.querySelectorAll('#scope input, #scope select, #actions button')) field.disabled = busy || complete || expired;
   el('actions').setAttribute('aria-busy', String(busy));
 }
 function finish(title, message, state = 'Approved') {
@@ -124,16 +124,36 @@ async function verify(kind, body, registration = false) {
   status('Waiting for your passkey. Follow your browser’s verification prompt.');
   return ceremony(kind, body, registration);
 }
+const PRESET_SUMMARIES = {
+  '': 'Only these apps and secrets, within the limits you choose.',
+  'read-only': 'Read-only access to apps, logs, metrics, swarms, and Fused status. No mutations.',
+  'app-deployer': 'Deploy, rollback, scale, start, stop, and restart the selected apps, swarm, or prefix.',
+  'fused-deployer': 'Deploy Minion and Fused apps, manage volumes and cron jobs, and bind Fused credentials.',
+  'swarm-operator': 'Create and manage swarms and operate applications inside them.',
+  'sandbox-agent': 'Create, deploy, and manage prefixed sandbox apps up to the configured cap.',
+};
 function restricted() { return el('mode-restricted').checked; }
+function selectedPreset() { return el('preset')?.value || ''; }
 function updateScopeReview() {
   const limited = restricted();
+  const preset = selectedPreset();
+  const noExpiry = Boolean(el('no-expiry')?.checked);
+  const unlimitedUses = Boolean(el('unlimited-uses')?.checked);
+  const hasPrefix = Boolean(el('app-prefix')?.value.trim());
   el('scope-fields').hidden = !limited;
-  for (const id of ['apps', 'minutes', 'uses']) el(id).required = limited;
-  el('permission').textContent = limited ? 'Restricted deployments' : 'All access';
+  if (el('target-extras')) el('target-extras').hidden = !limited || preset === '' || preset === 'read-only';
+  if (el('keep-apps-wrap')) el('keep-apps-wrap').hidden = !limited || !hasPrefix;
+  if (el('apps-badge')) el('apps-badge').textContent = preset === '' ? 'Required' : (preset === 'read-only' ? 'Optional' : preset === 'swarm-operator' ? 'Swarm or apps' : 'App, swarm, or prefix');
+  if (el('minutes')) el('minutes').disabled = busy || complete || expired || noExpiry;
+  if (el('uses')) el('uses').disabled = busy || complete || expired || unlimitedUses;
+  el('apps').required = limited && preset === '';
+  el('minutes').required = limited && !noExpiry;
+  el('uses').required = limited && !unlimitedUses;
+  el('permission').textContent = limited ? (preset ? `Preset: ${preset}` : 'Restricted deployments') : 'All access';
   el('scope-notice').dataset.restricted = String(limited);
-  el('scope-label').textContent = limited ? 'Bounded deployment access' : 'Full controller access';
+  el('scope-label').textContent = limited ? (preset ? `Scoped preset (${preset})` : 'Bounded deployment access') : 'Full controller access';
   el('scope-summary').textContent = limited
-    ? 'Only these apps and secrets, within the limits you choose.'
+    ? (PRESET_SUMMARIES[preset] || PRESET_SUMMARIES[''])
     : 'Full read and write access, with no expiry. Includes controller settings and secrets.';
 }
 el('scope').addEventListener('input', updateScopeReview);
@@ -143,14 +163,50 @@ el('scope').addEventListener('submit', event => event.preventDefault());
 function scope() {
   if (!restricted()) return {};
   // Validate explicitly because inputs are locked while the action runs.
-  const names = id => el(id).value.split(',').map(v => v.trim()).filter(Boolean);
+  const names = id => (el(id)?.value || '').split(',').map(v => v.trim()).filter(Boolean);
+  const preset = selectedPreset();
   const apps = names('apps'), secrets = names('secrets'), createSecrets = names('create-secrets');
+  const swarm = (el('swarm')?.value || '').trim();
+  const appPrefix = (el('app-prefix')?.value || '').trim();
+  const routeDomain = (el('route-domain')?.value || '').trim();
+  const keepApps = Boolean(el('keep-apps')?.checked);
+  const noExpiry = Boolean(el('no-expiry')?.checked);
+  const unlimitedUses = Boolean(el('unlimited-uses')?.checked);
   const minutes = Number(el('minutes').value), uses = Number(el('uses').value);
-  if (!apps.length || apps.length > 20 || !Number.isInteger(minutes) || minutes < 1 || minutes > 480 || !Number.isInteger(uses) || uses < 1 || uses > 100) {
-    throw new Error('Enter 1–20 application names, a lifetime of 1–480 minutes, and a limit of 1–100 deployments.');
+  if (preset === '') {
+    if (!apps.length || apps.length > 20 || (!noExpiry && (!Number.isInteger(minutes) || minutes < 1 || minutes > 525600)) || (!unlimitedUses && (!Number.isInteger(uses) || uses < 1 || uses > 10000))) {
+      throw new Error('Enter 1–20 application names, a lifetime of 1–525600 minutes (or No expiry), and a limit of 1–10000 deployments (or Unlimited).');
+    }
+  } else {
+    if (apps.length > 20) throw new Error('Enter at most 20 application names.');
+    if ((preset === 'app-deployer' || preset === 'fused-deployer' || preset === 'sandbox-agent' || preset === 'swarm-operator') && !apps.length && !swarm && !appPrefix) {
+      throw new Error('Specify at least one application name, a swarm, or a sandbox prefix (ending with -).');
+    }
+    if (!noExpiry && (!Number.isInteger(minutes) || minutes < 1 || minutes > 525600)) {
+      throw new Error('Enter a lifetime of 1–525600 minutes, or check No expiry.');
+    }
+    if (!unlimitedUses && (!Number.isInteger(uses) || uses < 1 || uses > 10000)) {
+      throw new Error('Enter a usage limit of 1–10000, or check Unlimited uses.');
+    }
   }
   if (secrets.length > 20 || createSecrets.some(name => !secrets.includes(name))) throw new Error('Allow at most 20 secrets, and include each secret to create in Allowed secret names.');
-  return {apps, secrets, createSecrets, durationSeconds: minutes * 60, maxUses: uses};
+  const out = {};
+  if (preset) out.preset = preset;
+  if (apps.length || preset === '') out.apps = apps;
+  if (swarm) out.swarm = swarm;
+  if (appPrefix) {
+    const maxApps = Number(el('max-apps')?.value || 5);
+    if (!Number.isInteger(maxApps) || maxApps < 1 || maxApps > 20) throw new Error('Max sandbox apps must be 1–20.');
+    out.appPrefix = appPrefix;
+    out.maxApps = maxApps;
+    if (routeDomain) out.routeDomain = routeDomain;
+    if (keepApps) out.keepApps = true;
+  }
+  out.secrets = secrets;
+  out.createSecrets = createSecrets;
+  if (noExpiry) out.noExpiry = true; else out.durationSeconds = minutes * 60;
+  if (unlimitedUses) out.unlimitedUses = true; else out.maxUses = uses;
+  return out;
 }
 
 function fact(root, label, value, mono = false) {
@@ -230,6 +286,38 @@ async function start() {
       const result = await verify('pair', {id, scope: scope()});
       el('fallback').hidden = !result.code; el('code').textContent = result.code || '';
       finish('Connection approved.', 'Return to your CLI or dashboard. Your device will finish connecting automatically.');
+    });
+  } else if (location.pathname === '/connect' && query.get('oauth')) {
+    heading('Authorize OAuth agent', 'Review the agent and choose its permissions, then confirm with your passkey.');
+    el('command-panel').hidden = true;
+    status('Loading the OAuth authorization request…');
+    const id = query.get('oauth');
+    const review = await api(`/v1/access/oauth/review/${encodeURIComponent(id)}`);
+    el('status').hidden = true;
+    showReview(review);
+    el('details-title').textContent = 'OAuth client';
+    el('device-name').textContent = review.clientName || review.clientId;
+    fact(el('request-facts'), 'Client ID', review.clientId, true);
+    fact(el('request-facts'), 'Redirect URI', review.redirectUri, true);
+    if (review.requestedScope) fact(el('request-facts'), 'Requested scope', review.requestedScope);
+    el('details-hint').textContent = 'Verify the OAuth client and redirect URI before granting access.';
+    if (review.approved) { finish('Already authorized.', 'You may close this tab and return to the OAuth client.'); return; }
+    el('scope').hidden = false;
+    if (review.suggestedPreset && el('preset')) {
+      el('mode-all').checked = false;
+      el('mode-restricted').checked = true;
+      el('preset').value = review.suggestedPreset;
+      el('minutes').value = '43200';
+      el('uses').value = '500';
+    }
+    updateScopeReview();
+    el('decision-title').textContent = 'Authorize this agent?';
+    watchExpiry(review.expiresAt);
+    passkeySupported();
+    button('Authorize agent', async () => {
+      const result = await verify('oauth', {id, scope: scope()});
+      finish('Agent authorized.', 'Redirecting back to the OAuth client…');
+      if (result.redirectUrl) location.replace(result.redirectUrl);
     });
   } else if (location.pathname === '/approve') {
     heading('Approve this operation', 'Your approval applies only to the changes below.');

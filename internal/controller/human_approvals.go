@@ -158,7 +158,7 @@ func (c *Controller) humanReview(request humanRequest, actor string) (json.RawMe
 	}
 	public := map[string]json.RawMessage{}
 	// Expose only known nonsecret intent fields; all unknown fields remain private.
-	for _, key := range []string{"bridgeId", "target", "connections", "engineUrl", "clientId", "clientSecretRef", "familyId", "secretName", "tokenName", "allow", "action", "purge", "name", "domain", "role", "host", "url", "fingerprint", "approved", "device", "apps", "actions", "swarm", "from", "appPrefix", "maxApps", "routeDomain", "keepApps", "secrets", "scope", "durationSeconds", "maxUses", "resource", "destination", "destinationFingerprint", "everySeconds", "retain", "to", "objectKey"} {
+	for _, key := range []string{"bridgeId", "target", "connections", "engineUrl", "clientId", "clientSecretRef", "familyId", "secretName", "tokenName", "allow", "action", "purge", "name", "domain", "role", "host", "url", "fingerprint", "approved", "device", "apps", "actions", "preset", "swarm", "from", "appPrefix", "maxApps", "routeDomain", "keepApps", "secrets", "createSecrets", "scope", "durationSeconds", "noExpiry", "maxUses", "unlimitedUses", "resource", "destination", "destinationFingerprint", "everySeconds", "retain", "to", "objectKey"} {
 		// Retain exact JSON values without interpreting markup or instructions.
 		if value, exists := body[key]; exists {
 			public[key] = value

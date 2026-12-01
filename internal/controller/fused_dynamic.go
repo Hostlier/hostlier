@@ -33,16 +33,22 @@ func (c *Controller) prepareFusedClient(r *http.Request, input fusedConnectInput
 		private.ClientSecret = secret
 		return private, err
 	}
-	// Dynamic clients must deliver their code to the initiating CLI's literal loopback listener.
-	if !fusedLoopbackCallback(input.RedirectURI) {
-		return private, model.Err("INVALID_REQUEST", "Dynamic OAuth requires the CLI loopback callback")
+	// Dynamic clients use either the initiating CLI's loopback callback or the controller's own HTTPS callback.
+	redirectURI := private.RedirectURI
+	isLoopback := false
+	if input.RedirectURI != "" {
+		if !fusedLoopbackCallback(input.RedirectURI) {
+			return private, model.Err("INVALID_REQUEST", "Dynamic OAuth requires the CLI loopback callback or the controller callback")
+		}
+		redirectURI = input.RedirectURI
+		isLoopback = true
 	}
 	registrationPath := "/oauth/register"
-	registrationBody := map[string]any{"redirect_uri": input.RedirectURI, "scopes": []string{"app.sdk.tokens.manage", "app.api.tokens.manage"}, "name": "Hostlier controller"}
+	registrationBody := map[string]any{"redirect_uri": redirectURI, "scopes": []string{"app.sdk.tokens.manage", "app.api.tokens.manage"}, "name": "Hostlier controller"}
 	// Runtime consent registers the compiler's exact declaration with optional app-family deployment authority.
 	if input.Manifest != "" {
 		registrationPath = "/oauth/runtime/register"
-		registrationBody = map[string]any{"redirect_uri": input.RedirectURI, "manifest": input.Manifest, "name": "Hostlier Minion"}
+		registrationBody = map[string]any{"redirect_uri": redirectURI, "manifest": input.Manifest, "name": "Hostlier Minion"}
 		// Older execution-only registrations retain their original request shape.
 		if input.Management {
 			registrationBody["management"] = true
@@ -66,7 +72,10 @@ func (c *Controller) prepareFusedClient(r *http.Request, input fusedConnectInput
 	}
 	private.ClientID, private.ClientSecret = registration.ClientID, registration.ClientSecret
 	private.ClientExpiresAt = registration.ExpiresAt
-	private.RedirectURI, private.Actor = input.RedirectURI, actor
+	private.RedirectURI = redirectURI
+	if isLoopback {
+		private.Actor = actor
+	}
 	return private, nil
 }
 

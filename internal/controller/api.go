@@ -130,6 +130,9 @@ func (c *Controller) authenticate(r *http.Request, local, public bool) (string, 
 		if header := r.Header.Get("Authorization"); strings.HasPrefix(header, "Bearer ") {
 			auth = strings.TrimPrefix(header, "Bearer ")
 		}
+		if strings.HasPrefix(auth, "hl_oauth_") {
+			return c.authenticateOAuthBearer(r, auth)
+		}
 		// Check enrolled client records while preserving credential privacy.
 		for _, client := range c.state.Clients {
 			// Match only live client credential verifiers.
@@ -416,7 +419,7 @@ func (c *Controller) authorizeDispatch(r *http.Request, p []string, public, loca
 
 // servePublicSurface separates static and narrowly authenticated registry traffic from management APIs.
 func (c *Controller) servePublicSurface(w http.ResponseWriter, r *http.Request, local bool) bool {
-	return c.serveMemory(w, r) || c.serveTunnel(w, r, local) || c.serveFusedCallback(w, r) || c.serveAccessPage(w, r) || c.serveCollectorRegistry(w, r)
+	return c.serveMemory(w, r) || c.serveTunnel(w, r, local) || c.serveFusedCallback(w, r) || c.serveOAuthPublic(w, r) || c.serveAccessPage(w, r) || c.serveCollectorRegistry(w, r)
 }
 
 // verifyClientAccess binds a signed request to both its device identity and deployment scope.

@@ -50,10 +50,10 @@ func (c *Controller) actionPlanInput(r *http.Request, g *Authorization, remote b
 			return false
 		}
 	}
-	if prior != nil && (model.HasVolumes(prior.Spec) || len(prior.ResourceRefs) != 0 || prior.Spec.Workflow != nil) {
+	if prior != nil && ((model.HasVolumes(prior.Spec) && !containsName(g.Actions, model.AppsVolumes)) || len(prior.ResourceRefs) != 0 || prior.Spec.Workflow != nil || len(prior.Spec.Networks) != 0) {
 		return false
 	}
-	return c.authorizationLive(g) && g.Uses < g.MaxUses && hasActions(g, deploymentActions(input.Action, spec, prior)) && scopedProject(spec, g.Secrets)
+	return c.authorizationLive(g) && g.hasRemainingUse() && hasActions(g, deploymentActions(input.Action, spec, prior)) && scopedProjectForGrant(spec, g) && sandboxRoutesAllowed(g, spec)
 }
 
 // actionRemoteApp binds preparation to the member generation inspected before resolving its app.

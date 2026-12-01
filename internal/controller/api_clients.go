@@ -41,6 +41,17 @@ func (c *Controller) apiClients(r *http.Request, p []string, actor string) (any,
 			}
 		}
 		cl.Revoked = true
+		if cl.DeploymentGrant != "" {
+			if g := c.state.Authorizations[cl.DeploymentGrant]; g != nil {
+				g.Revoked = true
+			}
+		}
+		for _, tok := range c.state.OAuthTokens {
+			if tok.ClientID == cl.ID {
+				tok.Revoked = true
+			}
+		}
+		c.state.Generation++
 		c.log("Client revoked", "", "info")
 		return map[string]any{"revoked": true}, nil
 	}

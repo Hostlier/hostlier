@@ -10,6 +10,16 @@ import (
 	"hostlier/internal/workflowrun"
 )
 
+// hasWorkflowRunGrant reports whether actor holds a live action grant with workflows.run.
+func (c *Controller) hasWorkflowRunGrant(actor string) bool {
+	for _, g := range c.state.Authorizations {
+		if g.Device == actor && g.Host == "local" && g.Scope == "actions" && c.authorizationLive(g) && containsName(g.Actions, model.WorkflowsRun) {
+			return true
+		}
+	}
+	return false
+}
+
 // startWorkflowRuns adds a bounded durable executor only to runtimes supporting private pods.
 func (c *Controller) startWorkflowRuns() error {
 	// Controller-managed cron workflows (e.g. HTTP crons) run on all non-memory controllers.
@@ -59,8 +69,8 @@ func (c *Controller) controllerWorkflowsIdle() error {
 
 // apiWorkflowRuns exposes both execution drivers through one authorized management and history boundary.
 func (c *Controller) apiWorkflowRuns(r *http.Request, p []string, actor string) (any, error) {
-	// Existing administrator authorization and human mutation approval remain in force.
-	if err := c.maintenanceAdministrator(actor); err != nil {
+	// Existing administrator authorization and explicit workflows.run grants are admitted.
+	if err := c.maintenanceAdministrator(actor); err != nil && !c.hasWorkflowRunGrant(actor) {
 		return nil, err
 	}
 	// Collection routes share actor-scoped inventory and admission logic.

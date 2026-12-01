@@ -17,8 +17,8 @@ export class DomainView {
   if(this.page==='resources')return this.identity?{resource:'/api/resources/'+encodeURIComponent(this.identity),logs:'/api/resources/'+encodeURIComponent(this.identity)+'/logs'}:{resources:'/api/resources'};
   if(this.page==='hosts')return this.identity?{hosts:'/api/hosts',host:'/api/hosts/'+encodeURIComponent(this.identity)}:{hosts:'/api/hosts',metrics:'/api/observability?signal=metrics&limit=200',capabilities:'/api/controller/capabilities'};
   if(this.page==='recovery')return this.identity?{job:'/api/recovery/'+encodeURIComponent(this.identity)}:{policies:'/api/recovery/policies',backups:'/api/recovery/backups',jobs:'/api/recovery/jobs',destinations:'/api/recovery/destinations'};
-  if(this.page==='access')return {clients:'/api/access/clients',grants:'/api/access/authorizations',approval:'/api/access/approval'};
-  return {domains:'/api/settings/domains',secrets:'/api/settings/secrets',doctor:'/api/settings/doctor'};
+  if(this.page==='access')return {clients:'/api/access/clients',grants:'/api/access/authorizations',approval:'/api/access/approval',presets:'/api/access/presets'};
+  return {domains:'/api/settings/domains',secrets:'/api/settings/secrets',doctor:'/api/settings/doctor',fused:'/api/fused'};
  }
  async refresh(){
   if(Date.now()<this.nextRead)return;this.nextRead=Date.now()+15000;
@@ -48,12 +48,12 @@ export class DomainView {
    const approval=await this.context.api(endpoint,payload);
    if(!this.context.current())return;
    if(approval.status==='approved'){
-    await this.context.api('/api/approvals/'+encodeURIComponent(approval.id)+'/execute',{});
+    const result=await this.context.api('/api/approvals/'+encodeURIComponent(approval.id)+'/execute',{});
     if(!this.context.current())return;
     feedback.className='proposal-feedback is-success';
     feedback.replaceChildren(element('p','',successMessage));
     submitButton.disabled=false;
-    onSuccess?.();
+    onSuccess?.(result);
     this.nextRead=0;this.refresh();
     return;
    }
@@ -76,7 +76,7 @@ export class DomainView {
   const actions=element('div','proposal-pending-actions');
   if(controllerUrl.startsWith('https://')){
    const link=element('a','button button-primary','Approve with passkey ↗');
-   link.href=controllerUrl+'/v1/human/review/'+encodeURIComponent(approval.id);
+   link.href=controllerUrl+'/approve?request='+encodeURIComponent(approval.id);
    link.target='_blank';link.rel='noopener noreferrer';
    actions.append(link);
   }
@@ -90,12 +90,12 @@ export class DomainView {
     const latest=await this.context.api('/api/approvals/'+encodeURIComponent(approval.id));
     if(cancelled||!this.context.current())return;
     if(latest.status==='approved'){
-     await this.context.api('/api/approvals/'+encodeURIComponent(approval.id)+'/execute',{});
+     const result=await this.context.api('/api/approvals/'+encodeURIComponent(approval.id)+'/execute',{});
      if(!this.context.current())return;
      feedback.className='proposal-feedback is-success';
      feedback.replaceChildren(element('p','',successMessage));
      submitButton.disabled=false;
-     onSuccess?.();
+     onSuccess?.(result);
      this.nextRead=0;this.refresh();
      return;
     }
@@ -284,14 +284,164 @@ export class DomainView {
  }
  access(){
   this.section('approval','Human approval','Enrollment provides a device identity. Protected actions require independent hardware approval.',(body,data)=>body.append(Facts([['Required',data.humanApprovalRequired?'Yes':'Not reported'],['Approver enrolled',data.enrolled?'Yes':'No'],['Method',data.method]])));
-  this.section('clients','Devices','Enrolled CLI identities and their revocation state.',(body,data)=>{
-   body.append(InventoryTable([['Device',row=>row.name],['Client ID',row=>hashBadge(row.id)],['Authentication',row=>row.publicKey?'Device signature':'Legacy bearer'],['State',row=>state(row.revoked?'revoked':'active')]],data.clients||[],{emptyTitle:'No enrolled devices'}));
+  this.root.append(this.buildTokenGeneratorPanel());
+  const clientTypeLabel=row=>row.type==='oauth_agent'?'OAuth Agent':row.type==='api_key'?'API Key':'CLI Device';
+  this.section('clients','Devices, API keys & OAuth agents','Enrolled CLI devices, SDK API keys, and connected OAuth agents.',(body,data)=>{
+   const revokeFeedback=element('div','proposal-feedback');revokeFeedback.hidden=true;
+   body.append(InventoryTable([
+    ['Name',row=>row.name],
+    ['Type',row=>element('span','workload-type',clientTypeLabel(row))],
+    ['Client ID',row=>hashBadge(row.id)],
+    ['Authentication',row=>row.type==='oauth_agent'?'OAuth 2.0 Bearer':row.publicKey?'Device signature':'Legacy bearer'],
+    ['State',row=>state(row.revoked?'revoked':'active')],
+    ['Action',row=>{
+     if(row.revoked)return element('span','muted','Revoked');
+     const btn=Button({label:'Revoke',onClick:()=>{
+      this.submitProposal({endpoint:'/api/access/clients/'+encodeURIComponent(row.id)+'/revoke',payload:{},feedback:revokeFeedback,submitButton:btn,successMessage:`Revoked "${row.name}".`});
+     }});
+     return btn;
+    }],
+   ],data.clients||[],{emptyTitle:'No enrolled devices'}));
+   body.append(revokeFeedback);
    for(const row of (data.clients||[]).filter(row=>!row.revoked))body.append(this.command('Revoke '+row.name,['clients','revoke',row.id],'Inspect the device identity before revoking it in your terminal.'));
   });
-  this.section('grants','Authorization windows','Finite deployment scopes, expiration and usage budgets.',(body,data)=>body.append(InventoryTable([
-   ['Grant',row=>hashBadge(row.id)],['Device',row=>row.device],['Host',row=>row.host],['Applications',row=>(row.apps||[]).join(', ')],['Scope',row=>row.scope],['Usage',row=>`${row.uses} / ${row.maxUses}`],['Expires',row=>humanTime(row.expiresAt)],['State',row=>state(row.revoked?'revoked':row.expiresAt<Date.now()?'expired':row.uses>=row.maxUses?'exhausted':'active')],
-  ],values(data.authorizations),{emptyTitle:'No authorization windows',emptyDescription:'Grant a bounded deployment window from a trusted terminal when needed.'})));
+  this.section('grants','Authorization windows','Scoped permissions, expiration, and usage budgets across devices, API keys, and OAuth agents.',(body,data)=>{
+   const grantFeedback=element('div','proposal-feedback');grantFeedback.hidden=true;
+   const grantTargets=row=>{
+    const parts=[];
+    if(row.apps?.length)parts.push(row.apps.join(', '));
+    if(row.swarmId&&row.swarmId!=='default')parts.push('swarm:'+row.swarmId);
+    if(row.appPrefix)parts.push(`prefix:${row.appPrefix}* (max ${row.maxApps})`);
+    return parts.join(' · ')||(row.scope==='all'?'All resources':'Controller-wide');
+   };
+   const grantState=row=>{
+    if(row.revoked)return 'revoked';
+    if(!row.noExpiry&&row.expiresAt&&row.expiresAt<Date.now())return 'expired';
+    if(row.scope!=='all'&&!row.unlimitedUses&&row.uses>=row.maxUses)return 'exhausted';
+    return 'active';
+   };
+   body.append(InventoryTable([
+    ['Grant',row=>hashBadge(row.id)],
+    ['Client',row=>hashBadge(row.device)],
+    ['Role / Scope',row=>row.preset?`${row.preset} (${row.scope})`:row.scope],
+    ['Targets',grantTargets],
+    ['Usage',row=>row.scope==='all'||row.unlimitedUses?`${row.uses} / Unlimited`:`${row.uses} / ${row.maxUses}`],
+    ['Expires',row=>row.scope==='all'||row.noExpiry||!row.expiresAt?'Never':humanTime(row.expiresAt)],
+    ['State',row=>state(grantState(row))],
+    ['Action',row=>{
+     if(row.revoked)return element('span','muted','Revoked');
+     const btn=Button({label:'Revoke',onClick:()=>{
+      this.submitProposal({endpoint:'/api/access/authorizations/'+encodeURIComponent(row.id)+'/revoke',payload:{},feedback:grantFeedback,submitButton:btn,successMessage:`Authorization ${row.id.slice(0,8)} revoked.`});
+     }});
+     return btn;
+    }],
+   ],values(data.authorizations),{emptyTitle:'No authorization windows',emptyDescription:'Generate an API key above or grant a bounded deployment window from a trusted terminal.'}));
+   body.append(grantFeedback);
+  });
   this.root.append(this.command('Inspect authorization windows',['authorizations','list']));
+ }
+ buildTokenGeneratorPanel(){
+  const panel=Panel('Generate API key or scoped CLI token','Create a least-privilege credential for an SDK, CI pipeline, coding agent, or another machine in one owner-approved step.');
+  const presets=this.results.presets?.status==='fulfilled'&&Array.isArray(this.results.presets.value?.presets)?this.results.presets.value.presets:[
+   {name:'read-only',label:'Read-only monitor',description:'Inspect apps, logs, metrics, swarms, and Fused status without mutations.'},
+   {name:'app-deployer',label:'App deployer',description:'Deploy, restart, and inspect logs for scoped apps.'},
+   {name:'fused-deployer',label:'Minion & Fused deployer',description:'Deploy Minion/Fused apps, manage volumes and cron jobs, and bind Fused credentials.'},
+   {name:'swarm-operator',label:'Swarm operator',description:'Deploy, scale, rollback, and control lifecycle for apps inside a swarm.'},
+   {name:'sandbox-agent',label:'Sandbox agent',description:'Create, deploy, and manage prefixed sandbox apps up to a cap.'},
+   {name:'fleet-admin',label:'Fleet admin',description:'Enroll and revoke worker servers on this controller.'},
+  ];
+  const allPresets=[...presets,{name:'all',label:'Full admin (All access)',description:'Unrestricted controller administration including settings, Fused Engine URL, and secrets.'}];
+  const form=element('form','inline-form token-create-form');
+  const grid=element('div','token-form-grid');
+  const field=(labelText,ctrl)=>{const wrap=element('label','field-label');wrap.append(element('span','',labelText),ctrl);return wrap;};
+  const nameInput=element('input','filter-input');nameInput.name='name';nameInput.placeholder='ci-minion-deployer';nameInput.required=true;nameInput.autocomplete='off';
+  const typeSelect=element('select','filter-input');typeSelect.name='type';
+  for(const [val,lbl]of[['api_key','API Key (SDK / automation)'],['cli','Scoped CLI Device (multi-machine)']])typeSelect.append(Object.assign(element('option','',lbl),{value:val}));
+  const presetSelect=element('select','filter-input');presetSelect.name='preset';
+  for(const p of allPresets){const opt=Object.assign(element('option','',`${p.label||p.title||p.name} (${p.name})`),{value:p.name});if(p.name==='fused-deployer')opt.selected=true;presetSelect.append(opt);}
+  const expirySelect=element('select','filter-input');expirySelect.name='expiry';
+  for(const [val,lbl]of[['3600','1 hour'],['86400','24 hours'],['604800','7 days'],['2592000','30 days'],['7776000','90 days'],['31536000','1 year'],['none','No expiry (until revoked)']])expirySelect.append(Object.assign(element('option','',lbl),{value:val,selected:val==='2592000'}));
+  const usesSelect=element('select','filter-input');usesSelect.name='uses';
+  for(const [val,lbl]of[['20','20 uses'],['100','100 uses'],['1000','1,000 uses'],['unlimited','Unlimited uses']])usesSelect.append(Object.assign(element('option','',lbl),{value:val,selected:val==='unlimited'}));
+  const appsInput=element('input','filter-input');appsInput.name='apps';appsInput.placeholder='minion-app, api (comma-separated)';appsInput.autocomplete='off';
+  const swarmInput=element('input','filter-input');swarmInput.name='swarm';swarmInput.placeholder='optional swarm name';swarmInput.autocomplete='off';
+  const prefixInput=element('input','filter-input');prefixInput.name='appPrefix';prefixInput.placeholder='agent- (ends with -)';prefixInput.autocomplete='off';
+  const maxAppsInput=element('input','filter-input');maxAppsInput.name='maxApps';maxAppsInput.type='number';maxAppsInput.min='1';maxAppsInput.max='20';maxAppsInput.value='5';
+  const secretsInput=element('input','filter-input');secretsInput.name='secrets';secretsInput.placeholder='optional secret names';secretsInput.autocomplete='off';
+  grid.append(
+   field('Credential name',nameInput),
+   field('Credential type',typeSelect),
+   field('Purpose preset',presetSelect),
+   field('Expiry',expirySelect),
+   field('Usage limit',usesSelect),
+   field('Target apps',appsInput),
+   field('Or target swarm',swarmInput),
+   field('Or sandbox prefix',prefixInput),
+   field('Max sandbox apps',maxAppsInput),
+   field('Allowed secrets',secretsInput),
+  );
+  const presetDesc=element('p','muted','');
+  const scopedControls=[expirySelect,usesSelect,appsInput,swarmInput,prefixInput,maxAppsInput,secretsInput];
+  const updateDesc=()=>{
+   const found=allPresets.find(p=>p.name===presetSelect.value);
+   presetDesc.textContent=found?found.description:'';
+   const isAll=presetSelect.value==='all';
+   for(const ctrl of scopedControls)ctrl.disabled=isAll;
+  };
+  presetSelect.addEventListener('change',updateDesc);
+  updateDesc();
+  const submit=Button({label:'Generate scoped credential',variant:'primary'});submit.type='submit';
+  const actions=element('div','inline-form-actions');actions.append(submit);
+  const feedback=element('div','proposal-feedback');feedback.hidden=true;
+  const issuedBox=element('div','issued-credential-box');issuedBox.hidden=true;
+  const renderIssued=result=>{
+   if(!result?.credential){issuedBox.hidden=true;return;}
+   const sdkJson=JSON.stringify({controllerUrl:result.controllerUrl,credential:result.credential,clientId:result.clientId},null,2);
+   const cliCmd=`printf '%s\\n' '${JSON.stringify({controllerUrl:result.controllerUrl,credential:result.credential,clientId:result.clientId}).replace(/'/g,"'\\''")}' | hostlier connect ${result.controllerUrl} --name ${(result.name||'device').replace(/[^a-zA-Z0-9._-]/g,'-')} --credential-stdin`;
+   issuedBox.hidden=false;
+   issuedBox.replaceChildren();
+   const copyBtn=(label,value)=>Button({label,onClick:e=>{navigator.clipboard?.writeText(value);e.currentTarget.textContent='Copied';setTimeout(()=>{e.currentTarget.textContent=label;},1500);}});
+   const dismissBtn=Button({label:'Dismiss',onClick:()=>{this.lastIssuedToken=null;issuedBox.hidden=true;}});
+   const sdkActions=element('div','inline-form-actions');sdkActions.append(copyBtn('Copy SDK JSON',sdkJson));
+   const cliActions=element('div','inline-form-actions');cliActions.append(copyBtn('Copy CLI connect command',cliCmd),dismissBtn);
+   issuedBox.append(
+    element('strong','',`One-time credential for "${result.name}" (save now)`),
+    element('p','muted','For Cloud SDKs (save as hostlier-credential.json with 0600 permissions):'),
+    element('pre','code-block',sdkJson),
+    sdkActions,
+    element('p','muted','To install on another device or agent CLI:'),
+    element('pre','code-block',cliCmd),
+    cliActions,
+   );
+  };
+  if(this.lastIssuedToken)renderIssued(this.lastIssuedToken);
+  form.append(grid,presetDesc,actions,feedback,issuedBox);
+  form.addEventListener('submit',event=>{
+   event.preventDefault();
+   const split=v=>v.split(',').map(s=>s.trim()).filter(Boolean);
+   const preset=presetSelect.value;
+   const payload={name:nameInput.value.trim(),type:typeSelect.value};
+   if(preset&&preset!=='all'){
+    payload.preset=preset;
+    const apps=split(appsInput.value),secrets=split(secretsInput.value),swarm=swarmInput.value.trim(),appPrefix=prefixInput.value.trim();
+    if(apps.length)payload.apps=apps;
+    if(swarm)payload.swarm=swarm;
+    if(appPrefix){payload.appPrefix=appPrefix;payload.maxApps=Number(maxAppsInput.value)||5;}
+    if(secrets.length)payload.secrets=secrets;
+    if(expirySelect.value==='none')payload.noExpiry=true;else payload.durationSeconds=Number(expirySelect.value);
+    if(usesSelect.value==='unlimited')payload.unlimitedUses=true;else payload.maxUses=Number(usesSelect.value);
+   }
+   this.submitProposal({
+    endpoint:'/api/access/tokens',payload,feedback,submitButton:submit,
+    successMessage:`Credential "${payload.name}" issued. Copy it now — it will not be shown again.`,
+    onSuccess:result=>{
+     nameInput.value='';
+     if(result?.credential){this.lastIssuedToken=result;renderIssued(result);}
+    },
+   });
+  });
+  panel.content.append(form);
+  return panel.node;
  }
  settings(){
   const snapshot=this.context.snapshot?.();
@@ -364,6 +514,9 @@ export class DomainView {
 
   this.root.append(grid);
 
+  // Fused Engine URL (admin-only) & Fused account connection.
+  this.root.append(this.buildFusedPanel());
+
   // Secret references stay cleanly visible with shortened revision chips.
   this.section('secrets','Secret references','Secret names and active revisions. Encrypted values never enter the dashboard.',(body,data)=>{
    const secrets=data.secrets||[];
@@ -382,5 +535,76 @@ export class DomainView {
   cliBody.append(this.command('Inspect controller',['doctor']),this.command('Add a route domain',['domains','add','DOMAIN']),this.command('Store or rotate a secret',['secret','set','SECRET_NAME','--stdin'],'Read the value securely in your terminal. Never put secret values in command arguments.'));
   cli.append(cliBody);
   this.root.append(cli);
+ }
+ buildFusedPanel(){
+  const panel=Panel('Fused Engine & account','Configure which Fused Engine this controller uses (admin only) and connect your Fused account with one click.');
+  const fusedData=this.results.fused?.status==='fulfilled'?this.results.fused.value:null;
+  const currentEngine=fusedData?.engineUrl||'https://eng.usefused.com';
+  const connections=fusedData?.connections||{};
+
+  // Admin-only Engine URL form.
+  const cfgForm=element('form','inline-form fused-config-form');
+  const engineInput=element('input','filter-input');engineInput.name='engineUrl';engineInput.value=currentEngine;engineInput.placeholder='https://eng.usefused.com';engineInput.autocomplete='off';engineInput.setAttribute('aria-label','Fused Engine URL');
+  const saveBtn=Button({label:'Save Engine URL (Admin)',variant:'primary'});saveBtn.type='submit';
+  const cfgFeedback=element('div','proposal-feedback');cfgFeedback.hidden=true;
+  const cfgRow=element('div','inline-form-row');cfgRow.append(engineInput,saveBtn);
+  cfgForm.append(element('p','muted','Only an admin (owner passkey or all-access login) can change the controller’s Fused Engine URL.'),cfgRow,cfgFeedback);
+  cfgForm.addEventListener('submit',event=>{
+   event.preventDefault();
+   const engineUrl=engineInput.value.trim();
+   this.submitProposal({endpoint:'/api/fused/config',payload:{engineUrl},feedback:cfgFeedback,submitButton:saveBtn,successMessage:`Fused Engine URL updated to ${engineUrl||'default (https://eng.usefused.com)'}.`});
+  });
+  panel.content.append(cfgForm);
+
+  // Connected accounts table & 1-click connect form.
+  const rows=Object.entries(connections).map(([name,item])=>({name,...item}));
+  const connFeedback=element('div','proposal-feedback');connFeedback.hidden=true;
+  const connectForm=element('form','inline-form fused-connect-form');
+  const connName=element('input','filter-input');connName.name='name';connName.value='default';connName.placeholder='default';connName.autocomplete='off';connName.setAttribute('aria-label','Connection name');
+  const connectBtn=Button({label:'Connect Fused account',variant:'primary'});connectBtn.type='submit';
+  const connectRow=element('div','inline-form-row');connectRow.append(connName,connectBtn);
+  const renderPendingFused=pending=>{
+   if(!pending?.authorizationUrl)return;
+   connFeedback.hidden=false;
+   connFeedback.replaceChildren();
+   connFeedback.className='proposal-feedback is-pending';
+   const link=element('a','button button-primary','Open Fused sign-in & authorize ↗');
+   link.href=pending.authorizationUrl;link.target='_blank';link.rel='noopener noreferrer';
+   const dismiss=Button({label:'Dismiss',onClick:()=>{this.pendingFusedAuth=null;connFeedback.hidden=true;}});
+   const pendingActions=element('div','proposal-pending-actions');pendingActions.append(link,dismiss);
+   connFeedback.append(element('p','',`Complete Fused sign-in in your browser for connection "${pending.name}". After authorizing, return here.`),pendingActions);
+  };
+  if(this.pendingFusedAuth)renderPendingFused(this.pendingFusedAuth);
+  connectForm.append(element('h3','subheading','Fused account connections'),connectRow,connFeedback);
+  connectForm.addEventListener('submit',event=>{
+   event.preventDefault();
+   const name=connName.value.trim()||'default';
+   this.submitProposal({
+    endpoint:'/api/fused/connect',payload:{name},feedback:connFeedback,submitButton:connectBtn,
+    successMessage:`Fused authorization ready for "${name}".`,
+    onSuccess:result=>{
+     if(result?.authorizationUrl){this.pendingFusedAuth={name,authorizationUrl:result.authorizationUrl};renderPendingFused(this.pendingFusedAuth);}
+    },
+   });
+  });
+  panel.content.append(connectForm);
+  if(rows.length){
+   panel.content.append(InventoryTable([
+    ['Connection',row=>row.name],
+    ['Engine URL',row=>row.engineUrl||'—'],
+    ['Status',row=>state(row.status==='connected'?'active':row.status)],
+    ['Buckets',row=>String((row.buckets||[]).length)],
+    ['Expires',row=>row.expiresAt?humanTime(row.expiresAt):'—'],
+    ['Action',row=>{
+     const btn=Button({label:'Disconnect',onClick:()=>{
+      this.submitProposal({endpoint:'/api/fused/disconnect',payload:{name:row.name},feedback:connFeedback,submitButton:btn,successMessage:`Disconnected Fused connection "${row.name}".`});
+     }});
+     return btn;
+    }],
+   ],rows));
+  }else{
+   panel.content.append(EmptyState('No Fused account connected','Click "Connect Fused account" above to link your Fused account to this controller.'));
+  }
+  return panel.node;
  }
 }

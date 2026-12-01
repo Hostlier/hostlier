@@ -9,7 +9,7 @@ import (
 
 // publicAccessEndpoint allows only proof-checked ceremonies and bounded request creation.
 func publicAccessEndpoint(r *http.Request) bool {
-	return r.Method == "POST" && map[string]bool{"/v1/access/pair/start": true, "/v1/access/pair/redeem": true, "/v1/access/pair/poll": true, "/v1/access/passkey/register/begin": true, "/v1/access/passkey/register/finish": true, "/v1/access/passkey/decision/begin": true, "/v1/access/passkey/decision/finish": true, "/v1/access/passkey/pair/begin": true, "/v1/access/passkey/pair/finish": true}[r.URL.Path] || r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/v1/access/pair/review/")
+	return r.Method == "POST" && map[string]bool{"/v1/access/pair/start": true, "/v1/access/pair/redeem": true, "/v1/access/pair/poll": true, "/v1/access/passkey/register/begin": true, "/v1/access/passkey/register/finish": true, "/v1/access/passkey/decision/begin": true, "/v1/access/passkey/decision/finish": true, "/v1/access/passkey/pair/begin": true, "/v1/access/passkey/pair/finish": true, "/v1/access/passkey/oauth/begin": true, "/v1/access/passkey/oauth/finish": true}[r.URL.Path] || r.Method == "GET" && (strings.HasPrefix(r.URL.Path, "/v1/access/pair/review/") || strings.HasPrefix(r.URL.Path, "/v1/access/oauth/review/") || r.URL.Path == "/v1/access/presets")
 }
 
 // apiAccess routes browser and terminal enrollment without granting ordinary API tokens owner authority.
@@ -26,6 +26,10 @@ func (c *Controller) apiAccess(r *http.Request, p []string, actor string) (any, 
 	if r.URL.Path == "/v1/access/bootstrap" {
 		return c.passkeyBootstrap(r, actor)
 	}
+	// One-step scoped API key and multi-device CLI token creation requires owner/all-access approval.
+	if r.URL.Path == "/v1/access/tokens" {
+		return c.createAccessToken(r, actor)
+	}
 	// Proceed only for this explicitly validated protocol state.
 	if r.URL.Path == "/v1/access/pair/code" {
 		// Reject the request: Pairing codes require protected server administration or a passkey.
@@ -34,7 +38,14 @@ func (c *Controller) apiAccess(r *http.Request, p []string, actor string) (any, 
 		}
 		return c.adminPairCode(r)
 	}
-	handlers := map[string]func(*http.Request) (any, error){"/v1/access/pair/start": c.startCLIPairing, "/v1/access/pair/redeem": c.redeemCLIPairing, "/v1/access/pair/poll": c.pollCLIPairing, "/v1/access/passkey/register/begin": c.beginPasskeyRegistration, "/v1/access/passkey/register/finish": c.finishPasskeyRegistration, "/v1/access/passkey/decision/begin": c.beginPasskeyDecision, "/v1/access/passkey/decision/finish": c.finishPasskeyDecision, "/v1/access/passkey/pair/begin": c.beginPasskeyPairing, "/v1/access/passkey/pair/finish": c.finishPasskeyPairing}
+	// Local administrator approval helper for OAuth consent ceremonies.
+	if r.URL.Path == "/v1/access/oauth/approve" {
+		if actor != "local" {
+			return nil, model.Err("UNAUTHORIZED", "Direct OAuth approval requires protected server administration or a passkey")
+		}
+		return c.adminApproveOAuth(r)
+	}
+	handlers := map[string]func(*http.Request) (any, error){"/v1/access/pair/start": c.startCLIPairing, "/v1/access/pair/redeem": c.redeemCLIPairing, "/v1/access/pair/poll": c.pollCLIPairing, "/v1/access/passkey/register/begin": c.beginPasskeyRegistration, "/v1/access/passkey/register/finish": c.finishPasskeyRegistration, "/v1/access/passkey/decision/begin": c.beginPasskeyDecision, "/v1/access/passkey/decision/finish": c.finishPasskeyDecision, "/v1/access/passkey/pair/begin": c.beginPasskeyPairing, "/v1/access/passkey/pair/finish": c.finishPasskeyPairing, "/v1/access/passkey/oauth/begin": c.beginPasskeyOAuth, "/v1/access/passkey/oauth/finish": c.finishPasskeyOAuth}
 	// Proceed only for this explicitly validated protocol state.
 	if handler := handlers[r.URL.Path]; handler != nil {
 		return handler(r)
@@ -75,6 +86,11 @@ func (c *Controller) pruneAccess() {
 			delete(c.access.Pairings, id)
 		}
 	}
+	for id, v := range c.access.OAuthRequests {
+		if !now.Before(v.ExpiresAt) {
+			delete(c.access.OAuthRequests, id)
+		}
+	}
 }
 
 // keepBrowserCeremony returns an opaque handle while retaining all authority server-side.
@@ -106,11 +122,17 @@ func (c *Controller) takeBrowserCeremony(r *http.Request, kind string) (browserC
 	return v, nil
 }
 
-// accessRead exposes only the nonsecret review for an opaque pairing request.
+// accessRead exposes only the nonsecret review for an opaque pairing request and static presets catalog.
 func (c *Controller) accessRead(r *http.Request, p []string) (any, error) {
+	if r.Method == "GET" && len(p) == 3 && p[2] == "presets" {
+		return c.accessPresets(), nil
+	}
 	// No other browser API resource is available without a verified proof.
 	if r.Method == "GET" && len(p) == 5 && p[2] == "pair" && p[3] == "review" {
 		return c.pairReview(p[4])
+	}
+	if r.Method == "GET" && len(p) == 5 && p[2] == "oauth" && p[3] == "review" {
+		return c.oauthReview(p[4])
 	}
 	return endpointNotFound()
 }

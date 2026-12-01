@@ -12,14 +12,17 @@ import (
 // apiApps routes authenticated requests for application status and lifecycle.
 func (c *Controller) apiApps(r *http.Request, p []string, actor string) (any, error) {
 
-	// Return the persisted application inventory.
+	// Return the persisted application inventory, filtered to the caller's authorized scope.
 	if matches(r, p, "GET", 2, "") {
 		query := store.CollectionQuery{}
 		if r.URL.Query().Get("includeDeleted") != "true" {
 			query.ExcludeStatus = "deleted"
 		}
 		apps, err := collectionValues[*Application](r.Context(), c.store, "applications", query)
-		return map[string]any{"applications": apps}, err
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"applications": c.filterAppsForActor(actor, apps)}, nil
 	}
 	// Reject paths that cannot identify an application.
 	if len(p) < 3 {
@@ -141,6 +144,25 @@ func (c *Controller) queueAppActionForJob(app *Application, action string, purge
 	}
 	op := &Operation{JobID: jobID, SwarmID: c.appSwarmID(app.Name), ID: random(), Kind: "action", Name: app.Name, Action: action, Purge: purge, Status: "queued", Actor: actor}
 	return c.acceptOperation(op)
+}
+
+// filterAppsForActor narrows application listings to apps covered by a scoped actor's grants.
+func (c *Controller) filterAppsForActor(actor string, apps []*Application) []*Application {
+	if c.unrestrictedSwarmActor(actor) {
+		return apps
+	}
+	for _, g := range c.state.Authorizations {
+		if g.Device == actor && g.Host == "local" && g.Scope == "actions" && c.authorizationLive(g) && containsName(g.Actions, model.AppsRead) && actionGrantUnscoped(g) {
+			return apps
+		}
+	}
+	out := []*Application{}
+	for _, app := range apps {
+		if c.swarmAppVisible(actor, c.appSwarmID(app.Name), app.Name) {
+			out = append(out, app)
+		}
+	}
+	return out
 }
 
 // runtimeInspector supplies optional safe application diagnostics.

@@ -10,14 +10,38 @@ import (
 // fused manages controller-owned OAuth grants without handling Engine tokens in the CLI.
 func (s *session) fused() error {
 	// Status reads never create an approval request.
-	if s.sub == "list" || s.sub == "status" {
+	if s.sub == "" || s.sub == "list" || s.sub == "status" {
 		return s.getPrint("/v1/fused")
+	}
+	// Admin-only controller Fused Engine URL configuration.
+	if s.sub == "config" {
+		return s.fusedConfig()
+	}
+	// Default the connection name to "default" for easy one-command connect/refresh/disconnect.
+	if s.target == "" && (s.sub == "connect" || s.sub == "refresh" || s.sub == "disconnect") {
+		s.target = "default"
 	}
 	// A mutation must identify its exact connection.
 	if s.target == "" {
 		return model.Err("ARGUMENTS", "Fused connection name required")
 	}
 	return s.fusedChange()
+}
+
+// fusedConfig shows or updates the controller's default Fused Engine URL (admin only).
+func (s *session) fusedConfig() error {
+	engineURL, hasFlag := s.flags["engine-url"]
+	if !hasFlag && s.target == "" {
+		return s.getPrint("/v1/fused")
+	}
+	if engineURL == "" && s.target != "" {
+		engineURL = s.target
+	}
+	var result any
+	if err := s.request("PUT", "/v1/fused/config", map[string]string{"engineUrl": engineURL}, &result); err != nil {
+		return err
+	}
+	return s.print(result)
 }
 
 // fusedChange dispatches named mutations after the common status and identity checks.

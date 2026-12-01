@@ -25,6 +25,8 @@ var inventoryReadRoutes = map[string]string{
 	"/api/access/clients":          "/v1/clients",
 	"/api/access/authorizations":   "/v1/authorizations",
 	"/api/access/approval":         "/v1/human/status",
+	"/api/access/presets":          "/v1/access/presets",
+	"/api/fused":                   "/v1/fused",
 	"/api/settings/domains":        "/v1/domains",
 	"/api/settings/secrets":        "/v1/secrets",
 	"/api/settings/doctor":         "/v1/doctor",

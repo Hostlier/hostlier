@@ -12,7 +12,20 @@ import (
 
 // fusedConnectDynamic relays the loopback authorization code while all OAuth credentials stay on the controller.
 func (s *session) fusedConnectDynamic() error {
-	return s.fusedConnectDynamicWith(map[string]any{"engineUrl": s.flags["engine-url"]})
+	engineURL := s.flags["engine-url"]
+	if engineURL == "" {
+		var status struct {
+			EngineURL string `json:"engineUrl"`
+		}
+		if err := s.remote.Request(s.ctx, "GET", "/v1/fused", nil, &status); err == nil && status.EngineURL != "" {
+			engineURL = status.EngineURL
+		}
+	}
+	body := map[string]any{}
+	if engineURL != "" {
+		body["engineUrl"] = engineURL
+	}
+	return s.fusedConnectDynamicWith(body)
 }
 
 // fusedConnectDynamicWith shares loopback delivery and PKCE-state validation across both consent modes.
@@ -112,7 +125,13 @@ func validFusedRelay(r *http.Request, host, state string) bool {
 	return r.Method == "GET" && r.Host == host && r.URL.Path == "/fused/callback" && r.URL.Query().Get("state") == state && len(r.URL.RawQuery) < 8192
 }
 
-// openDeployConsent limits browser launches to the Engine explicitly configured by this interactive deployment.
+// openDeployConsent limits browser launches to the Engine explicitly configured by this interactive command.
 func (s *session) openDeployConsent(u *url.URL, engine any) bool {
-	return s.command == "deploy" && s.interactive && u.Scheme+"://"+u.Host == engine
+	if !s.interactive || (s.command != "deploy" && s.command != "fused") {
+		return false
+	}
+	if engineStr, ok := engine.(string); ok && engineStr != "" {
+		return u.Scheme+"://"+u.Host == engineStr
+	}
+	return u.Scheme == "https"
 }

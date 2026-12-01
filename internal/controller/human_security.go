@@ -16,7 +16,7 @@ func (c *Controller) initializeHuman() error {
 	if c.state.Authorizations == nil {
 		c.state.Authorizations = map[string]*Authorization{}
 	}
-	c.access = accessState{Ceremonies: map[string]browserCeremony{}, Bootstraps: map[string]time.Time{}, Pairings: map[string]*cliPairing{}}
+	c.access = accessState{Ceremonies: map[string]browserCeremony{}, Bootstraps: map[string]time.Time{}, Pairings: map[string]*cliPairing{}, OAuthRequests: map[string]*oauthAuthRequest{}}
 	c.human = humanSecurity{Ceremonies: map[string]humanCeremony{}}
 	// Apply this check before granting authority or advancing protocol state.
 	if c.state.HumanApprovals == nil {

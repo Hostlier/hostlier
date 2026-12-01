@@ -1,10 +1,42 @@
 package controller
 
-import "time"
+import (
+	"slices"
+	"time"
 
-// allAccess treats only a completely empty permission selection as unrestricted.
+	"hostlier/internal/model"
+)
+
+const (
+	maxGrantDurationSeconds int64 = 365 * 24 * 3600
+	maxGrantUses            int   = 10000
+)
+
+// allAccess treats only a completely empty permission selection (or explicit "all") as unrestricted.
 func (s deploymentScope) allAccess() bool {
-	return s.Swarm == "" && len(s.Actions) == 0 && len(s.Apps) == 0 && len(s.Secrets) == 0 && len(s.CreateSecrets) == 0 && s.DurationSeconds == 0 && s.MaxUses == 0
+	return (s.Preset == "" || s.Preset == "all") && s.Swarm == "" && len(s.Actions) == 0 && len(s.Apps) == 0 && len(s.Secrets) == 0 && len(s.CreateSecrets) == 0 && s.DurationSeconds == 0 && s.MaxUses == 0 && !s.NoExpiry && !s.UnlimitedUses && s.AppPrefix == "" && s.MaxApps == 0 && s.RouteDomain == "" && !s.KeepApps
+}
+
+// normalize resolves an optional named preset into explicit permission actions idempotently.
+func (s deploymentScope) normalize() (deploymentScope, error) {
+	if s.Preset == "" {
+		return s, nil
+	}
+	if s.Preset == "all" {
+		if len(s.Actions) != 0 {
+			return s, model.Err("INVALID_AUTHORIZATION", "Specify either a permission preset or explicit actions, not both")
+		}
+		return s, nil
+	}
+	actions, ok := model.PresetActions(s.Preset)
+	if !ok {
+		return s, model.Err("INVALID_AUTHORIZATION", "Unknown permission preset: "+s.Preset)
+	}
+	if len(s.Actions) != 0 && !slices.Equal(s.Actions, actions) {
+		return s, model.Err("INVALID_AUTHORIZATION", "Specify either a permission preset or explicit actions, not both")
+	}
+	s.Actions = actions
+	return s, nil
 }
 
 // accessMode persists unrestricted authority explicitly rather than inferring it from old grants.
@@ -19,10 +51,29 @@ func (s deploymentScope) accessMode() string {
 	return "deploy"
 }
 
-// authorizationExpiry reserves zero expiry exclusively for explicitly unrestricted grants.
-func (c *Controller) authorizationExpiry(mode string, seconds int64) int64 {
-	// Unrestricted grants remain valid until revoked.
-	if mode == "all" {
+// validDurationAndUses enforces explicit expiry and usage bounds while keeping omitted zeros fail-closed.
+func validDurationAndUses(seconds int64, noExpiry bool, maxUses int, unlimited bool) bool {
+	if noExpiry {
+		if seconds != 0 {
+			return false
+		}
+	} else if seconds < 60 || seconds > maxGrantDurationSeconds {
+		return false
+	}
+	if unlimited {
+		if maxUses != 0 {
+			return false
+		}
+	} else if maxUses < 1 || maxUses > maxGrantUses {
+		return false
+	}
+	return true
+}
+
+// authorizationExpiry reserves zero expiry for unrestricted or explicitly non-expiring grants.
+func (c *Controller) authorizationExpiry(mode string, seconds int64, noExpiry bool) int64 {
+	// Unrestricted and explicitly non-expiring grants remain valid until revoked.
+	if mode == "all" || noExpiry {
 		return 0
 	}
 	return c.opts.Now().Add(time.Duration(seconds) * time.Second).UnixMilli()
@@ -30,7 +81,12 @@ func (c *Controller) authorizationExpiry(mode string, seconds int64) int64 {
 
 // authorizationUnexpired never upgrades a legacy zero-expiry deployment grant.
 func (c *Controller) authorizationUnexpired(g *Authorization) bool {
-	return g.Scope == "all" && g.ExpiresAt == 0 || g.ExpiresAt > c.opts.Now().UnixMilli()
+	return (g.Scope == "all" || g.NoExpiry) && g.ExpiresAt == 0 || g.ExpiresAt > c.opts.Now().UnixMilli()
+}
+
+// hasRemainingUse checks whether a grant still has capacity for another authorized operation.
+func (g *Authorization) hasRemainingUse() bool {
+	return g.Scope == "all" || g.UnlimitedUses || g.Uses < g.MaxUses
 }
 
 // applyAllAccessAuthorization retains the normal encrypted, device-bound execution receipt.

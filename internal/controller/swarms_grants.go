@@ -42,7 +42,7 @@ func (c *Controller) remoteSwarm(host, selector, actor string) (model.Swarm, err
 
 // grantProjectSwarm verifies both the requested group and any existing application's membership.
 func (c *Controller) grantProjectSwarm(g *Authorization, p model.Project, remote bool) bool {
-	if !containsName(g.Apps, p.Name) && !(g.Scope == "actions" && g.SwarmID != "" && len(g.Apps) == 0) {
+	if !c.grantCanDeploy(g, p.Name) && !(g.Scope == "actions" && g.SwarmID != "" && len(g.Apps) == 0 && !sandboxGrant(g)) {
 		return false
 	}
 	id := model.DefaultSwarm
@@ -97,7 +97,7 @@ func actionSwarmRequest(g *Authorization, a *HumanApproval, request humanRequest
 }
 
 // actionAppSwarm binds lifecycle permission to the app group observed during review.
-func actionAppSwarm(g *Authorization, a *HumanApproval, app string) bool {
+func (c *Controller) actionAppSwarm(g *Authorization, a *HumanApproval, app string) bool {
 	if app == "" {
 		return true
 	}
@@ -111,6 +111,9 @@ func actionAppSwarm(g *Authorization, a *HumanApproval, app string) bool {
 	id := review.SwarmID
 	if review.Plan.ID != "" {
 		id = review.Plan.SwarmID
+		if sandboxGrant(g) {
+			return grantSwarmMatches(g, id) && c.grantCanDeploy(g, app)
+		}
 	}
 	return grantSwarmApp(g, id, app)
 }

@@ -8,9 +8,9 @@ import (
 	"hostlier/internal/model"
 )
 
-// validActionLimits accepts exact capabilities with finite lifetime and use limits.
+// validActionLimits accepts exact capabilities with explicit lifetime and use limits.
 func validActionLimits(input authorizationRequest) bool {
-	if len(input.Actions) == 0 || len(input.Actions) > 20 || len(input.Apps) > 20 || len(input.Secrets) > 20 || input.AppPrefix != "" || input.MaxApps != 0 || input.RouteDomain != "" || input.KeepApps || input.DurationSeconds < 60 || input.DurationSeconds > 28800 || input.MaxUses < 1 || input.MaxUses > 100 {
+	if len(input.Actions) == 0 || len(input.Actions) > 32 || len(input.Apps) > 20 || len(input.Secrets) > 20 || !validDurationAndUses(input.DurationSeconds, input.NoExpiry, input.MaxUses, input.UnlimitedUses) {
 		return false
 	}
 	seen := map[string]bool{}
@@ -19,17 +19,28 @@ func validActionLimits(input authorizationRequest) bool {
 			return false
 		}
 		seen[action] = true
-		if action == model.SwarmsManage && len(input.Apps) != 0 {
+		if action == model.SwarmsManage && (len(input.Apps) != 0 || input.AppPrefix != "") {
 			return false
 		}
-		if (strings.HasPrefix(action, "apps.") || strings.HasPrefix(action, "sidecars.")) && len(input.Apps) == 0 && input.Swarm == "" {
+		if appTargetRequiredAction(action) && len(input.Apps) == 0 && input.Swarm == "" && input.AppPrefix == "" {
 			return false
 		}
 		if strings.HasPrefix(action, "servers.") && (input.Host != "local" || input.Swarm != "") {
 			return false
 		}
+		if (action == model.FusedRead || action == model.FusedDeploy || action == model.WorkflowsRun) && input.Host != "local" {
+			return false
+		}
 	}
 	return true
+}
+
+// appTargetRequiredAction identifies mutations that must target exact apps, a swarm, or a sandbox prefix.
+func appTargetRequiredAction(action string) bool {
+	if action == model.AppsRead {
+		return false
+	}
+	return strings.HasPrefix(action, "apps.") || strings.HasPrefix(action, "sidecars.")
 }
 
 // deploymentActions records semantic changes in the immutable plan, including indirect removals.
@@ -44,6 +55,12 @@ func deploymentActions(action string, spec model.Project, prior *Application) []
 	actions := []string{permission}
 	if model.DesiredReplicas(spec) == 0 {
 		actions = append(actions, model.AppsStop)
+	}
+	if model.HasVolumes(spec) {
+		actions = append(actions, model.AppsVolumes)
+	}
+	if spec.Kind == model.CronKind || len(spec.Cron) > 0 {
+		actions = append(actions, model.AppsCron)
 	}
 	if prior != nil {
 		for name := range prior.Spec.Sidecars {
@@ -77,7 +94,7 @@ func (c *Controller) actionIntent(a *HumanApproval, request humanRequest) (strin
 	}
 	p := strings.Split(strings.Trim(path, "/"), "/")
 	if request.Method == "POST" && len(p) == 4 && p[1] == "plans" && p[3] == "apply" {
-		plan, _, ok := c.scopedPlan(a, request)
+		plan, _, ok := c.planFromApproval(a, request)
 		if !ok {
 			return host, "", nil, false
 		}
@@ -98,6 +115,11 @@ func (c *Controller) actionIntent(a *HumanApproval, request humanRequest) (strin
 		}
 		return host, p[2], actions, true
 	}
+	if request.Method == "POST" && len(p) >= 4 && p[1] == "apps" && p[3] == "cron" {
+		if _, ok := cronActionPath(p); ok {
+			return host, p[2], []string{model.AppsCron}, true
+		}
+	}
 	if len(p) >= 2 && p[1] == "swarms" && (request.Method == "POST" || request.Method == "DELETE") {
 		return host, "", []string{model.SwarmsManage}, true
 	}
@@ -108,6 +130,12 @@ func (c *Controller) actionIntent(a *HumanApproval, request humanRequest) (strin
 		if request.Method == "DELETE" && len(p) == 3 && p[1] == "hosts" {
 			return host, "", []string{model.ServersRemove}, true
 		}
+		if request.Method == "POST" && len(p) == 4 && p[1] == "fused" && (p[3] == "deploy" || p[3] == "token" || p[3] == "refresh" || p[3] == "connect") {
+			return host, "", []string{model.FusedDeploy}, true
+		}
+		if request.Method == "POST" && len(p) >= 2 && p[1] == "workflow-runs" {
+			return host, "", []string{model.WorkflowsRun}, true
+		}
 	}
 	return host, "", nil, false
 }
@@ -115,7 +143,7 @@ func (c *Controller) actionIntent(a *HumanApproval, request humanRequest) (strin
 // actionGrantAllows checks exact host, app, secret and capability boundaries for a retained request.
 func (c *Controller) actionGrantAllows(g *Authorization, a *HumanApproval, request humanRequest) bool {
 	host, app, actions, ok := c.actionIntent(a, request)
-	if !ok || g.Host != host || !hasActions(g, actions) || !actionAppSwarm(g, a, app) {
+	if !ok || g.Host != host || !hasActions(g, actions) || !c.actionAppSwarm(g, a, app) {
 		return false
 	}
 	if request.Target != nil && g.HostFingerprint != request.Target.Fingerprint {
@@ -128,8 +156,8 @@ func (c *Controller) actionGrantAllows(g *Authorization, a *HumanApproval, reque
 	if strings.HasPrefix(inner, "/v1/swarms") {
 		return actionSwarmRequest(g, a, request)
 	}
-	if plan, _, ok := c.scopedPlan(a, request); ok {
-		return grantAllowsPlan(g, plan, request)
+	if plan, _, ok := c.planFromApproval(a, request); ok {
+		return c.planAllowedForActionGrant(g, plan) && grantAllowsPlan(g, plan, request)
 	}
 	return true
 }
@@ -137,10 +165,13 @@ func (c *Controller) actionGrantAllows(g *Authorization, a *HumanApproval, reque
 // applyActionAuthorization reserves one bounded use and retains the ordinary execution receipt.
 func (c *Controller) applyActionAuthorization(a *HumanApproval, request humanRequest) bool {
 	for _, g := range c.state.Authorizations {
-		if g.Scope != "actions" || g.Device != a.Actor || !c.authorizationLive(g) || g.Uses >= g.MaxUses || !c.actionGrantAllows(g, a, request) {
+		if g.Scope != "actions" || g.Device != a.Actor || !c.authorizationLive(g) || !g.hasRemainingUse() || !c.actionGrantAllows(g, a, request) {
 			continue
 		}
 		g.Uses++
+		if plan, _, ok := c.planFromApproval(a, request); ok {
+			c.claimSandboxApp(g, plan.Spec.Name)
+		}
 		c.approveWithGrant(a, g)
 		c.log("Request authorized by action grant: "+g.ID, "", "info")
 		return true
@@ -164,11 +195,16 @@ func (c *Controller) validateActionExecution(a *HumanApproval, g *Authorization)
 // canAddServer restricts join disclosure and approval to an authorized signed-in device.
 func (c *Controller) canAddServer(actor string) bool {
 	for _, g := range c.state.Authorizations {
-		if g.Device == actor && c.authorizationLive(g) && (g.Scope == "all" || g.Scope == "actions" && g.Host == "local" && containsName(g.Actions, model.ServersAdd) && g.Uses < g.MaxUses) {
+		if g.Device == actor && c.authorizationLive(g) && (g.Scope == "all" || g.Scope == "actions" && g.Host == "local" && containsName(g.Actions, model.ServersAdd) && g.hasRemainingUse()) {
 			return true
 		}
 	}
 	return false
+}
+
+// actionGrantUnscoped reports whether an action grant has no explicit app, swarm or prefix narrowing.
+func actionGrantUnscoped(g *Authorization) bool {
+	return len(g.Apps) == 0 && g.SwarmID == "" && g.AppPrefix == ""
 }
 
 // actionRouteAllowed admits bounded preparation and reads, never direct remote mutation.
@@ -184,7 +220,7 @@ func (c *Controller) actionRouteAllowed(r *http.Request, actor string) bool {
 // actionGrantRoute keeps receipt ownership and exact app selection across local and fleet paths.
 func (c *Controller) actionGrantRoute(r *http.Request, g *Authorization) bool {
 	path := r.URL.Path
-	if path == "/v1/approvals" && r.Method == "POST" || path == "/v1/authorizations/self" && r.Method == "GET" {
+	if path == "/v1/approvals" && r.Method == "POST" || path == "/v1/authorizations/self" && r.Method == "GET" || path == "/v1/host-state" && r.Method == "GET" {
 		return true
 	}
 	p := strings.Split(strings.Trim(path, "/"), "/")
@@ -204,20 +240,26 @@ func (c *Controller) actionGrantRoute(r *http.Request, g *Authorization) bool {
 		return false
 	}
 	p = strings.Split(strings.Trim(inner, "/"), "/")
+	if !remote && c.actionLocalReadRoute(r, g, p) {
+		return true
+	}
 	if len(p) >= 2 && p[1] == "swarms" {
 		return c.swarmReadRoute(r, g, p, remote)
 	}
-	if inner == "/v1/plans" && r.Method == "POST" && g.Uses < g.MaxUses {
+	if inner == "/v1/plans" && r.Method == "POST" && g.hasRemainingUse() {
 		return c.actionPlanInput(r, g, remote)
 	}
 	if r.Method == "GET" && inner == "/v1/packages/platform" && containsName(g.Actions, model.AppsDeploy) {
+		return true
+	}
+	if r.Method == "GET" && len(p) == 2 && p[1] == "apps" && containsName(g.Actions, model.AppsRead) {
 		return true
 	}
 	if len(p) < 3 {
 		return false
 	}
 	if p[1] == "fleet-joins" && !remote {
-		return r.Method == "GET" && len(p) == 3 && containsName(g.Actions, model.ServersAdd) && g.Uses < g.MaxUses
+		return r.Method == "GET" && len(p) == 3 && containsName(g.Actions, model.ServersAdd) && g.hasRemainingUse()
 	}
 	if p[1] == "apps" {
 		return c.swarmAppReadRoute(r, p, g, remote)
@@ -235,6 +277,41 @@ func (c *Controller) actionGrantRoute(r *http.Request, g *Authorization) bool {
 		return c.scopedOperationRoute(r, p, g)
 	}
 	return containsName(g.Actions, model.AppsDeploy) && scopedArtifactRoute(r, p)
+}
+
+// actionLocalReadRoute admits read-only monitoring, Fused and workflow routes granted explicitly.
+func (c *Controller) actionLocalReadRoute(r *http.Request, g *Authorization, p []string) bool {
+	if len(p) < 2 {
+		return false
+	}
+	switch p[1] {
+	case "status":
+		return r.Method == "GET" && containsName(g.Actions, model.AppsRead) && actionGrantUnscoped(g)
+	case "logs":
+		return r.Method == "GET" && len(p) == 2 && (containsName(g.Actions, model.AppsRead) || containsName(g.Actions, model.LogsRead)) && actionGrantUnscoped(g)
+	case "telemetry":
+		if r.Method != "GET" || r.URL.Path != "/v1/telemetry/history" {
+			return false
+		}
+		sig := r.URL.Query().Get("signal")
+		allowed := (sig == "metrics" && containsName(g.Actions, model.MetricsRead)) || (sig == "logs" && containsName(g.Actions, model.LogsRead))
+		if !allowed {
+			return false
+		}
+		if actionGrantUnscoped(g) {
+			return true
+		}
+		app := r.URL.Query().Get("app")
+		return app != "" && grantSwarmApp(g, c.appSwarmID(app), app)
+	case "fused":
+		if r.Method == "GET" && len(p) == 2 {
+			return containsName(g.Actions, model.FusedRead) || containsName(g.Actions, model.FusedDeploy)
+		}
+		return r.Method == "POST" && len(p) == 4 && p[3] == "complete" && containsName(g.Actions, model.FusedDeploy) && g.hasRemainingUse()
+	case "workflow-runs":
+		return r.Method == "GET" && containsName(g.Actions, model.WorkflowsRun)
+	}
+	return false
 }
 
 // deployOnlyActions keeps legacy deployment windows from bypassing explicit lifecycle and removal permissions.

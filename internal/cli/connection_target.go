@@ -84,7 +84,7 @@ func (s *session) validateConnectionArguments() error {
 	if len(s.parsed.args) > 2 || s.sub != "" && s.flags["server"] != "" {
 		return model.Err("ARGUMENTS", "Use hostlier connect [URL | PROFILE]; choose only one profile selector")
 	}
-	allowed := map[string]bool{"ssh": true, "ssh-config": true, "ssh-socket": true, "ssh-sudo": true, "name": true, "server": true, "auth": true, "email": true, "request": true, "token-stdin": true, "json": true, "toon": true}
+	allowed := map[string]bool{"ssh": true, "ssh-config": true, "ssh-socket": true, "ssh-sudo": true, "name": true, "server": true, "auth": true, "email": true, "request": true, "token-stdin": true, "credential-stdin": true, "json": true, "toon": true}
 	// Local administration and workload flags must not be silently ignored during authentication.
 	for flag, value := range s.flags {
 		// Keep the supported compatibility choices explicit and bounded.

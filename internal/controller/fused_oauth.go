@@ -41,11 +41,25 @@ type fusedOAuthPrivate struct {
 	Runtime         *fusedRuntimeConsent
 }
 
-// apiFused routes owner-approved connection operations; deployment grants cannot enter this namespace.
+const defaultFusedEngineURL = "https://eng.usefused.com"
+
+// fusedEngineURL returns the controller's admin-configured Fused Engine origin or the default.
+func (c *Controller) fusedEngineURL() string {
+	if c.state.FusedEngineURL != "" {
+		return c.state.FusedEngineURL
+	}
+	return defaultFusedEngineURL
+}
+
+// apiFused routes owner-approved connection operations and admin-only Engine configuration.
 func (c *Controller) apiFused(r *http.Request, p []string, actor string) (any, error) {
 	// Collection reads deliberately omit encrypted payloads and client credentials.
 	if r.Method == "GET" && len(p) == 2 {
 		return c.fusedStatuses(r)
+	}
+	// Updating the controller's Fused Engine URL is strictly admin-only.
+	if r.Method == "PUT" && len(p) == 3 && p[2] == "config" {
+		return c.updateFusedConfig(r, actor)
 	}
 	// Accept only a single canonical connection name.
 	if len(p) < 3 || !scopeName.MatchString(p[2]) {
@@ -62,6 +76,30 @@ func (c *Controller) apiFused(r *http.Request, p []string, actor string) (any, e
 	}
 	// Each mutation inherits Hostlier's exact-request approval boundary.
 	return c.fusedMutation(r, p[3], name, actor)
+}
+
+// updateFusedConfig points this controller at an admin-chosen Fused Engine origin.
+func (c *Controller) updateFusedConfig(r *http.Request, actor string) (any, error) {
+	if err := c.maintenanceAdministrator(actor); err != nil {
+		return nil, model.Err("SCOPE_DENIED", "Only a controller administrator can configure the Fused Engine URL")
+	}
+	var input struct {
+		EngineURL string `json:"engineUrl"`
+	}
+	if err := decode(r, &input); err != nil {
+		return nil, err
+	}
+	raw := strings.TrimRight(strings.TrimSpace(input.EngineURL), "/")
+	if raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+			return nil, model.Err("INVALID_REQUEST", "Fused Engine URL must be a plain HTTPS origin such as https://eng.usefused.com")
+		}
+	}
+	c.state.FusedEngineURL = raw
+	c.state.Generation++
+	c.log("Fused Engine URL configured: "+c.fusedEngineURL(), "", "info")
+	return map[string]any{"engineUrl": c.fusedEngineURL(), "custom": raw != ""}, nil
 }
 
 // fusedMutation dispatches only recognized owner-approved connection actions.
@@ -98,7 +136,7 @@ func (c *Controller) fusedStatuses(r *http.Request) (any, error) {
 	for name, v := range connections {
 		result[name] = map[string]any{"engineUrl": v.EngineURL, "status": v.Status, "expiresAt": v.ExpiresAt, "runtime": v.Runtime, "manifestDigest": v.ManifestDigest, "appFamilyId": v.AppFamilyID, "defaultBucketId": v.DefaultBucketID, "buckets": v.Buckets}
 	}
-	return map[string]any{"connections": result, "redirectUri": "https://" + c.state.Hostname + "/fused/oauth/callback"}, nil
+	return map[string]any{"engineUrl": c.fusedEngineURL(), "connections": result, "redirectUri": "https://" + c.state.Hostname + "/fused/oauth/callback"}, nil
 }
 
 // saveFusedPrivate encrypts credentials before changing the durable record.
@@ -140,6 +178,11 @@ func (c *Controller) beginFused(r *http.Request, name, actor string) (any, error
 	// Propagate failure before publishing any connection state.
 	if err := decode(r, &input); err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(input.EngineURL) == "" {
+		input.EngineURL = c.fusedEngineURL()
+	} else if strings.TrimRight(strings.TrimSpace(input.EngineURL), "/") != c.fusedEngineURL() && c.maintenanceAdministrator(actor) != nil {
+		return nil, model.Err("SCOPE_DENIED", "Scoped credentials must use the controller's configured Fused Engine URL")
 	}
 	// Reject incomplete runtime requests before registration can create an upstream client.
 	runtime, err := c.validateRuntimeConsent(input)

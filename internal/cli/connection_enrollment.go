@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"hostlier/internal/client"
 	emailauth "hostlier/internal/emailprotocol"
 	"hostlier/internal/model"
@@ -14,7 +15,7 @@ func (s *session) connectionEnrollment(target connectionTarget) (client.Enrollme
 	if target.Previous != nil && target.Previous.Enrollment.Method != "" {
 		enrollment = target.Previous.Enrollment
 	}
-	methods := map[string]string{"email": "email", "request": "request", "token-stdin": "token"}
+	methods := map[string]string{"email": "email", "request": "request", "token-stdin": "token", "credential-stdin": "credential"}
 	chosen := 0
 	// Compatibility flags choose one method; they are never combined or tried as fallbacks.
 	for flag, method := range methods {
@@ -30,7 +31,7 @@ func (s *session) connectionEnrollment(target connectionTarget) (client.Enrollme
 	}
 	// Reject conflicting methods before any network request, prompt or token consumption.
 	if chosen > 1 {
-		return enrollment, model.Err("ARGUMENTS", "Choose only one enrollment option: --email, --request or --token-stdin")
+		return enrollment, model.Err("ARGUMENTS", "Choose only one enrollment option: --email, --request, --token-stdin or --credential-stdin")
 	}
 	return s.explicitConnectionEnrollment(enrollment, chosen)
 }
@@ -54,8 +55,14 @@ func (s *session) validateConnectionEnrollment(enrollment client.Enrollment) (cl
 			return enrollment, model.Err("INPUT", "This profile uses token enrollment; supply a fresh token with connect PROFILE --token-stdin")
 		}
 		return enrollment, nil
+	// Pre-issued signed credentials must always be supplied explicitly on stdin.
+	case "credential":
+		if s.flags["credential-stdin"] == "" {
+			return enrollment, model.Err("INPUT", "This profile uses a pre-issued credential; supply a credential with connect PROFILE --credential-stdin")
+		}
+		return enrollment, nil
 	}
-	return enrollment, model.Err("ENROLLMENT", "Unsupported authentication method; use browser, email, request or token")
+	return enrollment, model.Err("ENROLLMENT", "Unsupported authentication method; use browser, email, request, token or credential")
 }
 
 // enrollConnection dispatches one validated method with no cross-method retry or privilege expansion.
@@ -72,8 +79,76 @@ func (s *session) enrollConnection(remote Requester, name string, enrollment cli
 	// Token input stays separate from durable profile metadata.
 	case "token":
 		return s.enrollToken(remote, name)
+	// Signed device credentials are verified against the controller before saving.
+	case "credential":
+		return s.enrollCredential()
 	}
 	return s.enrollBrowserCLI(remote, name)
+}
+
+// enrollCredential imports a pre-issued device-v1 credential (raw or SDK JSON) and verifies it live.
+func (s *session) enrollCredential() (enrollmentCredential, error) {
+	var credential enrollmentCredential
+	raw, err := readInput(s.in)
+	if err != nil {
+		return credential, err
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return credential, model.Err("INPUT", "Credential input is empty")
+	}
+	token := raw
+	clientID := ""
+	if strings.HasPrefix(raw, "{") {
+		var envelope struct {
+			ControllerURL string `json:"controllerUrl"`
+			Credential    string `json:"credential"`
+			ClientID      string `json:"clientId"`
+		}
+		if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
+			return credential, model.Err("INPUT", "Invalid credential JSON")
+		}
+		if envelope.ControllerURL != "" {
+			norm, err := client.ControllerURL(envelope.ControllerURL)
+			if err != nil {
+				return credential, err
+			}
+			if norm != s.serverTarget {
+				return credential, model.Err("ENROLLMENT", "Credential controllerUrl does not match "+s.serverTarget)
+			}
+		}
+		token = strings.TrimSpace(envelope.Credential)
+		clientID = strings.TrimSpace(envelope.ClientID)
+	}
+	if !strings.HasPrefix(token, "device-v1:") {
+		return credential, model.Err("INPUT", "Credential must be a signed device-v1 credential or JSON export")
+	}
+	var verifierClient Requester
+	if s.options.Client != nil {
+		verifierClient = s.options.Client
+	} else {
+		verifierClient, err = client.NewGRPC(client.Options{URL: s.serverTarget, Token: token})
+		if err != nil {
+			return credential, err
+		}
+	}
+	var self struct {
+		Active   bool   `json:"active"`
+		ClientID string `json:"clientId"`
+	}
+	if err := verifierClient.Request(s.ctx, "GET", "/v1/authorizations/self", nil, &self); err != nil {
+		return credential, err
+	}
+	if !self.Active {
+		return credential, model.Err("UNAUTHORIZED", "Credential is expired or revoked on this controller")
+	}
+	if self.ClientID != "" {
+		clientID = self.ClientID
+	}
+	if clientID == "" {
+		return credential, model.Err("ENROLLMENT", "Credential has no verified clientId")
+	}
+	return enrollmentCredential{ClientID: clientID, Token: token}, nil
 }
 
 // enrollToken redeems bounded stdin input without ever printing the enrollment token.

@@ -12,13 +12,20 @@ import (
 
 // deploymentScope names every capability conferred by a paired CLI credential.
 type deploymentScope struct {
+	Preset          string   `json:"preset,omitempty"`
 	Swarm           string   `json:"swarm,omitempty"`
 	Apps            []string `json:"apps"`
 	Actions         []string `json:"actions,omitempty"`
 	Secrets         []string `json:"secrets"`
 	CreateSecrets   []string `json:"createSecrets,omitempty"`
 	DurationSeconds int64    `json:"durationSeconds"`
+	NoExpiry        bool     `json:"noExpiry,omitempty"`
 	MaxUses         int      `json:"maxUses"`
+	UnlimitedUses   bool     `json:"unlimitedUses,omitempty"`
+	AppPrefix       string   `json:"appPrefix,omitempty"`
+	MaxApps         int      `json:"maxApps,omitempty"`
+	RouteDomain     string   `json:"routeDomain,omitempty"`
+	KeepApps        bool     `json:"keepApps,omitempty"`
 }
 
 // cliPairing retains a short-lived device-bound request and only a verifier of its one-time code.
@@ -86,13 +93,39 @@ func (c *Controller) livePairing(id string) (*cliPairing, error) {
 
 // validateDeploymentScope accepts empty all-access selection or explicitly bounded deployment authority.
 func (c *Controller) validateDeploymentScope(s deploymentScope) error {
+	var err error
+	s, err = s.normalize()
+	if err != nil {
+		return err
+	}
 	// Empty selections grant all access only after the ordinary owner approval.
 	if s.allAccess() {
 		return nil
 	}
-	// Reject the request: Specify exact apps for deployment actions, valid action names, at most 20 secrets, 1–100 uses and 1 minute–8 hours.
-	if !validAuthorizationLimits(authorizationRequest{Scope: s.accessMode(), Swarm: s.Swarm, Actions: s.Actions, Host: "local", Apps: s.Apps, Secrets: s.Secrets, DurationSeconds: s.DurationSeconds, MaxUses: s.MaxUses}) {
-		return model.Err("INVALID_AUTHORIZATION", "Specify exact apps for deployment actions, valid action names, at most 20 secrets, 1–100 uses and 1 minute–8 hours")
+	req := authorizationRequest{
+		Scope:           s.accessMode(),
+		Preset:          s.Preset,
+		Swarm:           s.Swarm,
+		Actions:         s.Actions,
+		Host:            "local",
+		Apps:            s.Apps,
+		Secrets:         s.Secrets,
+		CreateSecrets:   s.CreateSecrets,
+		DurationSeconds: s.DurationSeconds,
+		NoExpiry:        s.NoExpiry,
+		MaxUses:         s.MaxUses,
+		UnlimitedUses:   s.UnlimitedUses,
+		AppPrefix:       s.AppPrefix,
+		MaxApps:         s.MaxApps,
+		RouteDomain:     s.RouteDomain,
+		KeepApps:        s.KeepApps,
+	}
+	// Reject invalid combinations before issuing any code or credential.
+	if !validAuthorizationLimits(req) {
+		return model.Err("INVALID_AUTHORIZATION", "Specify valid permissions, target apps/swarm/prefix when required, at most 20 secrets, explicit uses (1–10000 or unlimited) and explicit expiry (1 minute–365 days or no expiry)")
+	}
+	if err := validateSandboxRequest(req); err != nil {
+		return err
 	}
 	// Check every retained entry before accepting the complete set.
 	for _, name := range append(append([]string{}, s.Apps...), s.Secrets...) {
@@ -143,6 +176,10 @@ func (c *Controller) issuePairCode(id string, s deploymentScope, issuer string) 
 	// Reject the request: A code was already issued; start a new connection if it was lost.
 	if p.CodeHash != "" {
 		return nil, model.Err("INVALID_ENROLLMENT", "A code was already issued; start a new connection if it was lost")
+	}
+	s, err = s.normalize()
+	if err != nil {
+		return nil, err
 	}
 	// Stop when validation or proof verification fails.
 	if err = c.validateDeploymentScope(s); err != nil {
@@ -204,6 +241,11 @@ func (c *Controller) completeCLIPairing(p *cliPairing) (any, error) {
 	if !c.liveApprovalKey(p.Issuer) {
 		return nil, model.Err("UNAUTHORIZED", "Pairing approver was revoked")
 	}
+	s, err := p.Scope.normalize()
+	if err != nil {
+		return nil, err
+	}
+	p.Scope = s
 	// Stop when validation or proof verification fails.
 	if err := c.validateDeploymentScope(p.Scope); err != nil {
 		return nil, err
@@ -219,7 +261,7 @@ func (c *Controller) completeCLIPairing(p *cliPairing) (any, error) {
 		delete(c.state.Clients, id)
 		return nil, err
 	}
-	g := &Authorization{SwarmID: swarmID, ID: grantID, Device: id, Host: "local", Apps: p.Scope.Apps, Actions: p.Scope.Actions, Secrets: p.Scope.Secrets, CreateSecrets: p.Scope.CreateSecrets, Scope: p.Scope.accessMode(), ExpiresAt: c.authorizationExpiry(p.Scope.accessMode(), p.Scope.DurationSeconds), MaxUses: p.Scope.MaxUses, KeyFingerprint: p.Issuer}
+	g := &Authorization{SwarmID: swarmID, ID: grantID, Device: id, Host: "local", Preset: p.Scope.Preset, Apps: p.Scope.Apps, Actions: p.Scope.Actions, Secrets: p.Scope.Secrets, CreateSecrets: p.Scope.CreateSecrets, Scope: p.Scope.accessMode(), ExpiresAt: c.authorizationExpiry(p.Scope.accessMode(), p.Scope.DurationSeconds, p.Scope.NoExpiry), NoExpiry: p.Scope.NoExpiry, MaxUses: p.Scope.MaxUses, UnlimitedUses: p.Scope.UnlimitedUses, KeyFingerprint: p.Issuer, AppPrefix: p.Scope.AppPrefix, MaxApps: p.Scope.MaxApps, RouteDomain: p.Scope.RouteDomain, KeepApps: p.Scope.KeepApps}
 	c.state.Authorizations[grantID] = g
 	delete(c.access.Pairings, p.ID)
 	c.state.Generation++

@@ -14,17 +14,41 @@ const authorizeUsage = "Usage: authorize --device ID --on local|HOST (--app APP[
 
 // authorize requests an explicitly bounded window and optionally signs it in the owner's local terminal.
 func (s *session) authorize() error {
-	duration, err := time.ParseDuration(s.flags["for"])
-	// Reject the request before side effects: exactly one of --app or --app-prefix is required.
-	if err != nil || s.flags["device"] == "" || s.flags["on"] == "" || !s.validAuthorizationSelection() {
+	if s.flags["device"] == "" || s.flags["on"] == "" || !s.validAuthorizationSelection() {
 		return model.Err("ARGUMENTS", authorizeUsage)
 	}
-	uses, err := optionalCount(s.flags["max-uses"], 20, "Invalid maximum use count")
-	// Reject the request before side effects: Invalid maximum use count.
-	if err != nil {
-		return err
+	scope := s.flags["scope"]
+	if scope == "" && s.flags["preset"] != "" {
+		scope = "actions"
 	}
-	body := map[string]any{"device": s.flags["device"], "host": s.flags["on"], "scope": s.flags["scope"], "durationSeconds": int64(duration / time.Second), "maxUses": uses}
+	body := map[string]any{"device": s.flags["device"], "host": s.flags["on"], "scope": scope}
+	if s.flags["no-expiry"] != "" && s.flags["for"] != "" {
+		return model.Err("ARGUMENTS", "Use either --for DURATION or --no-expiry, not both")
+	}
+	if s.flags["no-expiry"] != "" {
+		body["noExpiry"] = true
+	} else {
+		duration, err := parseDuration(s.flags["for"])
+		if err != nil {
+			return model.Err("ARGUMENTS", authorizeUsage)
+		}
+		body["durationSeconds"] = int64(duration / time.Second)
+	}
+	if s.flags["unlimited"] != "" && s.flags["max-uses"] != "" {
+		return model.Err("ARGUMENTS", "Use either --max-uses N or --unlimited, not both")
+	}
+	if s.flags["unlimited"] != "" {
+		body["unlimitedUses"] = true
+	} else {
+		uses, err := optionalCount(s.flags["max-uses"], 20, "Invalid maximum use count")
+		if err != nil {
+			return err
+		}
+		body["maxUses"] = uses
+	}
+	if s.flags["preset"] != "" {
+		body["preset"] = s.flags["preset"]
+	}
 	if s.flags["swarm"] != "" {
 		body["swarm"] = s.flags["swarm"]
 	}
@@ -32,16 +56,14 @@ func (s *session) authorize() error {
 	if s.flags["actions"] != "" {
 		body["actions"] = strings.Split(s.flags["actions"], ",")
 	}
-	if err = s.addAuthorizeApps(body); err != nil {
+	if err := s.addAuthorizeApps(body); err != nil {
 		return err
 	}
 	// Apply this check before granting authority or advancing protocol state.
-	if s.flags["secrets"] != "" {
-		body["secrets"] = strings.Split(s.flags["secrets"], ",")
-	}
+	s.addPairingSecrets(body)
 	var result any
 	// Propagate failure rather than continuing with incomplete or unverified state.
-	if err = s.request("POST", "/v1/authorizations", body, &result); err != nil {
+	if err := s.request("POST", "/v1/authorizations", body, &result); err != nil {
 		return err
 	}
 	return s.print(result)
@@ -58,7 +80,10 @@ func (s *session) addAuthorizeApps(body map[string]any) error {
 		body["apps"] = strings.Split(s.flags["app"], ",")
 		return nil
 	}
-	if s.flags["scope"] == "actions" {
+	if s.flags["app-prefix"] == "" {
+		if s.flags["max-apps"] != "" || s.flags["route-domain"] != "" || s.flags["keep-apps"] != "" {
+			return model.Err("ARGUMENTS", "--max-apps, --route-domain and --keep-apps require --app-prefix")
+		}
 		return nil
 	}
 	apps, err := optionalCount(s.flags["max-apps"], 5, "Invalid maximum app count")
@@ -112,8 +137,8 @@ func (s *session) authorizations() error {
 
 // validAuthorizationSelection separates exact action grants from legacy deployment sandboxes.
 func (s *session) validAuthorizationSelection() bool {
-	if s.flags["scope"] == "actions" {
-		return s.flags["actions"] != "" && s.flags["app-prefix"] == "" && s.flags["max-apps"] == "" && s.flags["route-domain"] == "" && s.flags["keep-apps"] == ""
+	if s.flags["scope"] == "actions" || (s.flags["scope"] == "" && s.flags["preset"] != "") {
+		return s.flags["actions"] != "" || s.flags["preset"] != ""
 	}
-	return s.flags["swarm"] == "" && s.flags["scope"] == "deploy" && s.flags["actions"] == "" && (s.flags["app"] == "") != (s.flags["app-prefix"] == "")
+	return s.flags["swarm"] == "" && s.flags["scope"] == "deploy" && s.flags["actions"] == "" && s.flags["preset"] == "" && (s.flags["app"] == "") != (s.flags["app-prefix"] == "")
 }

@@ -22,9 +22,10 @@ type browserCeremony struct {
 
 // accessState bounds ephemeral ceremonies and pairing codes; restart invalidates all of them.
 type accessState struct {
-	Ceremonies map[string]browserCeremony
-	Bootstraps map[string]time.Time
-	Pairings   map[string]*cliPairing
+	Ceremonies    map[string]browserCeremony
+	Bootstraps    map[string]time.Time
+	Pairings      map[string]*cliPairing
+	OAuthRequests map[string]*oauthAuthRequest
 }
 
 // WebAuthnID supplies a stable opaque owner identity scoped to this controller.

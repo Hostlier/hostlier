@@ -29,8 +29,36 @@
             <label class="scope-option"><input type="radio" name="access-mode" id="mode-restricted" value="restricted"><span><strong>Restricted deployments</strong><small>Choose exact apps, secrets, and deployment limits.</small></span></label>
           </fieldset>
           <div id="scope-fields" hidden>
-            <label class="field">Application names <span>Required</span><input id="apps" placeholder="minion-stocks, customer-portal" autocomplete="off" aria-describedby="apps-help"></label><p id="apps-help" class="helper">Comma-separated names. Only stateless deployments to these exact apps.</p>
-            <div class="row"><label class="field">Lifetime <span>Minutes</span><input id="minutes" type="number" min="1" max="480" step="1" placeholder="60"></label><label class="field">Deployment limit <span>1–100</span><input id="uses" type="number" min="1" max="100" step="1" placeholder="10"></label></div>
+            <label class="field">Purpose preset <span>Optional</span>
+              <select id="preset">
+                <option value="">Bounded app deploy (exact apps, stateless)</option>
+                <option value="read-only">Read-only monitor (apps, logs, metrics, Fused status)</option>
+                <option value="app-deployer">App deployer (deploy, rollback, scale, lifecycle, logs)</option>
+                <option value="fused-deployer">Minion &amp; Fused deployer (deploy + Fused + volumes + cron)</option>
+                <option value="swarm-operator">Swarm operator (manage swarms and swarm apps)</option>
+                <option value="sandbox-agent">Sandbox agent (create &amp; deploy prefixed apps)</option>
+              </select>
+            </label>
+            <label class="field">Application names <span id="apps-badge">Required</span><input id="apps" placeholder="minion-stocks, customer-portal" autocomplete="off" aria-describedby="apps-help"></label><p id="apps-help" class="helper">Comma-separated names. Only stateless deployments to these exact apps.</p>
+            <div id="target-extras" hidden>
+              <div class="row">
+                <label class="field">Swarm <span>Optional</span><input id="swarm" placeholder="production" autocomplete="off"></label>
+                <label class="field">Sandbox prefix <span>Ends with -</span><input id="app-prefix" placeholder="agent-" autocomplete="off"></label>
+              </div>
+              <div class="row">
+                <label class="field">Max sandbox apps <span>1–20</span><input id="max-apps" type="number" min="1" max="20" step="1" placeholder="5"></label>
+                <label class="field">Sandbox route domain <span>Optional</span><input id="route-domain" placeholder="try.apps.example.com" autocomplete="off"></label>
+              </div>
+            </div>
+            <div class="row">
+              <label class="field">Lifetime <span>Minutes (up to 365d)</span><input id="minutes" type="number" min="1" max="525600" step="1" placeholder="60"></label>
+              <label class="field">Usage limit <span>1–10000</span><input id="uses" type="number" min="1" max="10000" step="1" placeholder="10"></label>
+            </div>
+            <div class="checkbox-row">
+              <label class="checkbox-field"><input id="no-expiry" type="checkbox"><span>No expiry (until revoked)</span></label>
+              <label class="checkbox-field"><input id="unlimited-uses" type="checkbox"><span>Unlimited uses</span></label>
+              <label class="checkbox-field" id="keep-apps-wrap" hidden><input id="keep-apps" type="checkbox"><span>Keep sandbox apps after expiry</span></label>
+            </div>
             <details class="secret-options"><summary>Secret permissions <span>Optional</span></summary><label class="field">Allowed secret names<input id="secrets" placeholder="minion-stocks-engine-token" autocomplete="off"></label><label class="field">Secrets this connection may create<input id="create-secrets" placeholder="new-app-access" autocomplete="off" aria-describedby="secrets-help"></label><p id="secrets-help" class="helper">Include these in Allowed secret names too. Creation only applies to missing secrets; it cannot read, replace, or delete existing values.</p></details>
           </div>
           <div id="scope-notice" class="notice"><strong id="scope-label">Full controller access</strong><p id="scope-summary" role="status">All applications, secrets, and controller settings. No expiry or usage limit. This includes write access, even when connecting for monitoring.</p></div>

@@ -17,13 +17,16 @@ type Authorization struct {
 	Device          string   `json:"device"`
 	Host            string   `json:"host"`
 	HostFingerprint string   `json:"hostFingerprint,omitempty"`
+	Preset          string   `json:"preset,omitempty"`
 	Apps            []string `json:"apps"`
 	Actions         []string `json:"actions,omitempty"`
 	Secrets         []string `json:"secrets,omitempty"`
 	CreateSecrets   []string `json:"createSecrets,omitempty"`
 	Scope           string   `json:"scope"`
 	ExpiresAt       int64    `json:"expiresAt"`
+	NoExpiry        bool     `json:"noExpiry,omitempty"`
 	MaxUses         int      `json:"maxUses"`
+	UnlimitedUses   bool     `json:"unlimitedUses,omitempty"`
 	Uses            int      `json:"uses"`
 	KeyFingerprint  string   `json:"keyFingerprint"`
 	Revoked         bool     `json:"revoked"`
@@ -43,13 +46,16 @@ type authorizationRequest struct {
 	Swarm           string   `json:"swarm,omitempty"`
 	Device          string   `json:"device"`
 	Host            string   `json:"host"`
+	Preset          string   `json:"preset,omitempty"`
 	Apps            []string `json:"apps"`
 	Actions         []string `json:"actions,omitempty"`
 	Secrets         []string `json:"secrets,omitempty"`
 	CreateSecrets   []string `json:"createSecrets,omitempty"`
 	Scope           string   `json:"scope"`
 	DurationSeconds int64    `json:"durationSeconds"`
+	NoExpiry        bool     `json:"noExpiry,omitempty"`
 	MaxUses         int      `json:"maxUses"`
+	UnlimitedUses   bool     `json:"unlimitedUses,omitempty"`
 	AppPrefix       string   `json:"appPrefix,omitempty"`
 	MaxApps         int      `json:"maxApps,omitempty"`
 	RouteDomain     string   `json:"routeDomain,omitempty"`
@@ -60,7 +66,7 @@ type authorizationRequest struct {
 func (c *Controller) apiAuthorizations(r *http.Request, p []string, actor string) (any, error) {
 	// Apply this check before granting authority or advancing protocol state.
 	if matches(r, p, "GET", 3, "self") {
-		return map[string]bool{"active": c.hasLiveAuthorization(actor)}, nil
+		return map[string]any{"active": c.hasLiveAuthorization(actor), "clientId": actor}, nil
 	}
 	// Apply this check before granting authority or advancing protocol state.
 	if matches(r, p, "GET", 2, "") {
@@ -102,6 +108,19 @@ func (c *Controller) createAuthorization(r *http.Request) (any, error) {
 	if err := decode(r, &input); err != nil {
 		return nil, err
 	}
+	if input.Preset != "" {
+		if len(input.Actions) != 0 {
+			return nil, model.Err("INVALID_AUTHORIZATION", "Specify either a permission preset or explicit actions, not both")
+		}
+		actions, ok := model.PresetActions(input.Preset)
+		if !ok {
+			return nil, model.Err("INVALID_AUTHORIZATION", "Unknown permission preset: "+input.Preset)
+		}
+		input.Actions = actions
+		if input.Scope == "" {
+			input.Scope = "actions"
+		}
+	}
 	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err := c.validateAuthorization(input); err != nil {
 		return nil, err
@@ -129,7 +148,7 @@ func (c *Controller) createAuthorization(r *http.Request) (any, error) {
 	if !c.canGrantAuthority(approval) {
 		return nil, model.Err("HUMAN_VERIFICATION", "Grant issuer authority changed")
 	}
-	grant := &Authorization{SwarmID: swarmID, ID: random(), Device: input.Device, Host: input.Host, HostFingerprint: pin, Apps: input.Apps, Actions: input.Actions, Secrets: input.Secrets, CreateSecrets: input.CreateSecrets, Scope: input.Scope, ExpiresAt: c.opts.Now().Add(time.Duration(input.DurationSeconds) * time.Second).UnixMilli(), MaxUses: input.MaxUses, KeyFingerprint: approval.CredentialID, AppPrefix: input.AppPrefix, MaxApps: input.MaxApps, RouteDomain: input.RouteDomain, KeepApps: input.KeepApps}
+	grant := &Authorization{SwarmID: swarmID, ID: random(), Device: input.Device, Host: input.Host, HostFingerprint: pin, Preset: input.Preset, Apps: input.Apps, Actions: input.Actions, Secrets: input.Secrets, CreateSecrets: input.CreateSecrets, Scope: input.Scope, ExpiresAt: c.authorizationExpiry(input.Scope, input.DurationSeconds, input.NoExpiry), NoExpiry: input.NoExpiry, MaxUses: input.MaxUses, UnlimitedUses: input.UnlimitedUses, KeyFingerprint: approval.CredentialID, AppPrefix: input.AppPrefix, MaxApps: input.MaxApps, RouteDomain: input.RouteDomain, KeepApps: input.KeepApps}
 	c.state.Authorizations[grant.ID] = grant
 	c.state.Generation++
 	c.log("Bounded deployment authority granted: "+grant.ID, "", "info")
@@ -229,7 +248,7 @@ func (c *Controller) applyAuthorization(a *HumanApproval, request humanRequest) 
 
 // grantAllowsPlan checks host pinning, secret exposure and sandbox routes for one plan.
 func grantAllowsPlan(grant *Authorization, plan Plan, request humanRequest) bool {
-	if plan.Spec.Kind == model.CronKind || len(plan.Spec.Cron) > 0 {
+	if (plan.Spec.Kind == model.CronKind || len(plan.Spec.Cron) > 0) && !(grant.Scope == "actions" && containsName(grant.Actions, model.AppsCron)) {
 		return false
 	}
 	if !grantSwarmMatches(grant, plan.SwarmID) {
@@ -243,7 +262,22 @@ func grantAllowsPlan(grant *Authorization, plan Plan, request humanRequest) bool
 	if request.Target != nil && grant.HostFingerprint != request.Target.Fingerprint {
 		return false
 	}
-	return allowedPlanSecrets(plan, grantSecrets(grant, plan.Spec.Name)) && sandboxRoutesAllowed(grant, plan.Spec)
+	allowed := append([]string{}, grantSecrets(grant, plan.Spec.Name)...)
+	if grant.Scope == "actions" && containsName(grant.Actions, model.FusedDeploy) {
+		allowed = appendFusedTokenSecrets(allowed, plan.Spec)
+	}
+	return allowedPlanSecrets(plan, allowed) && sandboxRoutesAllowed(grant, plan.Spec)
+}
+
+// appendFusedTokenSecrets admits native Fused runtime token secrets when fused.deploy is granted.
+func appendFusedTokenSecrets(allowed []string, spec model.Project) []string {
+	if spec.Fused != nil && spec.Fused.TokenSecret != "" {
+		allowed = append(allowed, spec.Fused.TokenSecret)
+	}
+	for _, member := range spec.Sidecars {
+		allowed = appendFusedTokenSecrets(allowed, member)
+	}
+	return allowed
 }
 
 // approveWithGrant records delegated approval provenance for later execution checks.
@@ -255,8 +289,8 @@ func (c *Controller) approveWithGrant(a *HumanApproval, grant *Authorization) {
 	a.ApprovedAt = c.opts.Now().UnixMilli()
 }
 
-// scopedPlan excludes database, workflow, dependency-provisioning and persistent-volume changes.
-func (c *Controller) scopedPlan(a *HumanApproval, request humanRequest) (Plan, string, bool) {
+// planFromApproval extracts the retained plan from a plan-apply approval without filtering capabilities.
+func (c *Controller) planFromApproval(a *HumanApproval, request humanRequest) (Plan, string, bool) {
 	host, inner, isHost := model.FleetPath(request.Path)
 	// Apply this check before granting authority or advancing protocol state.
 	if !isHost {
@@ -272,10 +306,18 @@ func (c *Controller) scopedPlan(a *HumanApproval, request humanRequest) (Plan, s
 		Plan Plan `json:"plan"`
 	}
 	// Apply this check before granting authority or advancing protocol state.
-	if json.Unmarshal(a.Review, &review) != nil {
+	if json.Unmarshal(a.Review, &review) != nil || review.Plan.ID == "" {
 		return Plan{}, host, false
 	}
-	p := review.Plan
+	return review.Plan, host, true
+}
+
+// scopedPlan excludes database, workflow, dependency-provisioning and persistent-volume changes.
+func (c *Controller) scopedPlan(a *HumanApproval, request humanRequest) (Plan, string, bool) {
+	p, host, ok := c.planFromApproval(a, request)
+	if !ok {
+		return Plan{}, host, false
+	}
 	return p, host, statelessPlan(p)
 }
 
@@ -308,7 +350,7 @@ func (c *Controller) hasLiveAuthorization(actor string) bool {
 	// Evaluate each retained grant without expanding its signed scope.
 	for _, grant := range c.state.Authorizations {
 		// Apply this check before granting authority or advancing protocol state.
-		if grant.Device == actor && c.authorizationLive(grant) && (grant.Scope == "all" || grant.Uses < grant.MaxUses) {
+		if grant.Device == actor && c.authorizationLive(grant) && grant.hasRemainingUse() {
 			return true
 		}
 	}
@@ -320,15 +362,41 @@ func validAuthorizationLimits(input authorizationRequest) bool {
 	if input.Scope == "actions" {
 		return validActionLimits(input)
 	}
-	return !(len(input.Actions) != 0 || input.Scope != "deploy" || len(input.Apps) == 0 && input.AppPrefix == "" || len(input.Apps) > 20 || len(input.Secrets) > 20 || input.DurationSeconds < 60 || input.DurationSeconds > 28800 || input.MaxUses < 1 || input.MaxUses > 100)
+	return !(len(input.Actions) != 0 || input.Scope != "deploy" || len(input.Apps) == 0 && input.AppPrefix == "" || len(input.Apps) > 20 || len(input.Secrets) > 20 || !validDurationAndUses(input.DurationSeconds, input.NoExpiry, input.MaxUses, input.UnlimitedUses))
 }
 
 // grantMatches checks immutable deployment scope and remaining capacity before reserving a use.
 func (c *Controller) grantMatches(grant *Authorization, actor, host, app string) bool {
-	return c.authorizationLive(grant) && grant.Scope == "deploy" && grant.Device == actor && grant.Host == host && grant.Uses < grant.MaxUses && c.grantCanDeploy(grant, app)
+	return c.authorizationLive(grant) && grant.Scope == "deploy" && grant.Device == actor && grant.Host == host && grant.hasRemainingUse() && c.grantCanDeploy(grant, app)
 }
 
 // statelessPlan excludes provisioning or replacing data-bearing workloads from deployment windows.
 func statelessPlan(p Plan) bool {
 	return p.ID != "" && p.Kind == "" && len(p.Workflow) == 0 && len(p.Dependencies) == 0 && !model.HasVolumes(p.Spec) && len(p.Spec.Networks) == 0 && !p.StatefulSource
+}
+
+// planAllowedForActionGrant permits volumes or cron workloads only when the grant explicitly includes those permissions.
+func (c *Controller) planAllowedForActionGrant(g *Authorization, p Plan) bool {
+	if p.ID == "" || p.Kind != "" || len(p.Workflow) != 0 || len(p.Dependencies) != 0 || len(p.Spec.Networks) != 0 {
+		return false
+	}
+	if model.HasVolumes(p.Spec) && !containsName(g.Actions, model.AppsVolumes) {
+		return false
+	}
+	if (p.Spec.Kind == model.CronKind || len(p.Spec.Cron) > 0) && !containsName(g.Actions, model.AppsCron) {
+		return false
+	}
+	if p.StatefulSource {
+		app := c.state.Applications[p.Spec.Name]
+		if app != nil && (len(app.Spec.Networks) > 0 || len(app.ResourceRefs) > 0 || app.Spec.Workflow != nil) {
+			return false
+		}
+		if app != nil && model.HasVolumes(app.Spec) && !containsName(g.Actions, model.AppsVolumes) {
+			return false
+		}
+		if c.hasServiceCrons(p.Spec.Name) && !containsName(g.Actions, model.AppsCron) {
+			return false
+		}
+	}
+	return true
 }

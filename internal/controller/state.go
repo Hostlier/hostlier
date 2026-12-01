@@ -16,6 +16,7 @@ type State struct {
 	TunnelGatewayDomain   string                           `json:"tunnelGatewayDomain,omitempty"`
 	TunnelGatewayURL      string                           `json:"tunnelGatewayUrl,omitempty"`
 	Tunnels               map[string]TunnelLease           `json:"tunnels,omitempty"`
+	FusedEngineURL        string                           `json:"fusedEngineUrl,omitempty"`
 	FusedConnections      map[string]*FusedOAuthConnection `json:"fusedConnections,omitempty"`
 	RemoteBackupSchedules map[string]RemoteBackupSchedule  `json:"remoteBackupSchedules,omitempty"`
 	BackupPolicies        map[string]*BackupPolicy         `json:"backupPolicies,omitempty"`
@@ -23,6 +24,8 @@ type State struct {
 	RecoveryPoints        map[string]RemoteRecoveryPoint   `json:"recoveryPoints,omitempty"`
 	TelemetryCollectors   map[string]TelemetryCollector    `json:"telemetryCollectors,omitempty"`
 	Authorizations        map[string]*Authorization        `json:"authorizations,omitempty"`
+	OAuthClients          map[string]*OAuthClient          `json:"oauthClients,omitempty"`
+	OAuthTokens           map[string]*OAuthToken           `json:"oauthTokens,omitempty"`
 	HumanRealm            string                           `json:"humanRealm,omitempty"`
 	Hosts                 map[string]HostRecord            `json:"hosts,omitempty"`
 	FleetIdentity         fleet.Identity                   `json:"fleetIdentity,omitempty"`

@@ -156,15 +156,33 @@ func (c *Controller) scopedPlanInput(r *http.Request, g *Authorization) bool {
 
 // scopedProject checks nested secret references and forbids preparation with data-bearing effects.
 func scopedProject(p model.Project, allowed []string) bool {
-	if p.Kind == "memory" || p.Kind == model.CronKind || len(p.Exports) > 0 || len(p.Cron) > 0 {
+	return scopedProjectOptions(p, allowed, false, false, false)
+}
+
+// scopedProjectForGrant applies explicit volume, cron and Fused permissions granted on an action token.
+func scopedProjectForGrant(p model.Project, g *Authorization) bool {
+	allowVolumes := g.Scope == "actions" && containsName(g.Actions, model.AppsVolumes)
+	allowCron := g.Scope == "actions" && containsName(g.Actions, model.AppsCron)
+	allowFused := g.Scope == "actions" && containsName(g.Actions, model.FusedDeploy)
+	return scopedProjectOptions(p, g.Secrets, allowVolumes, allowCron, allowFused)
+}
+
+func scopedProjectOptions(p model.Project, allowed []string, allowVolumes, allowCron, allowFused bool) bool {
+	if p.Kind == "memory" || len(p.Exports) > 0 {
 		return false
 	}
-	// Workflows and dependencies may execute external provisioning during preparation.
-	if p.Workflow != nil || len(p.Dependencies) > 0 || len(p.Volumes) > 0 || len(p.Binds) > 0 || len(p.Networks) > 0 {
+	if !allowCron && (p.Kind == model.CronKind || len(p.Cron) > 0) {
+		return false
+	}
+	// Workflows, host binds and dependencies may execute external provisioning during preparation.
+	if p.Workflow != nil || len(p.Dependencies) > 0 || len(p.Binds) > 0 || len(p.Networks) > 0 {
+		return false
+	}
+	if !allowVolumes && len(p.Volumes) > 0 {
 		return false
 	}
 	// Native Fused bindings are checked before they are lowered to environment references.
-	if p.Fused != nil && !containsName(allowed, p.Fused.TokenSecret) {
+	if p.Fused != nil && !allowFused && !containsName(allowed, p.Fused.TokenSecret) {
 		return false
 	}
 	// Every environment-secret reference must be named in the owner's explicit grant.
@@ -177,7 +195,7 @@ func scopedProject(p model.Project, allowed []string) bool {
 	// Sidecars inherit the same limits rather than creating a second authority boundary.
 	for _, member := range p.Sidecars {
 		// Proceed only for this explicitly validated protocol state.
-		if !scopedProject(member, allowed) {
+		if !scopedProjectOptions(member, allowed, allowVolumes, allowCron, allowFused) {
 			return false
 		}
 	}
