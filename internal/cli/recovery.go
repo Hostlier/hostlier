@@ -39,11 +39,11 @@ func (s *session) backup() error {
 		return s.backupAppRestore()
 	case "volume":
 		return s.backupVolumeCreate()
-	case "volume-list":
+	case "volumes", "volume-list":
 		if app := s.flags["app"]; app != "" {
 			return s.getPrint("/v1/apps/" + url.PathEscape(app) + "/volumes/backups")
 		}
-		return model.Err("ARGUMENTS", "Use backup volume-list --app APP")
+		return model.Err("ARGUMENTS", "Use backup volumes --app APP")
 	case "volume-export":
 		return s.backupVolumeExport()
 	case "volume-restore":
@@ -74,7 +74,7 @@ func (s *session) backup() error {
 	case "policy":
 		return s.backupPolicy()
 	}
-	return model.Err("ARGUMENTS", "Use backup destinations|objects|list|app|export|restore|policy|run|disable|import|job")
+	return model.Err("ARGUMENTS", "Use backup destinations|objects|controller-objects|volume-objects|list|app|export|restore|volumes|volume|volume-export|volume-restore|policy|run|disable|import|job")
 }
 
 func (s *session) backupAppExport() error {

@@ -311,15 +311,12 @@ func emptyBody(r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	// Accept truly empty input on bodyless actions.
-	if len(raw) == 0 {
+	trimmed := strings.TrimSpace(string(raw))
+	// Accept empty payloads as well as empty-object or null JSON from approval wrappers.
+	if trimmed == "" || trimmed == "{}" || trimmed == "null" {
 		return nil
 	}
-	// Reject this path: Unexpected request fields.
-	if strings.TrimSpace(string(raw)) != "{}" {
-		return model.Err("INVALID_REQUEST", "Unexpected request fields")
-	}
-	return nil
+	return model.Err("INVALID_REQUEST", "Unexpected request fields")
 }
 
 // busy protects applications that already have queued or running work.

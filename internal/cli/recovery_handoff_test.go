@@ -11,6 +11,8 @@ func TestRecoveryHandoffsConnectBeforeReads(t *testing.T) {
 		{[]string{"backup", "list", "--server", "vm"}, "/v1/backup-policies"},
 		{[]string{"backup", "destinations", "--server", "vm"}, "/v1/backup-destinations"},
 		{[]string{"backup", "job", "job-id", "--server", "vm"}, "/v1/recovery-jobs/job-id"},
+		{[]string{"backup", "volumes", "--app", "demo", "--server", "vm"}, "/v1/apps/demo/volumes/backups"},
+		{[]string{"backup", "volume-list", "--app", "demo", "--server", "vm"}, "/v1/apps/demo/volumes/backups"},
 	}
 	// Read handoffs must initialize the injected remote and never submit a mutation.
 	for _, item := range cases {

@@ -133,13 +133,9 @@ func (r *Runtime) fetchRegistryToken(ctx context.Context, tokenURL *url.URL, rep
 // cachedImage reports immutable local metadata and makes the freshness limitation explicit.
 func (r *Runtime) cachedImage(ctx context.Context, image string) (model.ImageInfo, bool) {
 	info := model.ImageInfo{Image: image}
-
-	var local struct {
-		RepoDigests      []string
-		Os, Architecture string
-	}
-	// Only trust Docker's platform for a digest belonging to the requested repository.
-	if r.api(ctx, "GET", "/images/"+url.PathEscape(image)+"/json", nil, &local, nil) != nil || local.Os != "linux" || local.Architecture != runtime.GOARCH {
+	digests, ok := r.localImageDigests(ctx, image)
+	// Skip local cache matching when no matching Linux/arch image is present on Docker.
+	if !ok {
 		return info, false
 	}
 	ref, err := name.ParseReference(image)
@@ -148,7 +144,7 @@ func (r *Runtime) cachedImage(ctx context.Context, image string) (model.ImageInf
 		return info, false
 	}
 	// A local image can have digests belonging to several repositories.
-	for _, candidate := range local.RepoDigests {
+	for _, candidate := range digests {
 		d, err := name.NewDigest(candidate)
 		// Another repository cannot authorize this pull.
 		if err != nil || d.Context() != ref.Context() {
@@ -163,6 +159,23 @@ func (r *Runtime) cachedImage(ctx context.Context, image string) (model.ImageInf
 		return info, true
 	}
 	return info, false
+}
+
+// localImageDigests reads verified local Docker digests for the host platform when Docker is configured.
+func (r *Runtime) localImageDigests(ctx context.Context, image string) ([]string, bool) {
+	// K3s embeds Runtime without a Docker socket transport, so local Docker cache lookup does not apply.
+	if r.docker == nil {
+		return nil, false
+	}
+	var local struct {
+		RepoDigests      []string
+		Os, Architecture string
+	}
+	// Only trust Docker's platform for a digest belonging to the requested repository.
+	if r.api(ctx, "GET", "/images/"+url.PathEscape(image)+"/json", nil, &local, nil) != nil || local.Os != "linux" || local.Architecture != runtime.GOARCH {
+		return nil, false
+	}
+	return local.RepoDigests, true
 }
 
 // approvedTokenOrigin restricts credential forwarding to same-host or explicitly reviewed services.

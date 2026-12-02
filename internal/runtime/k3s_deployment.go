@@ -79,7 +79,7 @@ func (d *k3sDeployment) prepare() error {
 func (d *k3sDeployment) rollback() {
 	k := d.runtime
 
-	cleanup, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	cleanup, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	// Remove any candidate HPA before candidate deletion or restoration of serving capacity.
 	if !d.rollbackAutoscaling(cleanup) {

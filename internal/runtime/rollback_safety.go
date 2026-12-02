@@ -34,20 +34,20 @@ func (d *k3sDeployment) releaseRollbackCandidate(ctx context.Context) error {
 	return k.remove(ctx, "secret", d.version, d.namespace)
 }
 
-// rollbackCandidate permits legacy group cleanup separately from the v1 writer safety boundary.
+// rollbackCandidate enforces verified candidate removal for v1 and any stopped volume writer.
 func (d *dockerDeployment) rollbackCandidate(ctx context.Context) bool {
 	err := d.releaseRollbackCandidate(ctx)
-	// Version two retains its separately owned workload-group rollback semantics.
-	return d.spec.Version != 1 || err == nil
+	// Preserve single-writer safety whenever an earlier writer was stopped or v1 semantics apply.
+	return (d.spec.Version != 1 && !d.oldStopped) || err == nil
 }
 
-// rollbackCandidate isolates v1's verified pod deletion from version-two transaction behavior.
+// rollbackCandidate waits for candidate pods before restoring v1 or any stopped single-writer v2 source.
 func (d *k3sDeployment) rollbackCandidate(ctx context.Context) bool {
-	// Only version one adopts the new fail-closed single-writer rollback path here.
-	if d.spec.Version == 1 {
+	// Stopped volume writers require authoritative candidate pod deletion before source reactivation.
+	if d.spec.Version == 1 || d.oldStopped {
 		return d.releaseRollbackCandidate(ctx) == nil
 	}
-	// Preserve the independent workload-group cleanup implementation.
+	// Preserve the independent workload-group cleanup implementation for stateless v2 candidates.
 	if !d.hasOld || d.old.RuntimeID != d.version {
 		_ = d.runtime.remove(ctx, "deployment", d.version, d.namespace)
 		_ = d.runtime.remove(ctx, "secret", d.version, d.namespace)

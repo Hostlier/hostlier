@@ -258,14 +258,27 @@ func (k *K3s) fencedLifecycleAction(ctx context.Context, name, namespace, action
 
 // restoreRollbackState commits repaired traffic and preserves revoked source delegation.
 func (d *k3sDeployment) restoreRollbackState(ctx context.Context) {
-	// Caddy needs repair only if this attempt changed routing or stopped its source.
+	// Edge needs repair only if this attempt changed routing or stopped its source.
 	if d.activated || d.oldStopped {
-		_ = d.runtime.base.caddy(ctx, d.s)
+		if d.runtime.base.caddy(ctx, d.s) == nil && d.oldStopped {
+			d.awaitRestoredEndpoints(ctx)
+		}
 	}
 	// A pending HPA record may have been committed before its installation failed.
 	if d.spec.Autoscaling != nil || d.old.Autoscaling != nil {
 		_ = d.runtime.base.save(d.s)
 	}
+}
+
+// awaitRestoredEndpoints waits briefly for public HTTPS convergence after restarting a stopped volume writer.
+func (d *k3sDeployment) awaitRestoredEndpoints(ctx context.Context) {
+	// Skip probing when there is no active serving source or the test runtime has no health timeout.
+	if !d.hasOld || model.DesiredReplicas(d.old.Spec) == 0 || d.runtime.base.options.HealthTimeout <= 0 {
+		return
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	_ = d.runtime.base.publicEndpointsReady(probeCtx, d.old.Spec)
 }
 
 // autoscalingEvent records bounded lifecycle evidence linked to the existing approved operation audit.

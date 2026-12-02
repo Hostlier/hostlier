@@ -46,8 +46,16 @@ func (k *K3s) rolloutFailure(ctx context.Context, namespace, version string, ori
 // podReadinessFailure recognizes bounded scheduler and container termination reasons.
 func podReadinessFailure(pod map[string]any) error {
 	status, _ := pod["status"].(map[string]any)
-	conditions, _ := status["conditions"].([]any)
 	// Explicit unschedulability is distinct from a merely slow health check.
+	if err := podSchedulingFailure(status); err != nil {
+		return err
+	}
+	return podContainerFailure(status)
+}
+
+// podSchedulingFailure inspects authoritative Kubernetes scheduling conditions.
+func podSchedulingFailure(status map[string]any) error {
+	conditions, _ := status["conditions"].([]any)
 	for _, raw := range conditions {
 		condition, _ := raw.(map[string]any)
 		// PodScheduled false with the standard reason is authoritative scheduling evidence.
@@ -55,13 +63,25 @@ func podReadinessFailure(pod map[string]any) error {
 			return model.Err("UNSCHEDULABLE", "Application cannot be scheduled with its requested resources and placement")
 		}
 	}
+	return nil
+}
+
+// podContainerFailure distinguishes OOM termination from repeated container crash loops.
+func podContainerFailure(status map[string]any) error {
 	statuses, _ := status["containerStatuses"].([]any)
-	// Both current and last termination state survive kubelet retry behavior.
+	// Check every container for OOM first so memory kills are not masked by CrashLoopBackOff.
 	for _, raw := range statuses {
 		container, _ := raw.(map[string]any)
-		// A real OOM event is more specific than a generic rollout timeout.
+		// Both current and last termination state survive kubelet retry behavior.
 		if terminatedForOOM(container["state"]) || terminatedForOOM(container["lastState"]) {
 			return model.Err("APPLICATION_OOM", "Application exceeded its memory limit before readiness")
+		}
+	}
+	// CrashLoopBackOff proves repeated container exits before readiness, matching Docker diagnostics.
+	for _, raw := range statuses {
+		container, _ := raw.(map[string]any)
+		if waitingCrashLoop(container["state"]) {
+			return model.Err("APPLICATION_EXIT", "Application exited repeatedly before readiness")
 		}
 	}
 	return nil
@@ -74,10 +94,17 @@ func terminatedForOOM(value any) bool {
 	return terminated["reason"] == "OOMKilled"
 }
 
+// waitingCrashLoop recognizes Kubernetes backoff after repeated container exits.
+func waitingCrashLoop(value any) bool {
+	state, _ := value.(map[string]any)
+	waiting, _ := state["waiting"].(map[string]any)
+	return waiting["reason"] == "CrashLoopBackOff"
+}
+
 // rolloutReadinessError retains specific observed failures while normalizing generic rollout errors.
 func rolloutReadinessError(err error) error {
 	// These fixed runtime diagnoses carry no raw process or scheduler output.
-	if hasCode(err, "UNSCHEDULABLE") || hasCode(err, "APPLICATION_OOM") {
+	if hasCode(err, "UNSCHEDULABLE") || hasCode(err, "APPLICATION_OOM") || hasCode(err, "APPLICATION_EXIT") {
 		return err
 	}
 	return model.Err("HEALTH_TIMEOUT", "Kubernetes workload did not become HTTP ready")

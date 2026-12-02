@@ -21,7 +21,11 @@ type approvalStatus struct {
 // requestHumanApproval submits immutable intent and waits for the independently authenticated human.
 func (s *session) requestHumanApproval(method, path string, body, result any) error {
 	var approval approvalStatus
-	request := map[string]any{"method": method, "path": path, "body": body}
+	request := map[string]any{"method": method, "path": path}
+	// Omit nil payloads so bodyless mutations do not serialize as JSON null during approval execution.
+	if body != nil {
+		request["body"] = body
+	}
 	// A controller without this protocol cannot silently fall back to bearer-approved execution.
 	if err := s.remote.Request(s.ctx, "POST", "/v1/approvals", request, &approval); err != nil {
 		return err

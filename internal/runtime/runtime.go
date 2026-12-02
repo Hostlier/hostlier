@@ -221,6 +221,10 @@ func request(ctx context.Context, client *http.Client, method, target string, bo
 
 // api wraps Docker JSON or raw responses using the runtime's private transport.
 func (r *Runtime) api(ctx context.Context, method, path string, body any, out any, headers map[string]string) error {
+	// Refuse Docker API calls when no Docker transport is configured (e.g. K3s).
+	if r.docker == nil {
+		return model.Err("RUNTIME_CONNECTION", "Cannot connect to runtime endpoint")
+	}
 	data, e := request(ctx, r.docker, method, "http://docker"+path, body, headers)
 	// Do not decode failed transport or HTTP responses.
 	if e != nil {

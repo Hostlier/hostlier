@@ -77,3 +77,26 @@ func TestMissingReferencedSecretsAreNamedInError(t *testing.T) {
 		t.Fatalf("expected sorted missing secret names in error, got %v", err)
 	}
 }
+
+// TestRemoveDomainAcceptsNullBodyAndRejectsUnexpectedFields verifies bodyless DELETE through approval wrappers.
+func TestRemoveDomainAcceptsNullBodyAndRejectsUnexpectedFields(t *testing.T) {
+	c := newTestController(t, t.TempDir(), &recordingRuntime{}, time.Now)
+	defer closeController(t, c)
+
+	// Add two removable domains so we can test empty/null bodies and still reject unexpected fields.
+	if status, out := call(t, c, true, "POST", "/v1/domains", map[string]any{"domains": []string{"unused-a.test", "unused-b.test"}}, ""); status != 200 {
+		t.Fatalf("add domains failed (%d): %+v", status, out)
+	}
+	// Unexpected payload fields on DELETE must remain rejected.
+	if status, _ := call(t, c, true, "DELETE", "/v1/domains/unused-a.test", map[string]any{"unexpected": true}, ""); status == 200 {
+		t.Fatal("DELETE domain with unexpected fields should be rejected")
+	}
+	// JSON null payload (as serialized by older approval wrappers) must succeed.
+	if status, out := call(t, c, true, "DELETE", "/v1/domains/unused-a.test", nil, ""); status != 200 {
+		t.Fatalf("DELETE domain with nil/null body failed (%d): %+v", status, out)
+	}
+	// Empty object payload must also succeed.
+	if status, out := call(t, c, true, "DELETE", "/v1/domains/unused-b.test", map[string]any{}, ""); status != 200 {
+		t.Fatalf("DELETE domain with empty object failed (%d): %+v", status, out)
+	}
+}

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"hostlier/internal/controller"
+	"hostlier/internal/model"
 	"hostlier/internal/store"
 )
 
@@ -89,5 +91,70 @@ func TestControllerOnlineBackupWhileRunning(t *testing.T) {
 	r.Close()
 	if recovered["eventSequence"] != float64(88) {
 		t.Fatalf("expected 88, got %+v", recovered)
+	}
+}
+
+// TestControllerSocketBackupStagesInSharedStateDir verifies socket-backed backups land at the caller's target.
+func TestControllerSocketBackupStagesInSharedStateDir(t *testing.T) {
+	dir := t.TempDir()
+	sockDir, err := os.MkdirTemp("/tmp", "hl-sock-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "c.sock")
+	srv, err := controller.NewControlPlane(controller.Options{
+		StateDir: dir,
+		Config:   model.ServerConfig{Version: 1, Domains: []string{"example.com"}},
+		Hostname: "ctrl.example.com",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Listen(controller.ListenOptions{SocketPath: sock}); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close(context.Background())
+
+	outDir := t.TempDir()
+	bundle := filepath.Join(outDir, "socket-backup.tar")
+	sqliteCopy := filepath.Join(outDir, "socket-sqlite.db")
+	output := &bytes.Buffer{}
+
+	// Full bundle and --sqlite-only must stage under dir/.tmp-backups and publish cleanly to outDir.
+	for _, args := range [][]string{
+		{"controller", "backup", "--state-dir", dir, "--socket", sock, "--output", bundle},
+		{"controller", "backup", "--state-dir", dir, "--socket", sock, "--output", sqliteCopy, "--sqlite-only"},
+	} {
+		// Each socket-backed invocation must succeed and leave no temporary staging artifact behind.
+		if err := Run(context.Background(), args, bytes.NewReader(nil), output, output); err != nil {
+			t.Fatalf("socket backup %v failed: %v", args, err)
+		}
+	}
+	assertSocketBackupFiles(t, dir, bundle, sqliteCopy)
+	// Existing destination must fail closed without overwriting.
+	if err := Run(context.Background(), []string{"controller", "backup", "--state-dir", dir, "--socket", sock, "--output", bundle}, bytes.NewReader(nil), output, output); err == nil {
+		t.Fatal("expected existing destination to be rejected")
+	}
+	// Missing staged file (e.g. mount-namespace mismatch) must fail explicitly instead of succeeding silently.
+	if err := publishStagedBackup(filepath.Join(dir, ".tmp-backups", "missing.tmp"), filepath.Join(outDir, "never.tar")); err == nil {
+		t.Fatal("expected missing staged backup to fail closed")
+	}
+}
+
+// assertSocketBackupFiles verifies published backup files exist with mode 0600 and staging is empty.
+func assertSocketBackupFiles(t *testing.T, dir string, paths ...string) {
+	t.Helper()
+	// Every published backup must exist in the caller's target directory with owner-only permissions.
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		// Reject missing, empty or overly permissive output files.
+		if err != nil || info.Size() == 0 || info.Mode().Perm() != 0600 {
+			t.Fatalf("unexpected published backup %s: err=%v info=%v", path, err, info)
+		}
+	}
+	// Staging directory must not accumulate leftover temporary snapshot files.
+	if leftover, err := os.ReadDir(filepath.Join(dir, ".tmp-backups")); err != nil || len(leftover) != 0 {
+		t.Fatalf("expected empty .tmp-backups, got err=%v entries=%d", err, len(leftover))
 	}
 }

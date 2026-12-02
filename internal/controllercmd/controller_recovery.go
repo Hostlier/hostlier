@@ -2,9 +2,12 @@ package controllercmd
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -60,20 +63,21 @@ func (s *session) controllerRecovery() error {
 	return err
 }
 
+// runControllerBackup coordinates online socket-backed snapshots with offline/direct fallback.
 func (s *session) runControllerBackup(dir, output, config string, sqliteOnly bool) error {
 	absOutput, err := filepath.Abs(output)
+	// Reject unresolvable destination paths before contacting the daemon or touching state.
 	if err != nil {
 		return err
 	}
-	socket := s.flags["socket"]
-	if socket == "" && dir == "/var/lib/hostlier" {
-		const defaultSock = "/run/hostlier/controller.sock"
-		if _, statErr := os.Stat(defaultSock); statErr == nil {
-			socket = defaultSock
-		}
+	// Fail fast when the caller-visible target path already exists or lacks a valid parent directory.
+	if err := validateControllerBackupTarget(absOutput); err != nil {
+		return err
 	}
+	socket := resolveLocalControllerSocket(s.flags["socket"], dir)
+	// Stage socket-backed snapshots inside the shared state directory so systemd PrivateTmp/ProtectHome never hides output.
 	if socket != "" {
-		if err := requestLocalControllerBackup(s.ctx, socket, absOutput, config, sqliteOnly); err == nil {
+		if err := runSocketControllerBackup(s.ctx, socket, dir, absOutput, config, sqliteOnly); err == nil {
 			return nil
 		} else if s.flags["socket"] != "" {
 			return err
@@ -87,6 +91,109 @@ func (s *session) runControllerBackup(dir, output, config string, sqliteOnly boo
 		return store.ExportOnline(dir, absOutput, config)
 	}
 	return err
+}
+
+// resolveLocalControllerSocket selects an explicit socket or the installed daemon socket when present.
+func resolveLocalControllerSocket(explicit, dir string) string {
+	if explicit != "" {
+		return explicit
+	}
+	if dir != "/var/lib/hostlier" {
+		return ""
+	}
+	const defaultSock = "/run/hostlier/controller.sock"
+	if _, err := os.Stat(defaultSock); err == nil {
+		return defaultSock
+	}
+	return ""
+}
+
+// runSocketControllerBackup asks the running daemon to write into state-dir staging, then publishes to the caller's target.
+func runSocketControllerBackup(ctx context.Context, socket, dir, absOutput, config string, sqliteOnly bool) error {
+	staged, err := stageLocalBackupPath(dir)
+	// Do not contact the daemon if the shared staging directory cannot be prepared safely.
+	if err != nil {
+		return err
+	}
+	defer os.Remove(staged)
+	// Request the live snapshot into the host-shared staging path outside PrivateTmp/ProtectHome.
+	if err := requestLocalControllerBackup(ctx, socket, staged, config, sqliteOnly); err != nil {
+		return err
+	}
+	return publishStagedBackup(staged, absOutput)
+}
+
+// validateControllerBackupTarget rejects existing destinations and missing parent directories in the caller namespace.
+func validateControllerBackupTarget(absOutput string) error {
+	if _, err := os.Lstat(absOutput); !errors.Is(err, os.ErrNotExist) {
+		return model.Err("INVALID_BACKUP", "Controller backup output path must not already exist")
+	}
+	parent, err := os.Stat(filepath.Dir(absOutput))
+	if err != nil || !parent.IsDir() {
+		return model.Err("INVALID_BACKUP", "Controller backup parent directory is unavailable")
+	}
+	return nil
+}
+
+// stageLocalBackupPath allocates an unused private staging path inside the shared controller state directory.
+func stageLocalBackupPath(dir string) (string, error) {
+	stageDir := filepath.Join(dir, ".tmp-backups")
+	if err := os.MkdirAll(stageDir, 0700); err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(stageDir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return "", model.Err("INVALID_BACKUP", "Controller backup staging directory is unsafe")
+	}
+	if err := os.Chmod(stageDir, 0700); err != nil {
+		return "", err
+	}
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	return filepath.Join(stageDir, "local-"+hex.EncodeToString(raw[:])+".tmp"), nil
+}
+
+// publishStagedBackup atomically publishes a daemon-written staged snapshot into the caller's target path.
+func publishStagedBackup(staged, absOutput string) error {
+	info, err := os.Lstat(staged)
+	// Catch mount-namespace mismatches instead of reporting success for a missing output file.
+	if err != nil || !info.Mode().IsRegular() {
+		return model.Err("BACKUP_FAILED", "Controller backup file was not visible in shared staging")
+	}
+	// Prefer an atomic hard link so an existing target can never be overwritten on the same filesystem.
+	if err := os.Link(staged, absOutput); err == nil {
+		return os.Remove(staged)
+	} else if os.IsExist(err) {
+		return model.Err("INVALID_BACKUP", "Controller backup output path must not already exist")
+	}
+	return copyStagedBackup(staged, absOutput)
+}
+
+// copyStagedBackup streams a staged backup across filesystems with owner-only exclusive creation.
+func copyStagedBackup(staged, absOutput string) error {
+	src, err := os.Open(staged)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(absOutput, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	if _, err = io.Copy(dst, src); err == nil {
+		err = dst.Sync()
+	}
+	closeErr := dst.Close()
+	if err != nil || closeErr != nil {
+		_ = os.Remove(absOutput)
+		if err != nil {
+			return err
+		}
+		return closeErr
+	}
+	return nil
 }
 
 func requestLocalControllerBackup(ctx context.Context, socket, output, config string, sqliteOnly bool) error {

@@ -164,3 +164,15 @@ func TestK3sPullSecretRejectsUnusableLogins(t *testing.T) {
 		}
 	}
 }
+
+// TestK3sDigestImageInspectDoesNotPanicWithoutDocker ensures K3s skips Docker cache lookups on pinned images.
+func TestK3sDigestImageInspectDoesNotPanicWithoutDocker(t *testing.T) {
+	k := k3sLoginFixture(t, "")
+	image := "127.0.0.1:1/does-not-exist/app@sha256:" + strings.Repeat("0", 64)
+	if _, err := k.InspectImage(context.Background(), image); !hasCode(err, "IMAGE_RESOLUTION") {
+		t.Fatalf("expected IMAGE_RESOLUTION without panic, got %v", err)
+	}
+	if _, err := k.PrepareRegistryImage(context.Background(), image, t.TempDir()); !hasCode(err, "IMAGE_RESOLUTION") {
+		t.Fatalf("expected PrepareRegistryImage IMAGE_RESOLUTION without panic, got %v", err)
+	}
+}

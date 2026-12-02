@@ -2,16 +2,21 @@ package runtime
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
+
+	"hostlier/internal/model"
 )
 
-// TestPodReadinessFailure reports only explicit Kubernetes scheduling or memory evidence.
+// TestPodReadinessFailure reports only explicit Kubernetes scheduling, memory or crash-loop evidence.
 func TestPodReadinessFailure(t *testing.T) {
 	cases := []struct{ name, raw, code string }{
 		{"pending", `{"status":{"conditions":[{"type":"PodScheduled","status":"False","reason":"Unschedulable"}]}}`, "UNSCHEDULABLE"},
 		{"other-condition", `{"status":{"conditions":[{"type":"Ready","status":"False","reason":"Unschedulable"}]}}`, ""},
 		{"current-oom", `{"status":{"containerStatuses":[{"state":{"terminated":{"reason":"OOMKilled"}}}]}}`, "APPLICATION_OOM"},
 		{"last-oom", `{"status":{"containerStatuses":[{"lastState":{"terminated":{"reason":"OOMKilled"}}}]}}`, "APPLICATION_OOM"},
+		{"crash-loop", `{"status":{"containerStatuses":[{"state":{"waiting":{"reason":"CrashLoopBackOff"}}}]}}`, "APPLICATION_EXIT"},
+		{"oom-in-crash-loop", `{"status":{"containerStatuses":[{"state":{"waiting":{"reason":"CrashLoopBackOff"}},"lastState":{"terminated":{"reason":"OOMKilled"}}}]}}`, "APPLICATION_OOM"},
 		{"ordinary-exit", `{"status":{"containerStatuses":[{"state":{"terminated":{"reason":"Error"}}}]}}`, ""},
 		{"missing", `{}`, ""},
 	}
@@ -38,5 +43,17 @@ func TestPodReadinessFailure(t *testing.T) {
 				t.Fatalf("want %s, got %v", test.code, err)
 			}
 		})
+	}
+}
+
+// TestRolloutReadinessErrorPreservesDiagnosedCodes retains bounded exit, OOM and scheduling failures.
+func TestRolloutReadinessErrorPreservesDiagnosedCodes(t *testing.T) {
+	for _, code := range []string{"UNSCHEDULABLE", "APPLICATION_OOM", "APPLICATION_EXIT"} {
+		if got := rolloutReadinessError(model.Err(code, "diagnosed")); !hasCode(got, code) {
+			t.Fatalf("want %s preserved, got %v", code, got)
+		}
+	}
+	if got := rolloutReadinessError(errors.New("generic rollout failure")); !hasCode(got, "HEALTH_TIMEOUT") {
+		t.Fatalf("want HEALTH_TIMEOUT fallback, got %v", got)
 	}
 }

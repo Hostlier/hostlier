@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // rollbackTransport models authoritative daemon responses without starting unrelated external services.
@@ -191,3 +192,41 @@ func assertRecoveredDrain(t *testing.T, source string, d *dockerDeployment, err 
 
 // rollbackNoopHTTP permits unrelated rollback edge cleanup without masking writer command ordering.
 func rollbackNoopHTTP(*http.Request) (int, string) { return 200, `{}` }
+
+// TestK3sV2StoppedVolumeRollbackWaitsForPodsAndEndpoints guards v2 PVC rollback order and HTTPS readiness.
+func TestK3sV2StoppedVolumeRollbackWaitsForPodsAndEndpoints(t *testing.T) {
+	probes := 0
+	base := dockerSafetyRuntime(t, func(req *http.Request) (int, string) {
+		if req.URL.Host == "app.example.com" {
+			probes++
+			return 200, "ok"
+		}
+		return 200, `{}`
+	})
+	base.options.HealthTimeout = 5 * time.Second
+	base.web = base.docker
+	k := &K3s{base: base}
+	waited, scaled := false, false
+	k.options.KubeRun = func(_ context.Context, args []string, _ []byte) ([]byte, error) {
+		command := strings.Join(args, " ")
+		if strings.Contains(command, "get ") {
+			return json.Marshal(map[string]any{"metadata": map[string]any{"labels": k.base.labels("app")}})
+		}
+		if strings.Contains(command, "wait --for=delete pods") {
+			waited = true
+		}
+		if strings.Contains(command, "scale deployment source") {
+			scaled = true
+			if !waited {
+				t.Error("v2 source scale preceded candidate pod termination")
+			}
+		}
+		return nil, nil
+	}
+	spec := model.Project{Version: 2, Name: "app", Image: "nginx@sha256:" + strings.Repeat("a", 64), Port: 80, Route: "https://app.example.com", Endpoint: &model.Endpoint{Exposure: "public", Port: 80, Route: "https://app.example.com"}}
+	d := &k3sDeployment{runtime: k, ctx: context.Background(), spec: spec, s: state{Apps: map[string]appRecord{}}, version: "candidate", namespace: "namespace", old: appRecord{Deployment: model.Deployment{RuntimeID: "source"}, Spec: spec}, hasOld: true, oldStopped: true}
+	d.rollback()
+	if !waited || !scaled || probes < 3 {
+		t.Fatalf("expected pod wait, source scale and 3 readiness probes; waited=%v scaled=%v probes=%d", waited, scaled, probes)
+	}
+}

@@ -42,3 +42,26 @@ func TestServerDomainsAddSupportsSingleAndMultipleDomains(t *testing.T) {
 		t.Fatalf("unexpected mixed payload: %s", string(raw3))
 	}
 }
+
+// TestDomainsRemoveOmitsNilBodyInApprovalRequest ensures bodyless DELETE does not send JSON null.
+func TestDomainsRemoveOmitsNilBodyInApprovalRequest(t *testing.T) {
+	var approvalReq map[string]any
+	stub := &stubRequester{handler: func(method, path string, body any) (any, error) {
+		switch method + " " + path {
+		case "POST /v1/approvals":
+			approvalReq = body.(map[string]any)
+			return map[string]any{"id": "apr-1", "status": "approved"}, nil
+		case "POST /v1/approvals/apr-1/execute":
+			return map[string]any{"domains": []string{"example.com"}}, nil
+		default:
+			t.Fatalf("unexpected request: %s %s", method, path)
+			return nil, nil
+		}
+	}}
+	if _, err := invoke([]string{"domains", "remove", "extra.example.com"}, "", Options{Client: stub}); err != nil {
+		t.Fatalf("domains remove failed: %v", err)
+	}
+	if _, hasBody := approvalReq["body"]; hasBody {
+		t.Fatalf("bodyless DELETE approval should omit body key, got %+v", approvalReq)
+	}
+}
