@@ -13,15 +13,22 @@ import (
 // exportSDKCredential isolates one owner-approved signed profile for a product service.
 // The CLI is needed only for credential setup; cloud SDKs call controller APIs directly.
 func (s *session) exportSDKCredential() error {
-	if len(s.parsed.args) != 3 || s.flags["server"] == "" || s.flags["output"] == "" {
-		return model.Err("ARGUMENTS", "Usage: sdk credential export --server PROFILE --output PRIVATE_FILE")
+	if len(s.parsed.args) != 3 || s.flags["output"] == "" {
+		return model.Err("ARGUMENTS", "Usage: sdk credential export [--server PROFILE] --output PRIVATE_FILE")
 	}
 	for flag := range s.flags {
 		if flag != "server" && flag != "output" && flag != "json" && flag != "toon" {
 			return model.Err("ARGUMENTS", "Credential export accepts only --server and --output")
 		}
 	}
-	profile := s.flags["server"]
+	profiles, err := s.store.List()
+	if err != nil {
+		return err
+	}
+	profile := defaultValue(s.flags["server"], profiles.Current)
+	if profile == "" {
+		return model.Err("NO_SERVER", "No server selected; connect a profile or pass --server PROFILE")
+	}
 	settings, err := s.store.Get(profile)
 	if err != nil {
 		return err
@@ -30,15 +37,15 @@ func (s *session) exportSDKCredential() error {
 	if !strings.HasPrefix(settings.Token, "device-v1:") {
 		return model.Err("NO_CREDENTIAL", "Profile needs owner-approved signed device enrollment")
 	}
-	profiles, err := s.store.List()
-	if err != nil {
-		return err
-	}
 	clientID := profiles.Servers[profile].ClientID
 	if clientID == "" {
 		return model.Err("NO_CREDENTIAL", "Profile has no enrolled client identity")
 	}
-	path, err := filepath.Abs(s.flags["output"])
+	output := s.flags["output"]
+	if !filepath.IsAbs(output) {
+		output = filepath.Join(s.cwd, output)
+	}
+	path, err := filepath.Abs(output)
 	if err != nil {
 		return err
 	}

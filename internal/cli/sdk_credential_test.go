@@ -42,6 +42,20 @@ func TestSDKCredentialExportIsPrivateAndNeverPrintsSecret(t *testing.T) {
 	if _, err := invoke([]string{"sdk", "credential", "export", "--server", "central-service", "--output", path}, "", Options{CWD: root, Home: home}); err == nil {
 		t.Fatal("credential export overwrote an existing file")
 	}
+
+	// Omitting --server falls back to the currently selected default profile and resolves relative --output against CWD.
+	defaultOutput, err := invoke([]string{"sdk", "credential", "export", "--output", "default-controller.json"}, "", Options{CWD: root, Home: home})
+	if err != nil {
+		t.Fatalf("default-server credential export failed: %v", err)
+	}
+	if strings.Contains(defaultOutput, credential) || strings.Contains(defaultOutput, "secret-token") {
+		t.Fatal("credential leaked to CLI output on default profile export")
+	}
+	var defaultExported struct{ ControllerURL, Credential, ClientID string }
+	defaultData, err := os.ReadFile(filepath.Join(root, "default-controller.json"))
+	if err != nil || json.Unmarshal(defaultData, &defaultExported) != nil || defaultExported.ControllerURL != "https://controller.example.com" || defaultExported.Credential != credential || defaultExported.ClientID != "client-1" {
+		t.Fatalf("default-server credential export mismatch: err=%v exported=%+v", err, defaultExported)
+	}
 }
 
 func TestSDKCredentialExportRejectsLegacyBearerProfile(t *testing.T) {

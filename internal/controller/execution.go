@@ -324,6 +324,7 @@ func (c *Controller) recordDeployment(op *Operation, result operationResult) {
 	c.state.Applications[op.Name] = &Application{CronReconcilePending: result.cronReconcilePending, ProductPolicy: c.nextProductPolicy(op.Spec), ResourceRefs: result.resourceRefs, Deployment: deployment, Spec: op.Spec, SecretRefs: op.SecretRefs, Revision: op.ID, Revisions: revisions}
 	c.state.Applications[op.Name].MemorySources = op.MemorySources
 	c.recordSwarmDeployment(op)
+	c.reconcileServiceAutoBackups(op)
 	if op.Spec.Kind == model.WorkflowKind {
 		_ = c.syncWorkflowAPIGatewayLocked()
 	}
@@ -361,6 +362,7 @@ func (c *Controller) recordApplicationAction(op *Operation) {
 	if app := c.state.Applications[op.Name]; app != nil {
 		if op.Purge {
 			// A successful runtime purge retires the app and its controller-owned secrets together.
+			c.disableServiceAutoBackups(op.Name)
 			delete(c.state.Applications, op.Name)
 			for name, secret := range c.state.Secrets {
 				if secret.Owner == op.Name {
@@ -370,6 +372,9 @@ func (c *Controller) recordApplicationAction(op *Operation) {
 			return
 		}
 		app.Status = actionStatus(op.Action)
+		if app.Status == "deleted" {
+			c.disableServiceAutoBackups(op.Name)
+		}
 		if app.Spec.Kind == model.WorkflowKind {
 			_ = c.syncWorkflowAPIGatewayLocked()
 		}

@@ -34,6 +34,12 @@ func validateWorkflowAppProject(p model.Project) (model.Project, error) {
 
 // hasDisallowedWorkflowAppFields prevents mixing service/container fields into a durable workflow.
 func hasDisallowedWorkflowAppFields(p model.Project) bool {
+	// Permit the mirrored canonical route produced by prior validation of api.route so deployed specs round-trip cleanly.
+	if p.API != nil && p.Route != "" {
+		if apiRoute, err := ParseRoute(strings.TrimSpace(p.API.Route), nil, ""); err == nil && p.Route == apiRoute.URL {
+			p.Route = ""
+		}
+	}
 	// Reject generic service, cron-endpoint, and multi-container declarations.
 	if hasDisallowedCronServiceFields(p) || hasDisallowedCronWorkloadFields(p) {
 		return true
