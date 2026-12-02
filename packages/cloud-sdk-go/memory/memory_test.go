@@ -1,4 +1,4 @@
-package cloudsdk
+package memory
 
 import (
 	"bytes"
@@ -63,8 +63,8 @@ func TestMemoryReadsStayInsideGrantAndSignS3Paths(t *testing.T) {
 	if err := os.WriteFile(file, grant, 0600); err != nil {
 		t.Fatal(err)
 	}
-	options := MemoryOptions{GrantFile: file, HTTPClient: server.Client()}
-	reader, err := OpenMemory(options)
+	options := Options{GrantFile: file, HTTPClient: server.Client()}
+	reader, err := Open(options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,12 +74,12 @@ func TestMemoryReadsStayInsideGrantAndSignS3Paths(t *testing.T) {
 	if _, err := reader.ReadFile(t.Context(), "../outside"); err == nil {
 		t.Fatal("accepted path outside grant")
 	}
-	var response *MemoryReadError
+	var response *ReadError
 	if _, err := reader.ReadFile(t.Context(), "redirect"); !errors.As(err, &response) || response.StatusCode != 302 {
 		t.Fatalf("invalid redirect result: %v", err)
 	}
 	options.Protocol = "s3"
-	s3, err := OpenMemory(options)
+	s3, err := Open(options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestMemoryReadsStayInsideGrantAndSignS3Paths(t *testing.T) {
 		t.Fatalf("S3 stream: %v %v", got, err)
 	}
 	options.ControllerURL = "https://other.test"
-	if _, err := OpenMemory(options); err == nil {
+	if _, err := Open(options); err == nil {
 		t.Fatal("opened grant against a different controller")
 	}
 }

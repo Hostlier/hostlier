@@ -1,4 +1,4 @@
-package cloudsdk
+package memory
 
 import (
 	"bytes"
@@ -8,8 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path"
@@ -18,29 +16,34 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	sdkproject "hostlier/packages/cloud-sdk-go/internal/project"
+	"hostlier/packages/cloud-sdk-go/internal/transport"
 )
 
-type MemoryExport struct {
+// Export configures one host directory exported over WebDAV and/or S3.
+type Export struct {
 	Path      string   `json:"path"`
 	Protocols []string `json:"protocols"`
 	ReadOnly  bool     `json:"readOnly,omitempty"`
 }
 
-type MemoryProject struct {
-	Version int                     `json:"version"`
-	Kind    string                  `json:"kind"`
-	Name    string                  `json:"name"`
-	Exports map[string]MemoryExport `json:"exports"`
+// Project describes a version 3 kind: memory .hostlier document.
+type Project struct {
+	Version int               `json:"version"`
+	Kind    string            `json:"kind"`
+	Name    string            `json:"name"`
+	Exports map[string]Export `json:"exports"`
 }
 
-// ReadMemoryProject validates a version 3 .hostlier file without contacting its host.
-func ReadMemoryProject(file string) (MemoryProject, error) {
-	var project MemoryProject
+// ReadProject validates a version 3 .hostlier file without contacting its host.
+func ReadProject(file string) (Project, error) {
+	var project Project
 	raw, err := os.ReadFile(file)
 	if err != nil {
 		return project, err
 	}
-	spec, err := parseProject(raw)
+	spec, err := sdkproject.Parse(raw)
 	if err != nil {
 		return project, err
 	}
@@ -53,15 +56,16 @@ func ReadMemoryProject(file string) (MemoryProject, error) {
 	if err := decoder.Decode(&project); err != nil {
 		return project, err
 	}
-	return project, ValidateMemoryProject(project)
+	return project, ValidateProject(project)
 }
 
-func ValidateMemoryProject(project MemoryProject) error {
-	if project.Version != 3 || project.Kind != "memory" || !appName.MatchString(project.Name) || len(project.Exports) < 1 || len(project.Exports) > 32 {
+// ValidateProject verifies that project is a well-formed version 3 memory manifest.
+func ValidateProject(project Project) error {
+	if project.Version != 3 || project.Kind != "memory" || !sdkproject.AppName.MatchString(project.Name) || len(project.Exports) < 1 || len(project.Exports) > 32 {
 		return errors.New("memory projects require version 3, kind memory, a name and 1 to 32 exports")
 	}
 	for name, export := range project.Exports {
-		if !appName.MatchString(name) || len(export.Path) > 4096 || !path.IsAbs(export.Path) || export.Path == "/" || path.Clean(export.Path) != export.Path || strings.ContainsAny(export.Path, "\\\x00\r\n") {
+		if !sdkproject.AppName.MatchString(name) || len(export.Path) > 4096 || !path.IsAbs(export.Path) || export.Path == "/" || path.Clean(export.Path) != export.Path || strings.ContainsAny(export.Path, "\\\x00\r\n") {
 			return errors.New("memory exports require a name and a canonical absolute host path other than /")
 		}
 		if len(export.Protocols) == 0 || len(export.Protocols) > 2 {
@@ -78,34 +82,36 @@ func ValidateMemoryProject(project MemoryProject) error {
 	return nil
 }
 
-// MemoryControllerOptions selects a signed remote device or an owner-only local socket.
+// ControllerOptions selects a signed remote device or an owner-only local socket.
 // ControllerURL supplies the public HTTPS origin for local grant files and mounts.
-type MemoryControllerOptions struct {
+type ControllerOptions struct {
 	CredentialFile string
 	SocketPath     string
 	ControllerURL  string
 }
 
-type MemoryController struct {
-	api    *apiRunner
+// Controller manages deployments, lifecycle, grants, and mounts on a memory controller.
+type Controller struct {
+	api    *transport.Client
 	origin string
 }
 
-func OpenMemoryController(ctx context.Context, options MemoryControllerOptions) (*MemoryController, error) {
-	var api *apiRunner
+// OpenController connects to a remote signed memory controller or local Unix socket.
+func OpenController(ctx context.Context, options ControllerOptions) (*Controller, error) {
+	var api *transport.Client
 	var origin string
 	var err error
 	if options.SocketPath == "" {
-		api, err = newAPIRunner(options.CredentialFile)
+		api, err = transport.New(options.CredentialFile)
 		if err != nil {
 			return nil, err
 		}
-		origin = api.origin
+		origin = api.Origin()
 	} else {
 		if options.CredentialFile != "" || !filepath.IsAbs(options.SocketPath) {
 			return nil, errors.New("use an absolute controller socket path or a credential file")
 		}
-		api, err = memorySocketAPI(options.SocketPath)
+		api, err = transport.NewSocket(options.SocketPath)
 		if err != nil {
 			return nil, err
 		}
@@ -113,7 +119,7 @@ func OpenMemoryController(ctx context.Context, options MemoryControllerOptions) 
 	success := false
 	defer func() {
 		if !success {
-			api.http.CloseIdleConnections()
+			api.Close()
 		}
 	}()
 	if options.ControllerURL != "" {
@@ -128,53 +134,42 @@ func OpenMemoryController(ctx context.Context, options MemoryControllerOptions) 
 		origin = public.String()
 	}
 	var status struct{ Mode string }
-	if err := api.request(ctx, "GET", "/v1/memory", nil, &status); err != nil {
+	if err := api.Request(ctx, "GET", "/v1/memory", nil, &status); err != nil {
 		return nil, err
 	}
 	if status.Mode != "memory" {
 		return nil, errors.New("this SDK client requires a memory controller")
 	}
 	success = true
-	return &MemoryController{api: api, origin: origin}, nil
+	return &Controller{api: api, origin: origin}, nil
 }
 
-func memorySocketAPI(socketPath string) (*apiRunner, error) {
-	info, err := os.Lstat(socketPath)
-	if err != nil {
-		return nil, err
+// Close releases idle connections held by the controller client.
+func (c *Controller) Close() {
+	if c != nil && c.api != nil {
+		c.api.Close()
 	}
-	if info.Mode()&os.ModeSocket == 0 || info.Mode().Perm()&0077 != 0 {
-		return nil, errors.New("Hostlier controller socket must be private")
-	}
-	protocols := new(http.Protocols)
-	protocols.SetUnencryptedHTTP2(true)
-	transport := &http.Transport{Protocols: protocols, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", socketPath)
-	}}
-	return &apiRunner{origin: "http://unix", local: true, http: &http.Client{
-		Transport: transport, Timeout: 30 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}, nil
 }
 
-func (c *MemoryController) Close() { c.api.http.CloseIdleConnections() }
-
-type MemoryPlan struct {
+// Plan is a reviewed deployment plan for a memory project.
+type Plan struct {
 	ID          string          `json:"id"`
 	Fingerprint string          `json:"fingerprint"`
 	ExpiresAt   int64           `json:"expiresAt"`
-	Spec        MemoryProject   `json:"spec"`
+	Spec        Project         `json:"spec"`
 	Changes     json.RawMessage `json:"changes"`
 }
 
-type MemoryDeployment struct {
-	Name     string        `json:"name"`
-	Status   string        `json:"status"`
-	Revision string        `json:"revision"`
-	Spec     MemoryProject `json:"spec"`
+// Deployment describes a persisted memory deployment on the controller.
+type Deployment struct {
+	Name     string  `json:"name"`
+	Status   string  `json:"status"`
+	Revision string  `json:"revision"`
+	Spec     Project `json:"spec"`
 }
 
-type MemoryOperation struct {
+// Operation summarizes a memory controller deployment or lifecycle operation.
+type Operation struct {
 	ID     string          `json:"id"`
 	Name   string          `json:"name"`
 	Kind   string          `json:"kind"`
@@ -185,34 +180,34 @@ type MemoryOperation struct {
 
 var memoryReceiptID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
-func (c *MemoryController) Plan(ctx context.Context, project MemoryProject) (MemoryPlan, error) {
-	var plan MemoryPlan
-	if err := ValidateMemoryProject(project); err != nil {
+func (c *Controller) Plan(ctx context.Context, project Project) (Plan, error) {
+	var plan Plan
+	if err := ValidateProject(project); err != nil {
 		return plan, err
 	}
-	err := c.api.request(ctx, "POST", "/v1/plans", map[string]MemoryProject{"spec": project}, &plan)
+	err := c.api.Request(ctx, "POST", "/v1/plans", map[string]Project{"spec": project}, &plan)
 	return plan, err
 }
 
-func (c *MemoryController) Apply(ctx context.Context, plan MemoryPlan) (MemoryOperation, error) {
+func (c *Controller) Apply(ctx context.Context, plan Plan) (Operation, error) {
 	if !memoryReceiptID.MatchString(plan.ID) || plan.Fingerprint == "" || plan.Spec.Kind != "memory" {
-		return MemoryOperation{}, errors.New("expected a reviewed memory plan")
+		return Operation{}, errors.New("expected a reviewed memory plan")
 	}
 	request := sha256.Sum256([]byte("memory-apply:" + plan.ID))
 	return c.change(ctx, "/v1/plans/"+plan.ID+"/apply", map[string]any{"approved": true, "fingerprint": plan.Fingerprint, "requestId": hex.EncodeToString(request[:16])})
 }
 
-func (c *MemoryController) Deploy(ctx context.Context, project MemoryProject) (MemoryOperation, error) {
+func (c *Controller) Deploy(ctx context.Context, project Project) (Operation, error) {
 	plan, err := c.Plan(ctx, project)
 	if err != nil {
-		return MemoryOperation{}, err
+		return Operation{}, err
 	}
 	return c.Apply(ctx, plan)
 }
 
-func (c *MemoryController) List(ctx context.Context) ([]MemoryDeployment, error) {
-	var response struct{ Applications []MemoryDeployment }
-	err := c.api.request(ctx, "GET", "/v1/apps", nil, &response)
+func (c *Controller) List(ctx context.Context) ([]Deployment, error) {
+	var response struct{ Applications []Deployment }
+	err := c.api.Request(ctx, "GET", "/v1/apps", nil, &response)
 	if err == nil {
 		for _, app := range response.Applications {
 			if app.Spec.Kind != "memory" {
@@ -223,58 +218,59 @@ func (c *MemoryController) List(ctx context.Context) ([]MemoryDeployment, error)
 	return response.Applications, err
 }
 
-func (c *MemoryController) Status(ctx context.Context, name string) (MemoryDeployment, error) {
-	var app MemoryDeployment
-	if !appName.MatchString(name) {
+func (c *Controller) Status(ctx context.Context, name string) (Deployment, error) {
+	var app Deployment
+	if !sdkproject.AppName.MatchString(name) {
 		return app, errors.New("invalid Hostlier memory deployment name")
 	}
-	err := c.api.request(ctx, "GET", "/v1/apps/"+name, nil, &app)
+	err := c.api.Request(ctx, "GET", "/v1/apps/"+name, nil, &app)
 	if err == nil && (app.Name != name || app.Spec.Kind != "memory") {
 		return app, errors.New("Hostlier returned an invalid memory deployment")
 	}
 	return app, err
 }
 
-func (c *MemoryController) Operation(ctx context.Context, id string) (MemoryOperation, error) {
-	var op MemoryOperation
+func (c *Controller) Operation(ctx context.Context, id string) (Operation, error) {
+	var op Operation
 	if !memoryReceiptID.MatchString(id) {
 		return op, errors.New("invalid Hostlier operation ID")
 	}
-	err := c.api.request(ctx, "GET", "/v1/operations/"+id, nil, &op)
+	err := c.api.Request(ctx, "GET", "/v1/operations/"+id, nil, &op)
 	return op, err
 }
 
-func (c *MemoryController) Start(ctx context.Context, name string) (MemoryOperation, error) {
+func (c *Controller) Start(ctx context.Context, name string) (Operation, error) {
 	return c.lifecycle(ctx, name, "start")
 }
 
-func (c *MemoryController) Stop(ctx context.Context, name string) (MemoryOperation, error) {
+func (c *Controller) Stop(ctx context.Context, name string) (Operation, error) {
 	return c.lifecycle(ctx, name, "stop")
 }
 
-func (c *MemoryController) Restart(ctx context.Context, name string) (MemoryOperation, error) {
+func (c *Controller) Restart(ctx context.Context, name string) (Operation, error) {
 	return c.lifecycle(ctx, name, "restart")
 }
 
-func (c *MemoryController) Delete(ctx context.Context, name string) (MemoryOperation, error) {
+func (c *Controller) Delete(ctx context.Context, name string) (Operation, error) {
 	return c.lifecycle(ctx, name, "delete")
 }
 
-func (c *MemoryController) lifecycle(ctx context.Context, name, action string) (MemoryOperation, error) {
+func (c *Controller) lifecycle(ctx context.Context, name, action string) (Operation, error) {
 	if _, err := c.Status(ctx, name); err != nil {
-		return MemoryOperation{}, err
+		return Operation{}, err
 	}
 	return c.change(ctx, "/v1/apps/"+name+"/action", map[string]string{"action": action})
 }
 
-func (c *MemoryController) change(ctx context.Context, path string, body any) (MemoryOperation, error) {
-	receipt, result, err := c.api.approveOperation(ctx, "POST", path, body)
+func (c *Controller) change(ctx context.Context, path string, body any) (Operation, error) {
+	receipt, result, err := c.api.ApproveOperation(ctx, "POST", path, body)
 	var accepted struct{ OperationID string }
 	_ = json.Unmarshal([]byte(receipt.Stdout), &accepted)
-	return MemoryOperation{ID: accepted.OperationID, Status: result.Status, Name: result.Name, Kind: result.Kind, Action: result.Action}, err
+	return Operation{ID: accepted.OperationID, Status: result.Status, Name: result.Name, Kind: result.Kind, Action: result.Action}, err
 }
 
-type MemoryGrant struct {
+// Grant describes an issued memory export grant without exposing its credentials.
+type Grant struct {
 	ID        string `json:"id"`
 	Export    string `json:"export"`
 	Revision  string `json:"revision"`
@@ -283,35 +279,37 @@ type MemoryGrant struct {
 	ExpiresAt int64  `json:"expiresAt"`
 }
 
-type MemoryGrantOptions struct {
+// GrantOptions configures a newly issued memory export grant file.
+type GrantOptions struct {
 	Output   string
 	Duration time.Duration // Zero uses 24 hours.
 	Writable bool          // Request write access explicitly.
 }
 
-type MemoryGrantReceipt struct {
+// GrantReceipt reports the created grant metadata and saved credential path.
+type GrantReceipt struct {
 	ID              string
 	CredentialsFile string
 	ReadOnly        bool
 	ExpiresAt       int64
 }
 
-func (c *MemoryController) Grants(ctx context.Context, name string) ([]MemoryGrant, error) {
-	var result struct{ Grants []MemoryGrant }
-	if !appName.MatchString(name) {
+func (c *Controller) Grants(ctx context.Context, name string) ([]Grant, error) {
+	var result struct{ Grants []Grant }
+	if !sdkproject.AppName.MatchString(name) {
 		return nil, errors.New("invalid Hostlier memory deployment name")
 	}
-	err := c.api.request(ctx, "GET", "/v1/memory/"+name+"/grants", nil, &result)
+	err := c.api.Request(ctx, "GET", "/v1/memory/"+name+"/grants", nil, &result)
 	return result.Grants, err
 }
 
-func (c *MemoryController) Grant(ctx context.Context, name, export string, options MemoryGrantOptions) (MemoryGrantReceipt, error) {
-	var receipt MemoryGrantReceipt
+func (c *Controller) Grant(ctx context.Context, name, export string, options GrantOptions) (GrantReceipt, error) {
+	var receipt GrantReceipt
 	duration := options.Duration
 	if duration == 0 {
 		duration = 24 * time.Hour
 	}
-	if !appName.MatchString(name) || !appName.MatchString(export) || options.Output == "" || duration < time.Minute || duration > 30*24*time.Hour {
+	if !sdkproject.AppName.MatchString(name) || !sdkproject.AppName.MatchString(export) || options.Output == "" || duration < time.Minute || duration > 30*24*time.Hour {
 		return receipt, errors.New("grant requires a deployment, export, output file and a duration of 1 minute to 30 days")
 	}
 	output, err := filepath.Abs(options.Output)
@@ -329,7 +327,7 @@ func (c *MemoryController) Grant(ctx context.Context, name, export string, optio
 			_ = os.Remove(output)
 		}
 	}()
-	result, err := c.api.approve(ctx, "POST", "/v1/memory/"+name+"/grants", map[string]any{
+	result, err := c.api.Approve(ctx, "POST", "/v1/memory/"+name+"/grants", map[string]any{
 		"export": export, "readOnly": !options.Writable, "durationSeconds": int64(duration / time.Second),
 	})
 	if err != nil {
@@ -343,7 +341,7 @@ func (c *MemoryController) Grant(ctx context.Context, name, export string, optio
 	if err := json.Unmarshal([]byte(result.Stdout), &grant); err != nil || !memoryReceiptID.MatchString(grant.AccessKeyID) || grant.Password == "" || grant.SecretAccessKey == "" {
 		return receipt, errors.New("Hostlier returned an incomplete memory grant")
 	}
-	receipt = MemoryGrantReceipt{ID: grant.AccessKeyID, ReadOnly: grant.ReadOnly, ExpiresAt: grant.ExpiresAt}
+	receipt = GrantReceipt{ID: grant.AccessKeyID, ReadOnly: grant.ReadOnly, ExpiresAt: grant.ExpiresAt}
 	var payload map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(result.Stdout), &payload); err != nil {
 		return receipt, err
@@ -365,17 +363,17 @@ func (c *MemoryController) Grant(ctx context.Context, name, export string, optio
 	return receipt, nil
 }
 
-func (c *MemoryController) Revoke(ctx context.Context, name, id string) error {
-	if !appName.MatchString(name) || !memoryReceiptID.MatchString(id) {
+func (c *Controller) Revoke(ctx context.Context, name, id string) error {
+	if !sdkproject.AppName.MatchString(name) || !memoryReceiptID.MatchString(id) {
 		return errors.New("invalid memory deployment name or grant ID")
 	}
-	_, err := c.api.approve(ctx, "DELETE", "/v1/memory/"+name+"/grants/"+id, map[string]any{})
+	_, err := c.api.Approve(ctx, "DELETE", "/v1/memory/"+name+"/grants/"+id, map[string]any{})
 	return err
 }
 
 // Mount invokes the platform WebDAV client with the process terminal for authentication.
-func (c *MemoryController) Mount(ctx context.Context, name, export, directory string) error {
-	if c.origin == "" || !appName.MatchString(export) || directory == "" {
+func (c *Controller) Mount(ctx context.Context, name, export, directory string) error {
+	if c.origin == "" || !sdkproject.AppName.MatchString(export) || directory == "" {
 		return errors.New("native mounting requires a controller HTTPS origin, export and mountpoint")
 	}
 	app, err := c.Status(ctx, name)

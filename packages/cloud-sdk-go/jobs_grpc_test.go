@@ -19,6 +19,7 @@ import (
 	"connectrpc.com/connect"
 	pb "hostlier/internal/controlrpc"
 	"hostlier/internal/controlrpc/controlrpcconnect"
+	"hostlier/packages/cloud-sdk-go/internal/transport"
 )
 
 type provisioningRPCFixture struct {
@@ -91,7 +92,7 @@ func TestSDKJobsUseSignedGRPCAndReconnectWithoutResubmitting(t *testing.T) {
 	server.EnableHTTP2 = true
 	server.StartTLS()
 	defer server.Close()
-	runner := &apiRunner{origin: server.URL, http: server.Client(), key: key, token: "job-token"}
+	runner := &apiRunner{api: transport.NewDirect(server.URL, "job-token", key, server.Client())}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	body := json.RawMessage(`{"requestId":"stable-id","action":"ensure"}`)

@@ -14,7 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"hostlier/internal/memory"
 	"hostlier/internal/model"
-	"hostlier/packages/cloud-sdk-go"
+	cloudmemory "hostlier/packages/cloud-sdk-go/memory"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -116,7 +116,7 @@ func TestMemoryControllerDeploymentGrantsAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, protocol := range []string{"webdav", "s3"} {
-		reader, err := cloudsdk.OpenMemory(cloudsdk.MemoryOptions{GrantFile: file, ControllerURL: server.URL, Protocol: protocol, HTTPClient: server.Client()})
+		reader, err := cloudmemory.Open(cloudmemory.Options{GrantFile: file, ControllerURL: server.URL, Protocol: protocol, HTTPClient: server.Client()})
 		if err != nil {
 			t.Fatal(err)
 		}

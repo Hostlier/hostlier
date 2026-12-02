@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	sdkproject "hostlier/packages/cloud-sdk-go/internal/project"
 )
 
 var sdkVarName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,127}$`)
@@ -480,7 +482,7 @@ func sdkParseBoundedYAML(raw, label string) (any, error) {
 	if err := decoder.Decode(&extra); err != io.EOF {
 		return nil, fmt.Errorf("variable %s must contain exactly one YAML value", label)
 	}
-	if hasAlias(&doc) {
+	if sdkproject.HasAlias(&doc) {
 		return nil, errors.New("YAML aliases are not allowed in variable values")
 	}
 	var out any

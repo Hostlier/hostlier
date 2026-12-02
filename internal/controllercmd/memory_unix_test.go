@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"hostlier/internal/client"
-	"hostlier/packages/cloud-sdk-go"
+	cloudmemory "hostlier/packages/cloud-sdk-go/memory"
 )
 
 func TestMemoryDaemonStartsWithoutContainerEngine(t *testing.T) {
@@ -75,12 +75,12 @@ func TestMemoryDaemonStartsWithoutContainerEngine(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if ready {
-		storage, err := cloudsdk.OpenMemoryController(ctx, cloudsdk.MemoryControllerOptions{SocketPath: socket})
+		storage, err := cloudmemory.OpenController(ctx, cloudmemory.ControllerOptions{SocketPath: socket})
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer storage.Close()
-		project := cloudsdk.MemoryProject{Version: 3, Kind: "memory", Name: "library", Exports: map[string]cloudsdk.MemoryExport{
+		project := cloudmemory.Project{Version: 3, Kind: "memory", Name: "library", Exports: map[string]cloudmemory.Export{
 			"files": {Path: source, Protocols: []string{"webdav"}},
 		}}
 		plan, err := storage.Plan(ctx, project)
@@ -106,11 +106,11 @@ func TestMemoryDaemonStartsWithoutContainerEngine(t *testing.T) {
 			t.Fatal(err)
 		}
 		grantPath := filepath.Join(base, "grant.json")
-		grant, err := storage.Grant(ctx, "library", "files", cloudsdk.MemoryGrantOptions{Output: grantPath})
+		grant, err := storage.Grant(ctx, "library", "files", cloudmemory.GrantOptions{Output: grantPath})
 		if err != nil || grant.ID == "" || !grant.ReadOnly {
 			t.Fatalf("read grant: %+v %v", grant, err)
 		}
-		if _, err := storage.Grant(ctx, "library", "files", cloudsdk.MemoryGrantOptions{Output: grantPath}); !os.IsExist(err) {
+		if _, err := storage.Grant(ctx, "library", "files", cloudmemory.GrantOptions{Output: grantPath}); !os.IsExist(err) {
 			t.Fatalf("grant file overwrite: %v", err)
 		}
 		if err := storage.Revoke(ctx, "library", grant.ID); err != nil {

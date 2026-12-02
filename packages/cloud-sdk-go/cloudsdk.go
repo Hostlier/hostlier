@@ -10,21 +10,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	sdkproject "hostlier/packages/cloud-sdk-go/internal/project"
+	"hostlier/packages/cloud-sdk-go/internal/transport"
 )
 
-const maxDocument = 1024 * 1024
+const maxDocument = sdkproject.MaxDocument
 
-var appName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+var appName = sdkproject.AppName
 var postgresDatabaseName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
-var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var envName = sdkproject.EnvName
 var volumeSize = regexp.MustCompile(`^([1-9][0-9]*)(Ki|Mi|Gi|Ti)$`)
 
 // Result contains the controller's JSON receipt and optional progress details.
@@ -160,6 +160,12 @@ func (c *Client) DeleteSecret(ctx context.Context, name string) error {
 // Compute is Hostlier's per-replica allocation. Both fields are required for an SDK change.
 type Compute struct{ CPU, Memory string }
 
+// CreateExtension applies a Hostlier SDK subpackage override (such as cron target
+// overrides from hostliercloud/cron) to a rendered project before deployment.
+type CreateExtension interface {
+	ApplyHostlierExtension(*sdkproject.Document) error
+}
+
 // CreateOptions supplies customer-specific values over the complete bundled project.
 type CreateOptions struct {
 	Name, Route string
@@ -176,16 +182,10 @@ type CreateOptions struct {
 	// Values must be secret:// references; plaintext credentials are never saved here.
 	Secrets        map[string]string
 	SidecarSecrets map[string]map[string]string
-	// CronWorkflow sets or overrides the workflow target of a standalone kind: cron bundle.
-	CronWorkflow *CronWorkflow
-	// CronWorkflows sets or overrides workflow targets for named jobs under a service's cron map.
-	CronWorkflows map[string]CronWorkflow
-	// CronHTTP sets or overrides the HTTP target of a standalone kind: cron bundle.
-	CronHTTP *CronHTTP
-	// CronHTTPs sets or overrides HTTP targets for named jobs under a service's cron map.
-	CronHTTPs map[string]CronHTTP
-	Compute   *Compute
-	Replicas  *int
+	// Extensions applies optional subpackage overrides (for example from hostliercloud/cron).
+	Extensions []CreateExtension
+	Compute    *Compute
+	Replicas   *int
 }
 
 // Create deploys one customer instance through Hostlier's plan and approval API.
@@ -280,7 +280,7 @@ func (c *Client) createProjectContext(ctx context.Context, input CreateOptions) 
 	if err != nil {
 		return nil, err
 	}
-	if err := rejectLocal(project, false); err != nil {
+	if err := sdkproject.RejectLocal(project, false); err != nil {
 		return nil, err
 	}
 	project["name"] = input.Name
@@ -310,13 +310,16 @@ func (c *Client) createProjectContext(ctx context.Context, input CreateOptions) 
 	if err := setDatabaseName(project, input.DatabaseName); err != nil {
 		return nil, err
 	}
-	if err := setCronWorkflows(project, input.CronWorkflow, input.CronWorkflows); err != nil {
-		return nil, err
+	doc := &sdkproject.Document{Spec: project}
+	for _, ext := range input.Extensions {
+		if ext == nil {
+			continue
+		}
+		if err := ext.ApplyHostlierExtension(doc); err != nil {
+			return nil, err
+		}
 	}
-	if err := setCronHTTPs(project, input.CronHTTP, input.CronHTTPs); err != nil {
-		return nil, err
-	}
-	normalizeCronProject(project)
+	sdkproject.NormalizeCron(project)
 	return project, nil
 }
 
@@ -1061,7 +1064,7 @@ func (c *Client) apply(ctx context.Context, directory string, project map[string
 		return Result{}, err
 	}
 	result, err := c.invoke(ctx, directory, action, "--file", candidate)
-	var rejected *planRejectedError
+	var rejected *transport.PlanRejectedError
 	if errors.As(err, &rejected) {
 		if clearErr := os.Remove(filepath.Join(directory, "pending.json")); clearErr != nil {
 			return result, clearErr
@@ -1170,7 +1173,7 @@ func confirmedSpec(status ApplicationStatus) (map[string]any, error) {
 		if source, ok := status.Spec["source"].(map[string]any); ok {
 			if wf, ok := source["workflow"].(map[string]any); ok {
 				digest, _ := wf["digest"].(string)
-				if !workflowDigestPattern.MatchString(digest) {
+				if !sdkproject.WorkflowDigestPattern.MatchString(digest) {
 					return nil, errors.New("Hostlier did not confirm a pinned deployed workflow digest")
 				}
 				return status.Spec, nil
@@ -1200,11 +1203,11 @@ func matchesPending(want, actual map[string]any, expectedImageDigest string) boo
 	if source, ok := copy["source"].(map[string]any); ok {
 		source["image"] = image
 	}
-	normalizeCronProject(copy)
+	sdkproject.NormalizeCron(copy)
 	// Plans lower secret:// references to controller secret names. Compare
 	// their canonical bindings without changing the retained create intent.
 	observed, err := clone(actual)
-	if err != nil || lowerStoredReferences(copy, true) != nil || lowerStoredReferences(observed, true) != nil {
+	if err != nil || sdkproject.LowerStoredReferences(copy, true) != nil || sdkproject.LowerStoredReferences(observed, true) != nil {
 		return false
 	}
 	left, leftErr := json.Marshal(copy)
@@ -1262,96 +1265,15 @@ func (c *Client) loadBundle(directory, name, digest string) (map[string]any, err
 }
 
 func parseProject(data []byte) (map[string]any, error) {
-	return parseProjectDocument(data, false)
+	return sdkproject.Parse(data)
 }
 
 func parseProjectDocument(data []byte, allowTemplates bool) (map[string]any, error) {
-	if len(data) > maxDocument {
-		return nil, errors.New("bundle exceeds Hostlier's 1 MiB configuration limit")
-	}
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	var document yaml.Node
-	if err := decoder.Decode(&document); err != nil {
-		return nil, errors.New("invalid bundled .hostlier YAML")
-	}
-	var extra yaml.Node
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return nil, errors.New("exactly one .hostlier document is required")
-	}
-	if hasAlias(&document) {
-		return nil, errors.New("YAML aliases are not allowed in cloud bundles")
-	}
-	var project map[string]any
-	if err := document.Decode(&project); err != nil || project == nil {
-		return nil, errors.New("bundle must contain a project mapping")
-	}
-	if err := rejectLocal(project, allowTemplates); err != nil {
-		return nil, err
-	}
-	return project, nil
-}
-
-func hasAlias(node *yaml.Node) bool {
-	if node.Kind == yaml.AliasNode {
-		return true
-	}
-	for _, child := range node.Content {
-		if hasAlias(child) {
-			return true
-		}
-	}
-	return false
-}
-
-func rejectLocal(project map[string]any, allowTemplates bool) error {
-	if project["package"] != nil || project["packages"] != nil {
-		return errors.New("local project package hooks are unsupported")
-	}
-	if rawSource, exists := project["source"]; exists && rawSource != nil {
-		if templated, ok := rawSource.(string); ok && allowTemplates && strings.Contains(templated, "${{") {
-			// Re-validated after template expansion in createProject.
-		} else if source, ok := rawSource.(map[string]any); ok {
-			validWorkflowCron := project["kind"] == "cron" && source["workflow"] != nil && source["image"] == nil && source["container"] == nil && source["harnest"] == nil
-			if !validWorkflowCron && (source["container"] != nil || source["harnest"] != nil || source["image"] == nil) {
-				return errors.New("cloud bundles require a container image or cron workflow source")
-			}
-		} else {
-			return errors.New("cloud bundles require a container image or cron workflow source")
-		}
-	}
-	if configs, ok := project["configs"].(map[string]any); ok {
-		for _, value := range configs {
-			if file, ok := value.(map[string]any); ok && file["file"] != nil {
-				return errors.New("file-backed managed configs are unsupported")
-			}
-		}
-	}
-	if sidecars, ok := project["sidecars"].(map[string]any); ok {
-		for _, value := range sidecars {
-			if templated, ok := value.(string); ok && allowTemplates && strings.Contains(templated, "${{") {
-				continue
-			}
-			member, ok := value.(map[string]any)
-			if !ok {
-				return errors.New("invalid sidecar")
-			}
-			if err := rejectLocal(member, allowTemplates); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return sdkproject.ParseDocument(data, allowTemplates)
 }
 
 func render(project map[string]any) ([]byte, error) {
-	data, err := yaml.Marshal(project)
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > maxDocument {
-		return nil, errors.New("rendered project exceeds Hostlier's configuration limit")
-	}
-	return data, nil
+	return sdkproject.Render(project)
 }
 
 func atomicWrite(path string, data []byte) error {
@@ -1379,19 +1301,11 @@ func atomicWrite(path string, data []byte) error {
 }
 
 func clone(project map[string]any) (map[string]any, error) {
-	data, err := render(project)
-	if err != nil {
-		return nil, err
-	}
-	return parseProject(data)
+	return sdkproject.Clone(project)
 }
 
 func cloneTemplate(project map[string]any) (map[string]any, error) {
-	data, err := render(project)
-	if err != nil {
-		return nil, err
-	}
-	return parseProjectDocument(data, true)
+	return sdkproject.CloneTemplate(project)
 }
 
 func mergeEnvironment(project map[string]any, values map[string]string) error {

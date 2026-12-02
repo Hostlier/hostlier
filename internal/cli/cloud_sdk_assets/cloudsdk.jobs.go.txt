@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+
+	sdkproject "hostlier/packages/cloud-sdk-go/internal/project"
 )
 
 var jobIdentifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
@@ -191,7 +193,7 @@ func (c *Client) newJobRecord(directory, name, action, requestID string, project
 		if err != nil {
 			return record, err
 		}
-		if err := lowerStoredReferences(request.Spec, false); err != nil {
+		if err := sdkproject.LowerStoredReferences(request.Spec, false); err != nil {
 			return record, err
 		}
 	} else {
@@ -399,18 +401,6 @@ func (c *Client) finalizeJob(ctx context.Context, job Job) error {
 		return Result{}, c.saveObserved(directory, job.Name, project)
 	})
 	return err
-}
-
-// Same wire intent is used on retries; neither request IDs nor approval IDs are regenerated.
-func (a *apiRunner) SubmitJob(ctx context.Context, body json.RawMessage) (Job, error) {
-	var job Job
-	err := a.request(ctx, "POST", "/v1/provisioning", body, &job)
-	return job, err
-}
-func (a *apiRunner) GetJob(ctx context.Context, id string) (Job, error) {
-	var job Job
-	err := a.request(ctx, "GET", "/v1/provisioning/"+id, nil, &job)
-	return job, err
 }
 
 func (c *Client) clearRejectedJob(job Job) error {

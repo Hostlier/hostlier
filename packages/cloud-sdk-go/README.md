@@ -8,6 +8,13 @@ hostlier sdk install cloud-go --directory ./backend
 
 The CLI copies the SDK source into `backend/hostliercloud` and adds the gRPC, protobuf and YAML requirements and checksums if needed. It does not use npm, fetch the SDK, or contact a controller. The project needs Go 1.24 or newer to build and may need normal Go module access to download these dependencies.
 
+The installed package tree is split into focused subpackages so consumers only import what they use:
+
+- `example.com/backend/hostliercloud` (`package cloudsdk`) — core `.hostlier` bundle provisioning, instance lifecycle, secrets, sidecar volume expansion, deploy-time/magic variables, local state locking, and durable provisioning jobs.
+- `example.com/backend/hostliercloud/cron` (`package cron`) — scheduled cron job management (`Open`, `Status`, `History`, `Logs`, `Pause`, `Resume`, `RunNow`, `Delete`) and `CreateOptions.Extensions` target overrides (`WithWorkflow`, `WithWorkflows`, `WithHTTP`, `WithHTTPs`).
+- `example.com/backend/hostliercloud/memory` (`package memory`) — memory export reading (`Open`), memory controller management (`OpenController`, `ReadProject`), and local memory controller startup (`StartController`).
+- `example.com/backend/hostliercloud/internal/...` — private Ed25519 request signing, ConnectRPC/gRPC transport, protobuf schema (`internal/controlrpc`), and shared manifest validation.
+
 Enroll a dedicated service device with `hostlier connect` using the product owner's account and grant it the required controller access. Export its signed credential once and provide the private file to the backend:
 
 ```sh
@@ -64,9 +71,9 @@ When a bundled `.hostlier` uses `${{ var.NAME }}` or built-in magic variables (`
 
 For a bundle with a workflow step named `database`, package `postgres`, and `config.mode: new-database`, set `CreateOptions.DatabaseName` to the customer's database name. Names must match `[a-z][a-z0-9_]{0,47}`. This setting does not modify `dependencies.database`.
 
-`Stop(ctx, name)` suspends an instance; `Start(ctx, name)` starts it again. `Delete(ctx, name)` performs **non-purge deletion**, retaining data, controller history, and local SDK state for a later start or purge. These methods use the normal approval and operation flow. An interrupted call leaves pending intent; use `ConfirmLifecycle(ctx, name, operationID)` with the exact successful new operation to reconcile it without replaying the action. Use the cron methods for scheduled workloads.
+`Stop(ctx, name)` suspends an instance; `Start(ctx, name)` starts it again. `Delete(ctx, name)` performs **non-purge deletion**, retaining data, controller history, and local SDK state for a later start or purge. These methods use the normal approval and operation flow. An interrupted call leaves pending intent; use `ConfirmLifecycle(ctx, name, operationID)` with the exact successful new operation to reconcile it without replaying the action. Use the `hostliercloud/cron` subpackage for scheduled workloads.
 
-To upgrade an image or bundle, open a client with the target bundle and the same state directory, then call `Upgrade(ctx, CreateOptions{...})`. Supply all customer settings to retain, including routes, environment, database name, compute, replicas, and secret bindings: omitted settings use the **target bundle defaults**. Upgrade verifies the current saved specification before applying the target project and records the new bundle identity only after success. Ordinary mutations still reject a changed bundle digest. Recover an interrupted upgrade using the target-bundle client and `RecoverPending` with the independently reviewed resolved image digest.
+To upgrade an image or bundle, open a client with the target bundle and the same state directory, then call `Upgrade(ctx, CreateOptions{...})`. Supply all customer settings to retain, including routes, environment, database name, compute, replicas, secret bindings, and extensions: omitted settings use the **target bundle defaults**. Upgrade verifies the current saved specification before applying the target project and records the new bundle identity only after success. Ordinary mutations still reject a changed bundle digest. Recover an interrupted upgrade using the target-bundle client and `RecoverPending` with the independently reviewed resolved image digest.
 
 ```go
 next, err := cloudsdk.Open(cloudsdk.Options{
@@ -121,38 +128,59 @@ Keep `StateDirectory` private, durable, and on a filesystem that supports local 
 
 ## Cron jobs
 
-Use `Create(ctx, CreateOptions{Name: "daily-report"})` with a standalone `kind: cron` bundle. A service bundle can include named jobs under `cron`. Use a standalone schedule name or a `SERVICE/JOB` target with `CronStatus`, `PauseCron`, `ResumeCron`, `RunCronNow`, `CronHistory`, `CronLogs` and `DeleteCron`.
+Use `Create(ctx, CreateOptions{Name: "daily-report"})` with a standalone `kind: cron` bundle, or pass overrides from `example.com/backend/hostliercloud/cron` (`cron.WithWorkflow`, `cron.WithWorkflows`, `cron.WithHTTP`, `cron.WithHTTPs`) via `CreateOptions.Extensions`. A service bundle can include named jobs under `cron`. Import `example.com/backend/hostliercloud/cron` to manage a standalone schedule name or a `SERVICE/JOB` target with `Status`, `Pause`, `Resume`, `RunNow`, `History`, `Logs` and `Delete`:
 
 ```go
-run, err := client.RunCronNow(ctx, "acme-app/daily-report")
+import (
+    "context"
+    "example.com/backend/hostliercloud/cron"
+)
+
+crons, err := cron.Open(cron.Options{CredentialFile: "/run/secrets/hostlier-sdk.json"})
 if err != nil {
     return err
 }
-// Use run.RunID to look up the outcome in CronHistory and read it with CronLogs.
+defer crons.Close()
+
+run, err := crons.RunNow(ctx, "acme-app/daily-report")
+if err != nil {
+    return err
+}
+// Use run.RunID to look up the outcome in History and read it with Logs.
 ```
 
-Run-now waits for the controller to accept the Job. History reports execution status. A nil log tail uses the controller default. Cron lifecycle calls use normal approvals and preserve the SDK's local instance records.
+Run-now waits for the controller to accept the Job. History reports execution status. A nil log tail uses the controller default. Cron lifecycle calls use normal approvals and do not modify local `cloudsdk` instance records.
 
 ## Read memory exports
 
-Issue an export grant with `hostlier memory grant library files --allow read --output grant.json --server storage`. Open the grant independently of the Cloud SDK management client.
+Issue an export grant with `hostlier memory grant library files --allow read --output grant.json --server storage`. Import `example.com/backend/hostliercloud/memory` to open the grant independently of the Cloud SDK management client.
 
 ```go
-memory, err := cloud.OpenMemory(cloud.MemoryOptions{GrantFile: "/run/secrets/grant.json"})
+import (
+    "context"
+    "example.com/backend/hostliercloud/memory"
+)
+
+reader, err := memory.Open(memory.Options{GrantFile: "/run/secrets/grant.json"})
 if err != nil {
     return err
 }
-data, err := memory.ReadFile(ctx, "reports/daily.json")
+data, err := reader.ReadFile(ctx, "reports/daily.json")
 ```
 
 Use relative paths. Use `OpenFile` and close the returned stream when reading large files. Select `Protocol: "s3"` for an S3-only export. Supply the HTTPS `ControllerURL` if the grant file was created over the local controller socket.
 
 ## Set up and manage memory from the SDK
 
-On the storage host, use `StartMemoryController` with an installed `hostlier-controller` binary, an existing memory root, and a dedicated state directory. It creates the default config if absent and starts the memory service on loopback.
+On the storage host, use `memory.StartController` with an installed `hostlier-controller` binary, an existing memory root, and a dedicated state directory. It creates the default config if absent and starts the memory service on loopback.
 
 ```go
-process, err := cloud.StartMemoryController(ctx, cloud.MemoryStartOptions{
+import (
+    "context"
+    "example.com/backend/hostliercloud/memory"
+)
+
+process, err := memory.StartController(ctx, memory.StartOptions{
     MemoryRoot: "/srv/shared", StateDirectory: "/var/lib/hostlier-memory",
     Hostname: "storage.example.com",
 })
@@ -160,21 +188,21 @@ if err != nil {
     return err
 }
 defer process.Stop()
-storage, err := cloud.OpenMemoryController(ctx, cloud.MemoryControllerOptions{
+storage, err := memory.OpenController(ctx, memory.ControllerOptions{
     SocketPath: process.SocketPath, ControllerURL: "https://storage.example.com",
 })
 if err != nil {
     return err
 }
 defer storage.Close()
-project, err := cloud.ReadMemoryProject("/etc/hostlier-memory/library.hostlier")
+project, err := memory.ReadProject("/etc/hostlier-memory/library.hostlier")
 if err != nil {
     return err
 }
 if _, err := storage.Deploy(ctx, project); err != nil {
     return err
 }
-grant, err := storage.Grant(ctx, "library", "files", cloud.MemoryGrantOptions{
+grant, err := storage.Grant(ctx, "library", "files", memory.GrantOptions{
     Output: "/run/secrets/library-grant.json",
 })
 ```

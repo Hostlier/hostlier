@@ -58,14 +58,37 @@ func (s *session) installCloudGoSDK() error {
 		return err
 	}
 	defer os.RemoveAll(stage)
-	sources := map[string]string{"cloudsdk.go.txt": "cloudsdk.go", "cloudsdk.vars.go.txt": "vars.go", "cloudsdk.jobs.go.txt": "jobs.go", "cloudsdk.lock_unix.go.txt": "lock_unix.go", "cloudsdk.lock_other.go.txt": "lock_other.go", "cloudsdk.api.go.txt": "api.go", "cloudsdk.grpc.go.txt": "grpc.go", "cloudsdk.cron.go.txt": "cron.go", "cloudsdk.memory.go.txt": "memory.go", "cloudsdk.memory_control.go.txt": "memory_control.go", "cloudsdk.memory_start.go.txt": "memory_start.go", "controller.pb.go.txt": "controlrpc/controller.pb.go", "controlrpc.watch.go.txt": "controlrpc/watch.go", "cloudsdk.README.md": "README.md"}
+	sources := map[string]string{
+		"cloudsdk.go.txt":                       "cloudsdk.go",
+		"cloudsdk.vars.go.txt":                  "vars.go",
+		"cloudsdk.jobs.go.txt":                  "jobs.go",
+		"cloudsdk.runner.go.txt":                "runner.go",
+		"cloudsdk.lock_unix.go.txt":             "lock_unix.go",
+		"cloudsdk.lock_other.go.txt":            "lock_other.go",
+		"cloudsdk.cron.go.txt":                  "cron/cron.go",
+		"cloudsdk.cron_overrides.go.txt":        "cron/overrides.go",
+		"cloudsdk.memory.go.txt":                "memory/memory.go",
+		"cloudsdk.memory_controller.go.txt":     "memory/controller.go",
+		"cloudsdk.memory_start.go.txt":          "memory/start.go",
+		"cloudsdk.internal_project.go.txt":      "internal/project/project.go",
+		"cloudsdk.internal_transport_client.go.txt": "internal/transport/client.go",
+		"cloudsdk.internal_transport_grpc.go.txt":   "internal/transport/grpc.go",
+		"controller.pb.go.txt":                  "internal/controlrpc/controller.pb.go",
+		"controlrpc.watch.go.txt":               "internal/controlrpc/watch.go",
+		"cloudsdk.README.md":                    "README.md",
+	}
+	imports := strings.NewReplacer(
+		`"hostlier/internal/controlrpc"`, fmt.Sprintf("%q", module.Module.Mod.Path+"/hostliercloud/internal/controlrpc"),
+		`"hostlier/packages/cloud-sdk-go/internal/project"`, fmt.Sprintf("%q", module.Module.Mod.Path+"/hostliercloud/internal/project"),
+		`"hostlier/packages/cloud-sdk-go/internal/transport"`, fmt.Sprintf("%q", module.Module.Mod.Path+"/hostliercloud/internal/transport"),
+	)
 	for asset, name := range sources {
 		data, readErr := cloudSDKAssets.ReadFile("cloud_sdk_assets/" + asset)
 		if readErr != nil {
 			return readErr
 		}
-		if name == "grpc.go" {
-			data = []byte(strings.ReplaceAll(string(data), `"hostlier/internal/controlrpc"`, fmt.Sprintf("%q", module.Module.Mod.Path+"/hostliercloud/controlrpc")))
+		if strings.HasSuffix(name, ".go") {
+			data = []byte(imports.Replace(string(data)))
 		}
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(stage, name)), 0755); err != nil {
 			return err

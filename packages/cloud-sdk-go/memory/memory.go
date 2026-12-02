@@ -1,4 +1,6 @@
-package cloudsdk
+// Package memory reads Hostlier memory file-storage exports, manages memory
+// controller deployments and grants, and can start a local memory controller.
+package memory
 
 import (
 	"context"
@@ -15,19 +17,21 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	sdkproject "hostlier/packages/cloud-sdk-go/internal/project"
 )
 
-// MemoryOptions opens one export with a private grant file. ControllerURL is
+// Options opens one export with a private grant file. ControllerURL is
 // needed only when the grant file has no controller origin.
-type MemoryOptions struct {
+type Options struct {
 	GrantFile     string
 	ControllerURL string
 	Protocol      string // Empty selects WebDAV. Use "s3" for S3 exports.
 	HTTPClient    *http.Client
 }
 
-// MemoryClient reads the files scoped to a single grant.
-type MemoryClient struct {
+// Client reads the files scoped to a single grant.
+type Client struct {
 	origin    url.URL
 	basePath  string
 	http      *http.Client
@@ -38,8 +42,8 @@ var webdavExportPath = regexp.MustCompile(`^/memory/webdav/[a-z][a-z0-9-]{0,62}/
 var memoryS3Path = regexp.MustCompile(`^/memory/s3/[a-z][a-z0-9-]{0,62}$`)
 var memoryKeyName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-// OpenMemory loads a read client without a management credential or bundle.
-func OpenMemory(options MemoryOptions) (*MemoryClient, error) {
+// Open loads a read client without a management credential or bundle.
+func Open(options Options) (*Client, error) {
 	if options.GrantFile == "" {
 		return nil, errors.New("memory grant file is required")
 	}
@@ -86,7 +90,7 @@ func OpenMemory(options MemoryOptions) (*MemoryClient, error) {
 	}
 	transport := *httpClient
 	transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	client := &MemoryClient{origin: *u, http: &transport}
+	client := &Client{origin: *u, http: &transport}
 	switch options.Protocol {
 	case "", "webdav":
 		if !webdavExportPath.MatchString(grant.WebDAVPath) || !memoryKeyName.MatchString(grant.Username) || grant.Password == "" {
@@ -95,7 +99,7 @@ func OpenMemory(options MemoryOptions) (*MemoryClient, error) {
 		client.basePath = grant.WebDAVPath
 		client.authorize = func(r *http.Request) { r.SetBasicAuth(grant.Username, grant.Password) }
 	case "s3":
-		if !memoryS3Path.MatchString(grant.S3EndpointPath) || !appName.MatchString(grant.Bucket) || grant.Region != "us-east-1" || !memoryKeyName.MatchString(grant.AccessKeyID) || grant.SecretAccessKey == "" {
+		if !memoryS3Path.MatchString(grant.S3EndpointPath) || !sdkproject.AppName.MatchString(grant.Bucket) || grant.Region != "us-east-1" || !memoryKeyName.MatchString(grant.AccessKeyID) || grant.SecretAccessKey == "" {
 			return nil, errors.New("invalid Hostlier S3 grant")
 		}
 		client.basePath = grant.S3EndpointPath + "/" + grant.Bucket + "/"
@@ -115,7 +119,7 @@ func memoryOrigin(origin string) (*url.URL, error) {
 }
 
 // OpenFile streams one relative file path. Close the result when finished.
-func (c *MemoryClient) OpenFile(ctx context.Context, path string) (io.ReadCloser, error) {
+func (c *Client) OpenFile(ctx context.Context, path string) (io.ReadCloser, error) {
 	parts := strings.Split(path, "/")
 	for i, part := range parts {
 		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, "\\\x00") {
@@ -137,13 +141,13 @@ func (c *MemoryClient) OpenFile(ctx context.Context, path string) (io.ReadCloser
 	}
 	if response.StatusCode != http.StatusOK {
 		response.Body.Close()
-		return nil, &MemoryReadError{StatusCode: response.StatusCode}
+		return nil, &ReadError{StatusCode: response.StatusCode}
 	}
 	return response.Body, nil
 }
 
 // ReadFile returns one file's bytes. Use OpenFile to stream large files.
-func (c *MemoryClient) ReadFile(ctx context.Context, path string) ([]byte, error) {
+func (c *Client) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	body, err := c.OpenFile(ctx, path)
 	if err != nil {
 		return nil, err
@@ -152,10 +156,10 @@ func (c *MemoryClient) ReadFile(ctx context.Context, path string) ([]byte, error
 	return io.ReadAll(body)
 }
 
-// MemoryReadError exposes HTTP failures without disclosing storage credentials.
-type MemoryReadError struct{ StatusCode int }
+// ReadError exposes HTTP failures without disclosing storage credentials.
+type ReadError struct{ StatusCode int }
 
-func (e *MemoryReadError) Error() string {
+func (e *ReadError) Error() string {
 	return fmt.Sprintf("Hostlier memory read failed (HTTP %d)", e.StatusCode)
 }
 

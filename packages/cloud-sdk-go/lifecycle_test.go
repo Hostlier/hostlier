@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	sdkproject "hostlier/packages/cloud-sdk-go/internal/project"
 )
 
 func TestEnsureRetainsCreateIntent(t *testing.T) {
@@ -257,7 +259,7 @@ func TestUpgradeBundleAndRecovery(t *testing.T) {
 				image := "ghcr.io/acme/tool@sha256:" + strings.Repeat("b", 64)
 				project["image"] = image
 				project["source"].(map[string]any)["image"] = image
-				if err := lowerStoredReferences(project, false); err != nil {
+				if err := sdkproject.LowerStoredReferences(project, false); err != nil {
 					t.Fatal(err)
 				}
 				runner.deployed = project
@@ -333,7 +335,7 @@ func TestRecoveryRequiresSameSecretBindings(t *testing.T) {
 	image := "ghcr.io/acme/tool@sha256:" + strings.Repeat("a", 64)
 	actual["image"] = image
 	actual["source"].(map[string]any)["image"] = image
-	if err := lowerStoredReferences(actual, false); err != nil {
+	if err := sdkproject.LowerStoredReferences(actual, false); err != nil {
 		t.Fatal(err)
 	}
 	if !matchesPending(want, actual, image) {
@@ -369,5 +371,28 @@ func TestConfirmLifecycleRejectsOldReceipt(t *testing.T) {
 	runner.operation["id"] = "new-op"
 	if err := client.ConfirmLifecycle(ctx, input.Name, "new-op"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestStandaloneCronReadinessUsesScheduleStatus(t *testing.T) {
+	status := ApplicationStatus{Name: "report", Status: "paused", Spec: map[string]any{"kind": "cron"}}
+	if !status.Ready() {
+		t.Fatal("a registered schedule should be ready even while paused")
+	}
+	status.CronReconcilePending = true
+	if status.Ready() {
+		t.Fatal("pending cron reconciliation reported readiness")
+	}
+}
+
+func TestConfirmedSpecValidatesWorkflowCronDigest(t *testing.T) {
+	wf := map[string]any{"package": "billing-sync", "digest": strings.Repeat("a", 64)}
+	spec := map[string]any{"kind": "cron", "name": "customer-sync", "source": map[string]any{"workflow": wf}}
+	if _, err := confirmedSpec(ApplicationStatus{Name: "customer-sync", Spec: spec}); err != nil {
+		t.Fatalf("confirmedSpec rejected pinned workflow cron: %v", err)
+	}
+	wf["digest"] = "not-a-digest"
+	if _, err := confirmedSpec(ApplicationStatus{Name: "customer-sync", Spec: spec}); err == nil {
+		t.Fatal("confirmedSpec accepted invalid workflow digest")
 	}
 }

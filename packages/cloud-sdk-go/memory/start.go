@@ -1,4 +1,4 @@
-package cloudsdk
+package memory
 
 import (
 	"bufio"
@@ -16,7 +16,8 @@ import (
 	"time"
 )
 
-type MemoryStartOptions struct {
+// StartOptions configures a local foreground hostlier-controller memory daemon.
+type StartOptions struct {
 	MemoryRoot, StateDirectory, Hostname     string
 	ConfigPath, SocketPath, ControllerBinary string
 	Port                                     int
@@ -24,8 +25,8 @@ type MemoryStartOptions struct {
 	Stderr                                   io.Writer
 }
 
-// MemoryProcess owns a foreground hostlier-controller process.
-type MemoryProcess struct {
+// Process owns a foreground hostlier-controller process.
+type Process struct {
 	SocketPath string
 	Port       int
 	process    *os.Process
@@ -33,9 +34,9 @@ type MemoryProcess struct {
 	err        error
 }
 
-// StartMemoryController starts the installed controller binary on this host.
+// StartController starts the installed controller binary on this host.
 // Cancellation or Stop shuts down this process and retains its state and data.
-func StartMemoryController(ctx context.Context, options MemoryStartOptions) (*MemoryProcess, error) {
+func StartController(ctx context.Context, options StartOptions) (*Process, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -100,7 +101,7 @@ func StartMemoryController(ctx context.Context, options MemoryStartOptions) (*Me
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	process := &MemoryProcess{SocketPath: options.SocketPath, Port: options.Port, process: cmd.Process, done: make(chan struct{})}
+	process := &Process{SocketPath: options.SocketPath, Port: options.Port, process: cmd.Process, done: make(chan struct{})}
 	ready := make(chan error, 1)
 	go func() {
 		reader := bufio.NewReader(stdout)
@@ -161,12 +162,12 @@ func initializeMemoryConfig(path, hostname string) error {
 	return nil
 }
 
-func (p *MemoryProcess) Wait() error {
+func (p *Process) Wait() error {
 	<-p.done
 	return p.err
 }
 
-func (p *MemoryProcess) Stop() error {
+func (p *Process) Stop() error {
 	if err := p.process.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
 		return err
 	}

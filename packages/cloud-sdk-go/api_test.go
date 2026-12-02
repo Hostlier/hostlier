@@ -14,6 +14,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	sdkproject "hostlier/packages/cloud-sdk-go/internal/project"
+	"hostlier/packages/cloud-sdk-go/internal/transport"
 )
 
 func TestDirectAPIProvisionAndPurgeWithSignedCredential(t *testing.T) {
@@ -111,7 +114,7 @@ func TestDirectAPIProvisionAndPurgeWithSignedCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client.runner.(*apiRunner).http = server.Client()
+	client.runner.(*apiRunner).api.SetHTTPClient(server.Client())
 	if err := client.SetInstanceSecret(context.Background(), "acme-app", "acme-key", []byte("private")); err != nil {
 		t.Fatal(err)
 	}
@@ -139,13 +142,13 @@ func TestDirectAPILowersSidecarStoredSecrets(t *testing.T) {
 		"secrets":  map[string]any{"TOKEN": "secret://customer-token"},
 		"sidecars": map[string]any{"storage": map[string]any{"secrets": map[string]any{"ROOT_KEY": "secret://customer-key"}}},
 	}
-	if err := lowerStoredReferences(project, false); err != nil {
+	if err := sdkproject.LowerStoredReferences(project, false); err != nil {
 		t.Fatal(err)
 	}
 	if project["secrets"].(map[string]any)["TOKEN"] != "customer-token" || project["sidecars"].(map[string]any)["storage"].(map[string]any)["secrets"].(map[string]any)["ROOT_KEY"] != "customer-key" {
 		t.Fatal("nested stored secret references were not lowered", project)
 	}
-	if err := lowerStoredReferences(map[string]any{"secrets": map[string]any{"TOKEN": "plaintext"}}, false); err == nil {
+	if err := sdkproject.LowerStoredReferences(map[string]any{"secrets": map[string]any{"TOKEN": "plaintext"}}, false); err == nil {
 		t.Fatal("accepted an implicit plaintext secret")
 	}
 }
@@ -168,7 +171,7 @@ type rejectedPlanRunner struct{ *fakeRunner }
 
 func (r *rejectedPlanRunner) Run(ctx context.Context, args []string, directory string) (Result, error) {
 	if len(args) > 0 && args[0] == "deploy" {
-		return Result{}, &planRejectedError{&apiFailure{Code: "INVALID_CONFIG", Message: "Invalid secret binding"}}
+		return Result{}, &transport.PlanRejectedError{Err: &transport.Failure{Code: "INVALID_CONFIG", Message: "Invalid secret binding"}}
 	}
 	return r.fakeRunner.Run(ctx, args, directory)
 }
@@ -214,8 +217,8 @@ func TestDirectAPIWorkflowUsesDurablePlanning(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	a := &apiRunner{origin: server.URL, token: "token", key: private, http: server.Client()}
-	plan, err := a.reviewedPlan(context.Background(), map[string]any{"spec": map[string]any{"workflow": map[string]any{"steps": []any{}}}}, true)
+	a := transport.NewDirect(server.URL, "token", private, server.Client())
+	plan, err := a.ReviewedPlan(context.Background(), map[string]any{"spec": map[string]any{"workflow": map[string]any{"steps": []any{}}}}, true)
 	if err != nil || plan.ID != "plan-1" || plan.Fingerprint != "fingerprint-1" {
 		t.Fatal("workflow planning failed", plan, err)
 	}
@@ -276,7 +279,7 @@ func TestDirectAPIRetainedLifecycleActions(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			runner := &apiRunner{origin: server.URL, http: server.Client(), key: key, token: "test"}
+			runner := &apiRunner{api: transport.NewDirect(server.URL, "test", key, server.Client())}
 			args := []string{test.action, "acme-app"}
 			if test.purge {
 				args = append(args, "--purge")
