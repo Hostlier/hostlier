@@ -68,6 +68,12 @@ func expandedApplications(s state) []appRecord {
 			app.Upstream = idleAddress
 			// Named endpoint copies below use their own upstream map.
 			app.EndpointUpstreams = map[string]string{model.PrimaryEndpointName(app.Spec): idleAddress}
+			// Preserve the full route prefix into idleGateway so it can match (host, path) before stripping.
+			if app.Spec.Proxy != nil && app.Spec.Proxy.StripPrefix {
+				proxyCopy := *app.Spec.Proxy
+				proxyCopy.StripPrefix = false
+				app.Spec.Proxy = &proxyCopy
+			}
 		}
 		// A legacy record has no second mapping table.
 		if len(app.Spec.Endpoints) == 0 {
@@ -132,7 +138,7 @@ func publicReadinessTarget(primary, endpoint model.Project) (string, bool) {
 	if !strings.Contains(endpoint.Route, "://") {
 		endpoint.Route = "https://" + endpoint.Route
 	}
-	if primary.Health == nil || primary.Health.Path == "" || endpoint.Port != primary.Port || model.HasTrafficPolicy(endpoint.Endpoint) {
+	if primary.Health == nil || primary.Health.Path == "" || endpoint.Port != primary.Port || model.HasTrafficPolicy(endpoint.Endpoint) || model.FunctionAuthEnabled(primary) {
 		return endpoint.Route, false
 	}
 	target, err := url.Parse(endpoint.Route)

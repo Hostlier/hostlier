@@ -12,9 +12,9 @@ type Options struct {
 	Timeout                        time.Duration
 }
 
-// Client owns verified HTTP transport and its server-scoped bearer credential.
+// Client owns the verified gRPC transport and its server-scoped device credential.
+// HTTP carries only the HTTP/2 connection used by Connect gRPC; no JSON-over-HTTP path exists.
 type Client struct {
-	grpc               bool
 	deviceKey          ed25519.PrivateKey
 	HTTP               *http.Client
 	URL, Token, Target string

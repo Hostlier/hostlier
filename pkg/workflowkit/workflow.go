@@ -13,6 +13,9 @@ import (
 var portableName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_.-]{0,99}$`)
 var errWorkflowYielded = errors.New("workflow yielded for durable timer")
 
+// ErrSignalTimeout reports that a durable WaitForSignal step reached its deadline without a signal.
+var ErrSignalTimeout = errors.New("workflow signal timed out")
+
 // Activity is an authored unit of work. ResumeSafe explicitly permits retry from its checkpoint.
 // It promises that effects after the last acknowledged checkpoint can safely repeat.
 type Activity struct {
@@ -134,6 +137,7 @@ func Sleep(ctx *Context, id string, d time.Duration) error {
 		return errors.New("sleep duration must be at least 1ms")
 	}
 	reply, err := ctx.exchange(Message{Kind: "timer", ID: id, Data: data})
+	// Propagate controller protocol or transport errors immediately.
 	if err != nil {
 		return err
 	}
@@ -147,6 +151,79 @@ func Sleep(ctx *Context, id string, d time.Duration) error {
 		return errWorkflowYielded
 	}
 	return errors.New("unexpected workflow timer reply")
+}
+
+// SleepUntil durably suspends workflow execution until the wall-clock instant at, releasing the worker pod.
+func SleepUntil(ctx *Context, id string, at time.Time) error {
+	// Reject invalid IDs or zero timestamps before contacting the controller.
+	if !portableName.MatchString(id) || at.IsZero() {
+		return errors.New("sleepUntil requires a portable step ID and non-zero timestamp")
+	}
+	data, err := json.Marshal(struct {
+		WakeAt int64 `json:"wakeAt"`
+	}{WakeAt: at.UnixMilli()})
+	// Reject unserializable or non-positive timestamps.
+	if err != nil || at.UnixMilli() <= 0 {
+		return errors.New("sleepUntil requires a positive Unix timestamp")
+	}
+	reply, err := ctx.exchange(Message{Kind: "timer", ID: id, Data: data})
+	// Propagate transport or protocol rejection immediately.
+	if err != nil {
+		return err
+	}
+	// A completed or already-elapsed timer replays immediately.
+	if reply.Action == "replay" {
+		return nil
+	}
+	// Pending timers end this attempt cleanly until the controller wakes it at wakeAt.
+	if reply.Action == "sleep" {
+		ctx.yielded = true
+		return errWorkflowYielded
+	}
+	return errors.New("unexpected workflow timer reply")
+}
+
+// WaitForSignal durably suspends workflow execution until an external signal arrives or timeout elapses.
+// A zero timeout waits indefinitely until a signal arrives or the run is cancelled.
+func WaitForSignal[T any](ctx *Context, id, signalName string, timeout time.Duration) (T, error) {
+	var result T
+	// Bound step identity, signal name, and optional timeout before contacting the controller.
+	if !portableName.MatchString(id) || !portableName.MatchString(signalName) || timeout < 0 || timeout > 365*24*time.Hour {
+		return result, errors.New("waitForSignal requires portable step and signal IDs and a timeout up to 365 days")
+	}
+	data, err := json.Marshal(struct {
+		TimeoutMs int64 `json:"timeoutMs,omitempty"`
+	}{TimeoutMs: timeout.Milliseconds()})
+	// Encoding failures must never emit malformed protocol frames.
+	if err != nil {
+		return result, err
+	}
+	reply, err := ctx.exchange(Message{Kind: "signal", ID: id, Name: signalName, Data: data})
+	// Stop immediately on protocol or transport failure.
+	if err != nil {
+		return result, err
+	}
+	return decodeSignalReply[T](ctx, reply)
+}
+
+// decodeSignalReply turns a controller signal response into a typed payload, timeout, or pod yield.
+func decodeSignalReply[T any](ctx *Context, reply Reply) (T, error) {
+	var result T
+	// A delivered signal replays its persisted JSON payload deterministically.
+	if reply.Action == "replay" {
+		err := json.Unmarshal(reply.Data, &result)
+		return result, err
+	}
+	// A timed-out signal returns ErrSignalTimeout so workflow code can branch durably.
+	if reply.Action == "timeout" {
+		return result, ErrSignalTimeout
+	}
+	// A pending signal releases the worker pod until delivery or deadline.
+	if reply.Action == "wait" {
+		ctx.yielded = true
+		return result, errWorkflowYielded
+	}
+	return result, errors.New("unexpected workflow signal reply")
 }
 
 // exchange stops further work after any ambiguous or rejected controller response.

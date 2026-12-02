@@ -145,11 +145,25 @@ func ValidateProject(p model.Project) (model.Project, error) {
 	if p.Kind == model.CronKind {
 		return validateCronProject(p)
 	}
+	// Externally triggered FaaS functions normalize onto stateless idle HTTP services.
+	if p.Kind == model.FunctionKind {
+		return validateFunctionProject(p)
+	}
+	if p.Kind == model.WorkflowKind {
+		return validateWorkflowAppProject(p)
+	}
+	// Function-only fields cannot be silently ignored on ordinary workloads.
+	if p.Auth != nil || p.IdleTimeout != "" || p.TimeoutSeconds != 0 {
+		return p, invalid("auth, idleTimeout and timeoutSeconds require kind: function")
+	}
+	if p.API != nil {
+		return p, invalid("api requires kind: workflow")
+	}
 	if p.HTTP != nil {
 		return p, invalid("http requires kind: cron")
 	}
 	if p.Schedule != "" || p.TimeZone != "" {
-		return p, invalid("Schedule and timeZone require kind: cron")
+		return p, invalid("Schedule and timeZone require kind: cron or kind: workflow")
 	}
 	if p.Kind == "memory" {
 		if len(p.Cron) != 0 {

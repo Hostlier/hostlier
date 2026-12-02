@@ -2,7 +2,9 @@ import {Button,EmptyState,Icon,StatusBadge,text} from './components.js';
 import {element,routeLink,Panel,Facts,CommandCard,LinkList,InventoryTable,humanTime,values} from './primitives.js';
 import {formatBytes,formatCpu,formatDuration,formatPercent,hashBadge,imageNode,UsageBar} from './format.js';
 import {extractNodeSummary} from './metrics.js';
-import {renderWorkflowsInventory,renderWorkflowDetail} from './workloads.js';
+import {renderWorkflowsInventory,renderWorkflowDetail,renderFunctionsInventory} from './workloads.js';
+import {submitProposal as runProposal} from './proposals.js';
+import {buildWorkflowRegisterPanel,buildWorkflowRunPanel,buildWorkflowRunActionsPanel,buildFunctionRegisterPanel} from './workload-forms.js';
 
 const state=value=>{const badge=StatusBadge();badge.update(value||'Unknown',['failed','interrupted','revoked','expired','unavailable'].includes(value)?'attention':['running','ready','succeeded','active','verified'].includes(value)?'active':'default');return badge.node;};
 const resourceLink=name=>name?routeLink(name,'/resources/'+encodeURIComponent(name)):'—';
@@ -13,7 +15,8 @@ export class DomainView {
  constructor(root,page,identity,context){this.root=root;this.page=page;this.identity=identity;this.context=context;this.nextRead=0;this.results={};this.signature=null;this.approvalTimers=new Set();this.workflowFilter={kind:'all',status:'all'};root.append(EmptyState('Loading '+(page==='recovery'?'recovery':page),'Reading the controller’s inventory.'));}
  get definitions(){
   if(this.page==='overview')return {resources:'/api/resources',hosts:'/api/hosts',jobs:'/api/recovery/jobs'};
-  if(this.page==='workflows')return this.identity?{run:'/api/workflows/'+encodeURIComponent(this.identity),history:'/api/workflows/'+encodeURIComponent(this.identity)+'/history'}:{runs:'/api/workflows',packages:'/api/packages'};
+  if(this.page==='workflows')return this.identity?{run:'/api/workflows/'+encodeURIComponent(this.identity),history:'/api/workflows/'+encodeURIComponent(this.identity)+'/history'}:{runs:'/api/workflows',packages:'/api/packages',secrets:'/api/settings/secrets'};
+  if(this.page==='functions')return {functions:'/api/functions',secrets:'/api/settings/secrets'};
   if(this.page==='resources')return this.identity?{resource:'/api/resources/'+encodeURIComponent(this.identity),logs:'/api/resources/'+encodeURIComponent(this.identity)+'/logs'}:{resources:'/api/resources'};
   if(this.page==='hosts')return this.identity?{hosts:'/api/hosts',host:'/api/hosts/'+encodeURIComponent(this.identity)}:{hosts:'/api/hosts',metrics:'/api/observability?signal=metrics&limit=200',capabilities:'/api/controller/capabilities'};
   if(this.page==='recovery')return this.identity?{job:'/api/recovery/'+encodeURIComponent(this.identity)}:{policies:'/api/recovery/policies',backups:'/api/recovery/backups',jobs:'/api/recovery/jobs',destinations:'/api/recovery/destinations'};
@@ -38,79 +41,18 @@ export class DomainView {
   target.append(panel.node);return panel;
  }
  command(title,args,description,host){return CommandCard(title,args,args=>this.context.command(args,host),description,host);}
- // Propose a controller-validated mutation through /v1/approvals, execute immediately if pre-authorized,
- // or show passkey/CLI review details and poll until approved.
- async submitProposal({endpoint,payload,feedback,submitButton,successMessage,onSuccess}){
-  submitButton.disabled=true;
-  feedback.hidden=false;feedback.className='proposal-feedback';
-  feedback.replaceChildren(element('p','muted','Submitting request to controller…'));
-  try{
-   const approval=await this.context.api(endpoint,payload);
-   if(!this.context.current())return;
-   if(approval.status==='approved'){
-    const result=await this.context.api('/api/approvals/'+encodeURIComponent(approval.id)+'/execute',{});
-    if(!this.context.current())return;
-    feedback.className='proposal-feedback is-success';
-    feedback.replaceChildren(element('p','',successMessage));
-    submitButton.disabled=false;
-    onSuccess?.(result);
-    this.nextRead=0;this.refresh();
-    return;
-   }
-   this.showPendingApproval(approval,{feedback,submitButton,successMessage,onSuccess});
-  }catch(error){
-   if(!this.context.current())return;
-   feedback.className='proposal-feedback is-error';
-   feedback.replaceChildren(element('p','',error.message||'Request failed'));
-   submitButton.disabled=false;
-  }
- }
- showPendingApproval(approval,{feedback,submitButton,successMessage,onSuccess}){
-  feedback.className='proposal-feedback is-pending';
-  feedback.replaceChildren();
-  const title=element('div','proposal-pending-head');
-  title.append(element('strong','','Approval required'),element('span','hash-chip','Code '+approval.code));
-  const detail=element('p','muted','Approve this exact request with your passkey or trusted terminal to apply it. Waiting automatically…');
-  feedback.append(title,detail);
-  const controllerUrl=(this.context.connection?.()?.url||'').replace(/\/+$/,'');
-  const actions=element('div','proposal-pending-actions');
-  if(controllerUrl.startsWith('https://')){
-   const link=element('a','button button-primary','Approve with passkey ↗');
-   link.href=controllerUrl+'/approve?request='+encodeURIComponent(approval.id);
-   link.target='_blank';link.rel='noopener noreferrer';
-   actions.append(link);
-  }
-  const cancelBtn=Button({label:'Dismiss',onClick:()=>{cancelled=true;feedback.hidden=true;submitButton.disabled=false;}});
-  actions.append(cancelBtn);
-  feedback.append(actions);
-  let cancelled=false;
-  const poll=async()=>{
-   if(cancelled||!this.context.current())return;
-   try{
-    const latest=await this.context.api('/api/approvals/'+encodeURIComponent(approval.id));
-    if(cancelled||!this.context.current())return;
-    if(latest.status==='approved'){
-     const result=await this.context.api('/api/approvals/'+encodeURIComponent(approval.id)+'/execute',{});
-     if(!this.context.current())return;
-     feedback.className='proposal-feedback is-success';
-     feedback.replaceChildren(element('p','',successMessage));
-     submitButton.disabled=false;
-     onSuccess?.(result);
-     this.nextRead=0;this.refresh();
-     return;
-    }
-    if(['rejected','expired','completed'].includes(latest.status)){
-     feedback.className='proposal-feedback is-error';
-     feedback.replaceChildren(element('p','',`Request ${latest.status}. Submit again if needed.`));
-     submitButton.disabled=false;
-     return;
-    }
-   }catch{/* Keep polling until approved, rejected, or dismissed. */}
-   const timer=setTimeout(()=>{this.approvalTimers.delete(timer);poll();},1500);
-   this.approvalTimers.add(timer);
+ proposalContext(){
+  return {
+   api:this.context.api,
+   connection:this.context.connection,
+   current:this.context.current,
+   timers:this.approvalTimers,
+   onComplete:()=>{this.nextRead=0;this.refresh();},
   };
-  const timer=setTimeout(()=>{this.approvalTimers.delete(timer);poll();},1500);
-  this.approvalTimers.add(timer);
+ }
+ // Propose a controller-validated mutation through /v1/approvals using the shared proposal helper.
+ submitProposal(options){
+  return runProposal(this.proposalContext(),options);
  }
  render(){
   for(const timer of this.approvalTimers)clearTimeout(timer);
@@ -118,6 +60,7 @@ export class DomainView {
   this.root.replaceChildren();const page=this.page;
   if(page==='overview')this.overview();
   else if(page==='workflows')this.workflows();
+  else if(page==='functions')this.functions();
   else if(page==='resources')this.identity?this.resource():this.resources();
   else if(page==='hosts')this.hosts();
   else if(page==='recovery')this.identity?this.job():this.recovery();
@@ -125,9 +68,16 @@ export class DomainView {
   this.root.append(element('p','inventory-freshness',`Synced ${new Date().toLocaleTimeString()} · Live controller stream`));
  }
  workflows(){
+  const pCtx=this.proposalContext();
   if(this.identity){
    if(this.results.run?.status==='fulfilled'){
-    renderWorkflowDetail(this.root,{run:this.results.run.value,history:this.results.history?.status==='fulfilled'?this.results.history.value:[],command:args=>this.context.command(args)});
+    const run=this.results.run.value;
+    renderWorkflowDetail(this.root,{
+     run,
+     history:this.results.history?.status==='fulfilled'?this.results.history.value:[],
+     command:args=>this.context.command(args),
+     actionsPanel:run.kind==='application'&&!['succeeded','failed','blocked','cancelled','canceled'].includes(run.status)?buildWorkflowRunActionsPanel(pCtx,run):null,
+    });
    }else{
     this.root.append(EmptyState('Workflow run unavailable',this.results.run?.reason?.message||'Could not read workflow run details.'));
    }
@@ -135,10 +85,22 @@ export class DomainView {
   }
   const runs=this.results.runs?.status==='fulfilled'?this.results.runs.value:[];
   const packages=this.results.packages?.status==='fulfilled'?this.results.packages.value:[];
+  const secrets=this.results.secrets?.status==='fulfilled'?(this.results.secrets.value?.secrets||[]):[];
   if(this.results.runs?.status==='rejected'){
    this.root.append(element('p','notice',this.results.runs.reason?.message||'Workflow runs unavailable on this controller.'));
   }
   renderWorkflowsInventory(this.root,{runs,packages,filter:this.workflowFilter,onFilter:next=>{this.workflowFilter=next;this.render();}});
+  this.root.append(buildWorkflowRunPanel(pCtx,{packages}),buildWorkflowRegisterPanel(pCtx,{packages,secrets}));
+ }
+ functions(){
+  const pCtx=this.proposalContext();
+  const fns=this.results.functions?.status==='fulfilled'?(this.results.functions.value?.functions||this.results.functions.value||[]):[];
+  const secrets=this.results.secrets?.status==='fulfilled'?(this.results.secrets.value?.secrets||[]):[];
+  if(this.results.functions?.status==='rejected'){
+   this.root.append(element('p','notice',this.results.functions.reason?.message||'Functions inventory unavailable on this controller.'));
+  }
+  renderFunctionsInventory(this.root,{functions:fns,ctx:pCtx});
+  this.root.append(buildFunctionRegisterPanel(pCtx,{secrets,command:args=>this.context.command(args)}));
  }
  overview(){
   const grid=element('div','summary-grid');
@@ -454,7 +416,8 @@ export class DomainView {
   const cards=[
    {name:'Servers & fleet',path:'/hosts',icon:'server',caption:'Manage local host and enroll workers',meta:snapshot?.runtime||'Controller'},
    {name:'Controller monitoring',path:'/observability',icon:'activity',caption:'Server CPU, memory, disk and logs',meta:telemetry?.fresh?'Live':telemetry?'Idle':''},
-   {name:'Workflows & packages',path:'/workflows',icon:'box',caption:'Durable runs, timers and installed packages',meta:''},
+   {name:'Workflows & packages',path:'/workflows',icon:'box',caption:'Register, run, signal, and inspect durable workflows',meta:''},
+   {name:'Serverless functions',path:'/functions',icon:'activity',caption:'Register, test-invoke, and monitor scale-to-zero FaaS',meta:''},
    {name:'Access & devices',path:'/access',icon:'shield',caption:'Enrolled devices, passkeys and grants',meta:''},
    {name:'Databases & caches',path:'/resources',icon:'database',caption:'Shared private databases and caches',meta:''},
    {name:'Backups & recovery',path:'/recovery',icon:'restart',caption:'Schedules, recovery points and jobs',meta:''},

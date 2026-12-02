@@ -25,8 +25,8 @@ func RequiresHumanApproval(method, path string) bool {
 		"/v1/plans": true, "/v1/resource-plans": true, "/v1/planning": true, "/v1/provisioning": true,
 		"/v1/pairing/redeem": true, "/v1/pairing/requests": true, "/v1/pairing/poll": true,
 	}
-	// Preparation is inert; OAuth completion separately verifies the prior owner-approved attempt.
-	if method == "POST" && (preparation[path] || fusedOAuthCompletion(path)) {
+	// Preparation is inert; OAuth completion and function invocation execute separately authorized paths.
+	if method == "POST" && (preparation[path] || authorizedPostRelay(path)) {
 		return false
 	}
 	// Approval routes verify their own identities and never accept bearer assertions as proof.
@@ -51,8 +51,19 @@ func inertUpload(method, path string) bool {
 	return method == "POST" && (strings.HasPrefix(path, "/v1/artifacts/") || packageUploadPath(path))
 }
 
+// authorizedPostRelay admits separately authorized non-mutating relay endpoints.
+func authorizedPostRelay(path string) bool {
+	return fusedOAuthCompletion(path) || functionInvokePath(path)
+}
+
 // fusedOAuthCompletion admits only authenticated code relay, not connection creation or token issuance.
 func fusedOAuthCompletion(path string) bool {
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	return len(parts) == 4 && parts[0] == "v1" && parts[1] == "fused" && parts[3] == "complete"
+}
+
+// functionInvokePath admits authenticated runtime invocations of an already-approved function.
+func functionInvokePath(path string) bool {
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	return len(parts) == 4 && parts[0] == "v1" && parts[1] == "functions" && parts[2] != "" && parts[3] == "invoke"
 }

@@ -3,7 +3,7 @@ package localui
 import (
 	"context"
 	"encoding/json"
-	"io"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,60 +13,58 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	"hostlier/internal/client"
+	pb "hostlier/internal/controlrpc"
+	"hostlier/internal/controlrpc/controlrpcconnect"
 )
 
-// pairingFixture exercises the real verified client transport without exposing private receipts to the browser.
+// pairingFixture exercises the real verified gRPC client transport without exposing private receipts to the browser.
 type pairingFixture struct {
+	controlrpcconnect.UnimplementedControllerHandler
 	approved atomic.Bool
 	begins   atomic.Int32
 	polls    atomic.Int32
 }
 
-// ServeHTTP implements existing enrollment and snapshot contracts for the link integration test.
-func (f *pairingFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	// Enrollment never requires or receives an existing controller credential.
-	switch r.URL.Path {
-	// The public challenge contains a private polling secret retained by the local process.
+// Command implements existing enrollment and snapshot contracts over native Connect gRPC.
+func (f *pairingFixture) Command(_ context.Context, r *connect.Request[pb.CommandRequest]) (*connect.Response[pb.CommandReply], error) {
+	switch r.Msg.Route {
 	case "/v1/pairing/requests":
 		f.begins.Add(1)
-		json.NewEncoder(w).Encode(map[string]any{"requestId": "request-private-id", "requestSecret": "polling-private-secret", "code": "0123456789abcdef", "expiresAt": time.Now().Add(time.Minute).UnixMilli()})
-	// Only this original private polling request may consume approved enrollment.
+		out, _ := json.Marshal(map[string]any{"requestId": "request-private-id", "requestSecret": "polling-private-secret", "code": "0123456789abcdef", "expiresAt": time.Now().Add(time.Minute).UnixMilli()})
+		return connect.NewResponse(&pb.CommandReply{JsonBody: out}), nil
 	case "/v1/pairing/poll":
 		f.polls.Add(1)
 		var body map[string]string
-		json.NewDecoder(r.Body).Decode(&body)
-		// A public approval code alone is insufficient to retrieve credentials.
+		_ = json.Unmarshal(r.Msg.JsonBody, &body)
 		if body["requestSecret"] != "polling-private-secret" {
-			w.WriteHeader(403)
-			return
+			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("forbidden"))
 		}
-		// Unapproved pairing cannot return an authenticated identity.
 		if !f.approved.Load() {
-			io.WriteString(w, `{"status":"pending"}`)
-			return
-		} // Simulate a distinct administrator approving the public code.
-		io.WriteString(w, `{"status":"complete","clientId":"paired-client","token":"controller-private-token"}`)
-	// The selected credential is required on authenticated reads after enrollment.
+			return connect.NewResponse(&pb.CommandReply{JsonBody: []byte(`{"status":"pending"}`)}), nil
+		}
+		return connect.NewResponse(&pb.CommandReply{JsonBody: []byte(`{"status":"complete","clientId":"paired-client","token":"controller-private-token"}`)}), nil
 	case "/v1/status":
-		// Only the selected saved credential may read authenticated controller data.
-		if r.Header.Get("Authorization") != "Bearer controller-private-token" {
-			w.WriteHeader(401)
-			return
-		} // Tokens never transit the browser.
-		io.WriteString(w, `{"hostname":"linked.example.com"}`)
-	// All other fixture routes fail closed instead of acting as a generic proxy.
+		if r.Header().Get("Authorization") != "Bearer controller-private-token" {
+			return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("unauthorized"))
+		}
+		return connect.NewResponse(&pb.CommandReply{JsonBody: []byte(`{"hostname":"linked.example.com"}`)}), nil
 	default:
-		w.WriteHeader(404)
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("not found"))
 	}
 }
 
-// linkFixture starts an empty profile store and a TLS-verified enrollment service.
+// linkFixture starts an empty profile store and a TLS HTTP/2 gRPC enrollment service.
 func linkFixture(t *testing.T) (*Server, *ManagedRemote, *pairingFixture, *httptest.Server) {
 	t.Helper()
 	fixture := &pairingFixture{}
-	upstream := httptest.NewTLSServer(fixture)
+	path, handler := controlrpcconnect.NewControllerHandler(fixture)
+	mux := http.NewServeMux()
+	mux.Handle(path, handler)
+	upstream := httptest.NewUnstartedServer(mux)
+	upstream.EnableHTTP2 = true
+	upstream.StartTLS()
 	t.Cleanup(upstream.Close) // No test listener survives a failed enrollment assertion.
 	manager, err := NewManagedRemote(client.NewStore(t.TempDir()), "")
 	// A new UI must start without a saved controller or credential file.

@@ -31,9 +31,9 @@ type CronSchedule struct {
 	Workflow *CronWorkflow `json:"workflow,omitempty" yaml:"workflow,omitempty"`
 }
 
-// CronWorkflowTarget returns the workflow target for a standalone workflow-backed cron.
+// CronWorkflowTarget returns the workflow target for a standalone workflow-backed cron or scheduled workflow.
 func CronWorkflowTarget(p Project) *CronWorkflow {
-	if p.Kind == CronKind && p.Source != nil {
+	if (p.Kind == CronKind || p.Kind == WorkflowKind) && p.Source != nil {
 		return p.Source.Workflow
 	}
 	return nil

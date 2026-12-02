@@ -14,6 +14,21 @@ var ErrNotFound = errors.New("workflow run not found")
 var ErrConflict = errors.New("workflow execution changed")
 var ErrHistoryLimit = errors.New("workflow history limit reached")
 
+// InfraScope declares the exact infrastructure operations and targets approved for a workflow run.
+// Omitting InfraScope denies all workflow infrastructure operations (default-deny).
+type InfraScope struct {
+	Operations []string `json:"operations,omitempty"`
+	Apps       []string `json:"apps,omitempty"`
+	Resources  []string `json:"resources,omitempty"`
+}
+
+// ReconcileStepRequest records an operator's explicit inspection decision for an interrupted infra-op step.
+type ReconcileStepRequest struct {
+	StepID   string          `json:"stepId"`
+	Decision string          `json:"decision"`
+	Output   json.RawMessage `json:"output,omitempty"`
+}
+
 // Start binds one actor's request identity to immutable installed code and public limits.
 type Start struct {
 	RequestID string          `json:"requestId"`
@@ -23,6 +38,7 @@ type Start struct {
 	CPU       string          `json:"cpu,omitempty"`
 	Memory    string          `json:"memory,omitempty"`
 	Timeout   int             `json:"timeoutSeconds,omitempty"`
+	Infra     *InfraScope     `json:"infra,omitempty"`
 }
 
 // Run is a small encrypted execution record; activity state and history have separate rows.
@@ -41,9 +57,11 @@ type Run struct {
 	Steps        int             `json:"steps"`
 	Attempt      int             `json:"attempt"`
 	Recoveries   int             `json:"recoveries"`
-	ReadyAt      int64           `json:"readyAt,omitempty"`
-	WakeAt       int64           `json:"wakeAt,omitempty"`
-	HistoryBytes int64           `json:"historyBytes"`
+	ReadyAt       int64                        `json:"readyAt,omitempty"`
+	WakeAt        int64                        `json:"wakeAt,omitempty"`
+	WaitingSignal string                       `json:"waitingSignal,omitempty"`
+	Signals       map[string][]json.RawMessage `json:"signals,omitempty"`
+	HistoryBytes  int64                        `json:"historyBytes"`
 	CreatedAt    int64           `json:"createdAt"`
 	UpdatedAt    int64           `json:"updatedAt"`
 	Result       json.RawMessage `json:"result,omitempty"`
@@ -94,15 +112,17 @@ type View struct {
 	Attempt     int    `json:"attempt"`
 	Recoveries  int    `json:"recoveries,omitempty"`
 	Steps       int    `json:"steps"`
-	Revision    int64  `json:"revision"`
-	WakeAt      int64  `json:"wakeAt,omitempty"`
-	CreatedAt   int64  `json:"createdAt"`
-	UpdatedAt   int64  `json:"updatedAt"`
+	Revision      int64  `json:"revision"`
+	WakeAt        int64       `json:"wakeAt,omitempty"`
+	WaitingSignal string      `json:"waitingSignal,omitempty"`
+	Infra         *InfraScope `json:"infra,omitempty"`
+	CreatedAt     int64       `json:"createdAt"`
+	UpdatedAt     int64       `json:"updatedAt"`
 }
 
 // Public returns metadata only; history export is the explicit private-data read.
 func (r Run) Public() View {
-	return View{Kind: r.ExecutionKind(), OperationID: r.OperationID, Application: r.Application, ID: r.ID, Package: r.Request.Package, Digest: r.Request.Digest, Name: r.Name, Version: r.Version, Status: r.Status, Code: r.Code, Attempt: r.Attempt, Recoveries: r.Recoveries, Steps: r.Steps, Revision: r.Revision, WakeAt: r.WakeAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+	return View{Kind: r.ExecutionKind(), OperationID: r.OperationID, Application: r.Application, ID: r.ID, Package: r.Request.Package, Digest: r.Request.Digest, Name: r.Name, Version: r.Version, Status: r.Status, Code: r.Code, Attempt: r.Attempt, Recoveries: r.Recoveries, Steps: r.Steps, Revision: r.Revision, WakeAt: r.WakeAt, WaitingSignal: r.WaitingSignal, Infra: r.Request.Infra, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }
 
 // Journal commits run transitions, optional activity state and history atomically.

@@ -22,6 +22,7 @@ const (
 	AppsPurge      = "apps.purge"
 	AppsVolumes    = "apps.volumes"
 	AppsCron       = "apps.cron"
+	AppsBackups    = "apps.backups"
 	SidecarsRemove = "sidecars.remove"
 	WorkflowsRun   = "workflows.run"
 	FusedRead      = "fused.read"
@@ -32,7 +33,7 @@ const (
 var AllPermissions = []string{
 	AppsRead, LogsRead, MetricsRead,
 	AppsDeploy, AppsRollback, AppsScale, AppsStart, AppsStop, AppsRestart, AppsRemove, AppsPurge,
-	AppsVolumes, AppsCron, SidecarsRemove,
+	AppsVolumes, AppsCron, AppsBackups, SidecarsRemove,
 	WorkflowsRun,
 	FusedRead, FusedDeploy,
 	SwarmsView, SwarmsManage,

@@ -22,10 +22,11 @@ type Limits struct {
 	Memory string `json:"memory,omitempty" yaml:"memory,omitempty"`
 }
 
-// Volume declares a persistent mount and its requested storage capacity.
+// Volume declares a persistent mount, requested storage capacity, and optional auto-backup policy.
 type Volume struct {
-	Mount string `json:"mount" yaml:"mount"`
-	Size  string `json:"size" yaml:"size"`
+	Mount  string            `json:"mount" yaml:"mount"`
+	Size   string            `json:"size" yaml:"size"`
+	Backup *DependencyBackup `json:"backup,omitempty" yaml:"backup,omitempty"`
 }
 
 // Proxy controls whether the deployment route prefix reaches the application.
@@ -33,12 +34,20 @@ type Proxy struct {
 	StripPrefix bool `json:"stripPrefix" yaml:"stripPrefix"`
 }
 
+// DependencyBackup declares automatic isolated backups for a service-owned database or volume.
+type DependencyBackup struct {
+	Every       string `json:"every" yaml:"every"`
+	Retain      int    `json:"retain" yaml:"retain"`
+	Destination string `json:"destination,omitempty" yaml:"destination,omitempty"`
+}
+
 // Dependency selects an existing resource or declares an approved provisioned instance.
 type Dependency struct {
-	Type     string `json:"type" yaml:"type"`
-	Source   string `json:"source" yaml:"source"`
-	Storage  string `json:"storage,omitempty" yaml:"storage,omitempty"`
-	Instance string `json:"instance,omitempty" yaml:"instance,omitempty"`
+	Type     string            `json:"type" yaml:"type"`
+	Source   string            `json:"source" yaml:"source"`
+	Storage  string            `json:"storage,omitempty" yaml:"storage,omitempty"`
+	Instance string            `json:"instance,omitempty" yaml:"instance,omitempty"`
+	Backup   *DependencyBackup `json:"backup,omitempty" yaml:"backup,omitempty"`
 }
 
 // Project is the shared .hostlier deployment contract used by CLI, controller and runtimes.
@@ -47,6 +56,7 @@ type Project struct {
 	Kind     string                  `json:"kind,omitempty" yaml:"kind,omitempty"`
 	Schedule string                  `json:"schedule,omitempty" yaml:"schedule,omitempty"`
 	TimeZone string                  `json:"timeZone,omitempty" yaml:"timeZone,omitempty"`
+	API      *WorkflowAPI            `json:"api,omitempty" yaml:"api,omitempty"`
 	HTTP     *CronHTTP               `json:"http,omitempty" yaml:"http,omitempty"`
 	Cron     map[string]CronSchedule `json:"cron,omitempty" yaml:"cron,omitempty"`
 	Exports  map[string]MemoryExport `json:"exports,omitempty" yaml:"exports,omitempty"`
@@ -63,6 +73,9 @@ type Project struct {
 	Networks        map[string]Network    `json:"networks,omitempty" yaml:"networks,omitempty"`
 	Requests        *Limits               `json:"requests,omitempty" yaml:"requests,omitempty"`
 	SleepAfter      string                `json:"sleepAfter,omitempty" yaml:"sleepAfter,omitempty"`
+	IdleTimeout     string                `json:"idleTimeout,omitempty" yaml:"idleTimeout,omitempty"`
+	TimeoutSeconds  int                   `json:"timeoutSeconds,omitempty" yaml:"timeoutSeconds,omitempty"`
+	Auth            *FunctionAuth         `json:"auth,omitempty" yaml:"auth,omitempty"`
 	Autoscaling     *Autoscaling          `json:"autoscaling,omitempty" yaml:"autoscaling,omitempty"`
 	NamespaceImage  string                `json:"namespaceImage,omitempty" yaml:"namespaceImage,omitempty"`
 	Source          *Source               `json:"source,omitempty" yaml:"source,omitempty"`

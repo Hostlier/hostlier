@@ -23,10 +23,12 @@ type Engine struct {
 	mu       sync.Mutex
 	journal  Journal
 	executor Executor
+	infra    InfraExecutor
 	ctx      context.Context
 	cancel   context.CancelFunc
 	wg       sync.WaitGroup
 	active   map[string]context.CancelFunc
+	waiters  map[string][]chan Run
 	limit    int
 	wake     chan struct{}
 }
@@ -38,7 +40,7 @@ func New(ctx context.Context, journal Journal, executor Executor, concurrency in
 		return nil, errors.New("workflow concurrency must be between 1 and 32")
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	e := &Engine{journal: journal, executor: executor, ctx: ctx, cancel: cancel, active: map[string]context.CancelFunc{}, limit: concurrency, wake: make(chan struct{}, 1)}
+	e := &Engine{journal: journal, executor: executor, ctx: ctx, cancel: cancel, active: map[string]context.CancelFunc{}, waiters: map[string][]chan Run{}, limit: concurrency, wake: make(chan struct{}, 1)}
 	// Recovery persists cleanup intent before an old pod can be replaced.
 	if err := e.recover(); err != nil {
 		cancel()
@@ -124,6 +126,9 @@ func validateStart(request *Start) error {
 	// A finite pod deadline is required even if the controller disappears.
 	if request.Timeout < 1 || request.Timeout > 86400 {
 		return errors.New("workflow timeout must be between 1 and 86400 seconds")
+	}
+	if err := ValidateInfraScope(request.Infra); err != nil {
+		return err
 	}
 	return validateResources(*request)
 }

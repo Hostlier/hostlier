@@ -56,6 +56,7 @@ var commandGroups = map[string][]helpEntry{
 		{"sidecar", "Manage sidecars"},
 		{"product", "Plan or deploy a product"},
 		{"workflow", "Run, inspect or recover workflows"},
+		{"function", "Deploy, invoke and manage serverless functions"},
 	},
 	"server": {
 		{"ssh", "Open a shell or run a Linux command over SSH"},
@@ -87,7 +88,7 @@ var commandGroups = map[string][]helpEntry{
 
 // routeArguments normalizes grouped commands before approval, positional checks and dispatch.
 func routeArguments(parsed arguments) (arguments, error) {
-	if len(parsed.args) == 1 && parsed.args[0] == "cron" {
+	if len(parsed.args) == 1 && (parsed.args[0] == "cron" || parsed.args[0] == "function") {
 		parsed.flags["help"] = "true"
 		return parsed, nil
 	}

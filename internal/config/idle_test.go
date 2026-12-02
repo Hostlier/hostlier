@@ -13,14 +13,20 @@ func TestSleepAfterContract(t *testing.T) {
 	if err != nil || got.SleepAfter != "2m0s" {
 		t.Fatal(got.SleepAfter, err)
 	}
+	// Path-based stateless HTTP routes are supported by the path-aware idle gateway.
+	pathProject := p
+	pathProject.Route = "web.example.test/fn/resize"
+	gotPath, err := ValidateProject(pathProject)
+	// Canonical path routes must pass validation with normalized sleep duration.
+	if err != nil || gotPath.Route != "web.example.test/fn/resize" || gotPath.SleepAfter != "2m0s" {
+		t.Fatalf("path-based sleepAfter rejected: %+v %v", gotPath, err)
+	}
 	// Each mutation violates a different idle policy constraint.
 	for _, change := range []func(*model.Project){
 		// Require an explicit interval unit.
 		func(p *model.Project) { p.SleepAfter = "soon" },
 		// Reject a negative idle interval.
 		func(p *model.Project) { p.SleepAfter = "-10m" },
-		// One hostname currently identifies one wakeable service.
-		func(p *model.Project) { p.Route += "/prefix" },
 		// A manually approved zero must never wake on demand.
 		func(p *model.Project) { zero := 0; p.Replicas = &zero },
 		// Idle scaling cannot stop a persistent writer.

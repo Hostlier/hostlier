@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -390,14 +391,35 @@ func (c *Controller) valid(e *Enrollment) error {
 func (c *Controller) references(spec model.Project, exact map[string]SecretRef) (map[string]SecretRef, error) {
 	refs := map[string]SecretRef{}
 	swarmID := c.projectSwarmID(spec)
-	// Check every retained secret revision so older credentials remain protected.
-	for env, name := range model.SecretBindings(spec) {
-		secret := c.state.Secrets[name]
-		// Reject this path: Referenced secret unavailable.
-		if secret == nil {
-			return nil, model.Err("SECRET_NOT_FOUND", "Referenced secret unavailable")
+	bindings := model.SecretBindings(spec)
+	envs := make([]string, 0, len(bindings))
+	for env := range bindings {
+		envs = append(envs, env)
+	}
+	sort.Strings(envs)
+
+	var missing []string
+	seenMissing := map[string]bool{}
+	for _, env := range envs {
+		name := bindings[env]
+		if c.state.Secrets[name] == nil && !seenMissing[name] {
+			seenMissing[name] = true
+			missing = append(missing, name)
 		}
-		if err := checkSecretAccess(secret, spec.Name, swarmID); err != nil {
+	}
+	if len(missing) == 1 {
+		return nil, model.Err("SECRET_NOT_FOUND", "Referenced secret unavailable: "+missing[0])
+	}
+	if len(missing) > 1 {
+		sort.Strings(missing)
+		return nil, model.Err("SECRET_NOT_FOUND", "Referenced secrets unavailable: "+strings.Join(missing, ", "))
+	}
+
+	// Check every retained secret revision so older credentials remain protected.
+	for _, env := range envs {
+		name := bindings[env]
+		secret := c.state.Secrets[name]
+		if err := checkSecretAccess(name, secret, spec.Name, swarmID); err != nil {
 			return nil, err
 		}
 		rev := secret.Current
@@ -407,7 +429,7 @@ func (c *Controller) references(spec model.Project, exact map[string]SecretRef) 
 		}
 		// Reject this path: Referenced secret revision unavailable.
 		if _, ok := secret.Revisions[rev]; !ok {
-			return nil, model.Err("SECRET_NOT_FOUND", "Referenced secret revision unavailable")
+			return nil, model.Err("SECRET_NOT_FOUND", "Referenced secret revision unavailable: "+name)
 		}
 		refs[env] = SecretRef{name, rev}
 	}
@@ -425,12 +447,12 @@ func (c *Controller) projectSwarmID(spec model.Project) string {
 }
 
 // checkSecretAccess enforces app-owner and swarm boundaries before pinning a secret reference.
-func checkSecretAccess(secret *Secret, appName, swarmID string) error {
+func checkSecretAccess(name string, secret *Secret, appName, swarmID string) error {
 	if secret.Owner != "" && secret.Owner != appName {
-		return model.Err("SECRET_OWNER", "Secret belongs to another application")
+		return model.Err("SECRET_OWNER", "Secret belongs to another application: "+name)
 	}
 	if secret.SwarmID != "" && secret.SwarmID != model.SwarmName(swarmID) {
-		return model.Err("SECRET_SWARM", "Secret belongs to another swarm")
+		return model.Err("SECRET_SWARM", "Secret belongs to another swarm: "+name)
 	}
 	return nil
 }

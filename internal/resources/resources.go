@@ -43,10 +43,11 @@ type Options struct {
 
 // Manager owns Docker resource state and serializes lifecycle operations.
 type Manager struct {
-	options Options
-	http    *http.Client
-	owner   string
-	mu      sync.Mutex
+	options    Options
+	http       *http.Client
+	streamHTTP *http.Client
+	owner      string
+	mu         sync.Mutex
 }
 
 // record persists a resource together with its owned data and engine specification.
@@ -119,7 +120,12 @@ func New(options Options) (model.ResourceManager, error) {
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", options.SocketPath)
 	}}
-	return &Manager{options: options, owner: hex.EncodeToString(sum[:])[:16], http: &http.Client{Transport: transport, Timeout: 4 * time.Minute}}, nil
+	return &Manager{
+		options:    options,
+		owner:      hex.EncodeToString(sum[:])[:16],
+		http:       &http.Client{Transport: transport, Timeout: 4 * time.Minute},
+		streamHTTP: &http.Client{Transport: transport},
+	}, nil
 }
 
 // Name identifies the resource backend.

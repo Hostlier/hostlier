@@ -45,10 +45,12 @@ type Run struct {
 	OperationID string `json:"operationId,omitempty"`
 	Application string `json:"application,omitempty"`
 	Attempt     int    `json:"attempt"`
-	Steps       int    `json:"steps"`
-	Revision    int64  `json:"revision"`
-	CreatedAt   int64  `json:"createdAt"`
-	UpdatedAt   int64  `json:"updatedAt"`
+	Steps         int    `json:"steps"`
+	Revision      int64  `json:"revision"`
+	WakeAt        int64  `json:"wakeAt,omitempty"`
+	WaitingSignal string `json:"waitingSignal,omitempty"`
+	CreatedAt     int64  `json:"createdAt"`
+	UpdatedAt     int64  `json:"updatedAt"`
 }
 
 // RunError preserves the terminal receipt without exposing private activity diagnostics.
@@ -133,7 +135,7 @@ func (c *Client) Wait(ctx context.Context, id string) (Run, error) {
 			return run, nil // Durable success includes completed resource cleanup.
 		case "failed", "blocked", "cancelled":
 			return run, &RunError{Run: run} // Terminal receipts remain inspectable.
-		case "queued", "running", "cleanup": // Keep observing the same execution identity.
+		case "queued", "running", "cleanup", "waiting": // Keep observing the same execution identity.
 		default:
 			return run, errors.New("unknown workflow status") // New protocol states require an SDK update.
 		}
@@ -157,6 +159,26 @@ func (c *Client) Cancel(ctx context.Context, id string) (Run, error) {
 // Resume requests another safe application attempt without overriding deployment inspection.
 func (c *Client) Resume(ctx context.Context, id string) (Run, error) {
 	return c.change(ctx, id, "resume")
+}
+
+// Signal delivers an external JSON payload to a durable workflow run waiting on signalName.
+func (c *Client) Signal(ctx context.Context, id, signalName string, payload any) (Run, error) {
+	var result Run
+	// Reject non-portable signal names before encoding or sending over HTTP.
+	if !portableName.MatchString(signalName) {
+		return result, errors.New("signal requires a portable signal name")
+	}
+	// Normalize nil payloads to an empty JSON object for deterministic replay.
+	if payload == nil {
+		payload = map[string]any{}
+	}
+	data, err := json.Marshal(payload)
+	// Enforce the bounded signal payload size limit before calling the controller.
+	if err != nil || len(data) >= 64*1024 {
+		return result, errors.New("signal payload must be JSON smaller than 64 KiB")
+	}
+	err = c.mutate(ctx, "/v1/workflow-runs/"+url.PathEscape(id)+"/signal/"+url.PathEscape(signalName), json.RawMessage(data), &result)
+	return result, err
 }
 
 // change shares the exact mutation contract across application lifecycle actions.

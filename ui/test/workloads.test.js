@@ -119,6 +119,7 @@ test('workflows page displays runs, sleeping timer countdowns, packages, and run
   const {document} = setup('/workflows', path => {
     if (path === '/api/workflows') return runs;
     if (path === '/api/packages') return [{name: 'billing-sync', digest: 'a'.repeat(64), version: '1.2.0'}];
+    if (path === '/api/settings/secrets') return {secrets: []};
     throw new Error('Unexpected ' + path);
   }, snap);
   await flush();
@@ -163,4 +164,138 @@ test('SSE snapshot generation and telemetry events drive reactive refreshes with
   pages.update({...snap1, id: 'e:3', telemetry: {...snap1.telemetry, accepted: 92, lastReceivedAt: '2026-11-30T23:50:10Z'}}, {live: true, busy: false});
   await flush();
   assert.ok(calls.length > afterInitial);
+});
+
+test('workflows page registers kind: workflow, starts a run, and delivers external signals', async () => {
+  const requests = [];
+  const snap = {id: 'e:1', hostname: 'prod', runtime: 'k3s', generation: 4, observedAt: new Date().toISOString(), applications: []};
+  const {document, window} = setup('/workflows', (path, body) => {
+    requests.push({path, body});
+    if (path === '/api/workflows') return [];
+    if (path === '/api/packages') return [{name: 'order-flow', digest: 'sha256:' + 'a'.repeat(64), version: '1.0.0'}];
+    if (path === '/api/settings/secrets') return {secrets: [{name: 'order-token', revision: 'rev1'}]};
+    if (path === '/api/workflows/register' && body) return {id: 'apr-wf-reg', status: 'approved', code: 'AAAA'};
+    if (path === '/api/workflows/run' && body) return {id: 'apr-wf-run', status: 'approved', code: 'BBBB'};
+    if (path === '/api/approvals/apr-wf-reg/execute') return {operationId: 'op-1'};
+    if (path === '/api/approvals/apr-wf-run/execute') return {id: 'run-99999999', status: 'queued'};
+    throw new Error('Unexpected ' + path);
+  }, snap);
+  await flush();
+
+  const regForm = document.querySelector('.workflow-register-form');
+  assert.ok(regForm);
+  regForm.querySelector('input[name="name"]').value = 'orders';
+  regForm.querySelector('input[name="apiRoute"]').value = 'https://api.example.com/orders';
+  regForm.querySelector('input[name="apiRoute"]').dispatchEvent(new window.Event('input', {bubbles: true}));
+  regForm.dispatchEvent(new window.Event('submit', {bubbles: true, cancelable: true}));
+  await flush();
+  await flush();
+  assert.ok(requests.some(r => r.path === '/api/workflows/register' && r.body?.name === 'orders' && r.body?.package === 'order-flow'));
+
+  const runForm = document.querySelector('.workflow-run-form');
+  assert.ok(runForm);
+  runForm.querySelector('textarea[name="input"]').value = '{"orderId":"o-1"}';
+  runForm.dispatchEvent(new window.Event('submit', {bubbles: true, cancelable: true}));
+  await flush();
+  await flush();
+  assert.ok(requests.some(r => r.path === '/api/workflows/run' && r.body?.input?.orderId === 'o-1'));
+  assert.match(document.getElementById('page-content').textContent, /run-9999/);
+
+  // Waiting run detail exposes signal delivery form.
+  const sigRequests = [];
+  const waitingRun = {id: 'run-wait-1', kind: 'application', package: 'order-flow', status: 'waiting', waitingSignal: 'manager-approval', steps: 1, attempt: 1, createdAt: Date.now() - 5000, updatedAt: Date.now()};
+  const detail = setup('/workflows/run-wait-1', (path, body) => {
+    sigRequests.push({path, body});
+    if (path === '/api/workflows/run-wait-1') return waitingRun;
+    if (path === '/api/workflows/run-wait-1/history') return [];
+    if (path === '/api/workflows/run-wait-1/signal' && body) return {id: 'apr-sig', status: 'approved', code: 'CCCC'};
+    if (path === '/api/approvals/apr-sig/execute') return {...waitingRun, status: 'queued'};
+    throw new Error('Unexpected ' + path);
+  }, snap);
+  await flush();
+
+  const sigForm = detail.document.querySelector('.workflow-signal-form');
+  assert.ok(sigForm);
+  assert.equal(sigForm.querySelector('input[name="signal"]').value, 'manager-approval');
+  sigForm.querySelector('textarea[name="payload"]').value = '{"approved":true}';
+  sigForm.dispatchEvent(new detail.window.Event('submit', {bubbles: true, cancelable: true}));
+  await flush();
+  await flush();
+  assert.ok(sigRequests.some(r => r.path === '/api/workflows/run-wait-1/signal' && r.body?.signal === 'manager-approval' && r.body?.payload?.approved === true));
+});
+
+test('functions page registers kind: function and function detail invokes live', async () => {
+  const fnRequests = [];
+  const snap = {id: 'e:1', hostname: 'prod', runtime: 'docker', generation: 5, observedAt: new Date().toISOString(), applications: []};
+  const {document, window} = setup('/functions', (path, body) => {
+    fnRequests.push({path, body});
+    if (path === '/api/functions') return {functions: [{name: 'resize', route: 'https://fn.example.com/resize', authMode: 'bearer', idleTimeout: '5m', sleeping: true, status: 'running'}]};
+    if (path === '/api/settings/secrets') return {secrets: [{name: 'fn-key', revision: 'rev1'}]};
+    if (path === '/api/functions/register' && body) return {id: 'apr-fn', status: 'approved', code: 'DDDD'};
+    if (path === '/api/approvals/apr-fn/execute') return {operationId: 'op-fn'};
+    throw new Error('Unexpected ' + path);
+  }, snap);
+  await flush();
+
+  assert.match(document.getElementById('page-content').textContent, /resize/);
+  const fnForm = document.querySelector('.function-register-form');
+  assert.ok(fnForm);
+  fnForm.querySelector('input[name="name"]').value = 'thumb';
+  fnForm.querySelector('input[name="route"]').value = 'https://fn.example.com/thumb';
+  fnForm.querySelector('input[name="image"]').value = 'ghcr.io/acme/thumb:1';
+  fnForm.dispatchEvent(new window.Event('submit', {bubbles: true, cancelable: true}));
+  await flush();
+  await flush();
+  assert.ok(fnRequests.some(r => r.path === '/api/functions/register' && r.body?.name === 'thumb' && r.body?.image === 'ghcr.io/acme/thumb:1'));
+
+  // Function detail page renders invoke form and displays live status/body.
+  const fnApp = {name: 'resize', status: 'running', url: 'https://fn.example.com/resize', revision: 'rev-fn', runtimeStatus: {idleSleeping: true}, spec: {kind: 'function', name: 'resize', route: 'https://fn.example.com/resize', image: 'ghcr.io/acme/resize:1', port: 8080, idleTimeout: '5m', timeoutSeconds: 30, auth: {mode: 'bearer', secret: 'fn-key'}}};
+  const detail = setup('/deployments/resize', (path, body) => {
+    if (path === '/api/deployments/resize') return fnApp;
+    if (path === '/api/functions/resize/invoke' && body) return {status: 200, durationMs: 14, headers: {'Content-Type': 'application/json'}, body: '{"resized":true}'};
+    throw new Error('Unexpected ' + path);
+  }, snap);
+  await flush();
+
+  const invokeForm = detail.document.querySelector('.function-invoke-form');
+  assert.ok(invokeForm);
+  invokeForm.dispatchEvent(new detail.window.Event('submit', {bubbles: true, cancelable: true}));
+  await flush();
+  assert.match(detail.document.querySelector('.invoke-result-box').textContent, /HTTP 200/);
+  assert.match(detail.document.querySelector('.invoke-result-box').textContent, /14 ms/);
+  assert.match(detail.document.querySelector('.invoke-result-box').textContent, /"resized": true/);
+});
+
+test('deployment settings tab edits pod resources via passkey-approved proposal', async () => {
+  const resRequests = [];
+  const svcApp = {
+    name: 'web-api',
+    status: 'running',
+    url: 'https://api.example.com',
+    revision: 'rev-1',
+    spec: {version: 1, name: 'web-api', route: 'https://api.example.com', image: 'ghcr.io/acme/api:1', port: 8080, resources: {cpu: '0.5', memory: '256Mi'}, requests: {cpu: '0.25', memory: '128Mi'}},
+  };
+  const snap = {id: 'e:1', hostname: 'prod', runtime: 'k3s', generation: 6, observedAt: new Date().toISOString(), applications: []};
+  const {document, window} = setup('/deployments/web-api?view=settings', (path, body) => {
+    resRequests.push({path, body});
+    if (path === '/api/deployments/web-api') return svcApp;
+    if (path === '/api/deployments/web-api/resources' && body) return {id: 'apr-res', status: 'approved', code: 'EEEE'};
+    if (path === '/api/approvals/apr-res/execute') return {operationId: 'op-res'};
+    throw new Error('Unexpected ' + path);
+  }, snap);
+  await flush();
+
+  const resForm = document.querySelector('.pod-resources-form');
+  assert.ok(resForm);
+  resForm.querySelector('input[name="cpu"]').value = '1';
+  resForm.querySelector('input[name="memory"]').value = '512Mi';
+  resForm.querySelector('input[name="requestCpu"]').value = '0.5';
+  resForm.querySelector('input[name="requestMemory"]').value = '256Mi';
+  resForm.dispatchEvent(new window.Event('submit', {bubbles: true, cancelable: true}));
+  await flush();
+  await flush();
+
+  assert.ok(resRequests.some(r => r.path === '/api/deployments/web-api/resources' && r.body?.cpu === '1' && r.body?.memory === '512Mi' && r.body?.requestCpu === '0.5'));
+  assert.ok(resRequests.some(r => r.path === '/api/approvals/apr-res/execute'));
+  assert.match(document.getElementById('page-content').textContent, /Resource update accepted/);
 });

@@ -2,6 +2,8 @@ package cli
 
 import (
 	"encoding/base64"
+	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -139,34 +141,135 @@ func (s *session) createResourceBackup() (map[string]any, error) {
 	return created, nil
 }
 
-// exportResourceBackup decodes protected backup data and writes it to a new owner-only file.
+// exportResourceBackup streams protected backup chunks over native gRPC into a new owner-only file.
 func (s *session) exportResourceBackup(backupID string) error {
-	var e error
 	outputPath := s.flags["output"]
 	// Reject this path: resource export requires --output FILE.
 	if outputPath == "" {
 		return model.Err("ARGUMENTS", "resource export requires --output FILE")
 	}
-	var exported backupExportResponse
-	// Fetch backup bytes only through the authenticated export endpoint.
-	if e = s.request("GET", "/v1/backups/"+url.PathEscape(backupID)+"/export", nil, &exported); e != nil {
-		return e
-	}
-	data, decodeErr := base64.StdEncoding.DecodeString(exported.Data)
-	// Reject this path: Invalid backup export.
-	if decodeErr != nil || len(data) == 0 {
-		return model.Err("BACKUP_RESPONSE", "Invalid backup export")
-	}
-	// Resolve relative export paths from the invocation working directory.
 	if !filepath.IsAbs(outputPath) {
 		outputPath = filepath.Join(s.cwd, outputPath)
 	}
-	// Do not report exported backup bytes until their new private file is durable.
+	res, err := s.exportViaSession("/v1/backups/"+url.PathEscape(backupID), outputPath)
+	if err == nil {
+		return s.print(map[string]any{"backupId": backupID, "name": res.Name, "type": res.Type, "output": outputPath, "bytes": res.Bytes})
+	}
+	var typed *model.Error
+	if !(errors.As(err, &typed) && typed.Code == "NOT_FOUND" && typed.Message == "Endpoint not found") {
+		return err
+	}
+	// Legacy controller fallback: the single-shot export is still an approved gRPC Command.
+	var exported backupExportResponse
+	if e := s.request("GET", "/v1/backups/"+url.PathEscape(backupID)+"/export", nil, &exported); e != nil {
+		return e
+	}
+	data, decodeErr := base64.StdEncoding.DecodeString(exported.Data)
+	if decodeErr != nil || len(data) == 0 {
+		return model.Err("BACKUP_RESPONSE", "Invalid backup export")
+	}
 	if err := writeBackupOutput(outputPath, data); err != nil {
 		return err
 	}
-
 	return s.print(map[string]any{"backupId": backupID, "name": exported.Name, "type": exported.Type, "output": outputPath, "bytes": len(data)})
+}
+
+// exportViaSession requests an approved export session for the backup at base, then
+// downloads its chunks over gRPC Controller.Command into a new 0600 file.
+func (s *session) exportViaSession(base, outputPath string) (chunkDownloadResult, error) {
+	var sess struct {
+		SessionID string `json:"sessionId"`
+		ChunkSize int64  `json:"chunkSize"`
+	}
+	if err := s.request("POST", base+"/export-sessions", map[string]any{}, &sess); err != nil {
+		return chunkDownloadResult{}, err
+	}
+	if sess.SessionID == "" {
+		return chunkDownloadResult{}, model.Err("BACKUP_RESPONSE", "Controller returned no export session")
+	}
+	return s.downloadChunkedBackup(base+"/chunks", "session="+url.QueryEscape(sess.SessionID), outputPath, sess.ChunkSize)
+}
+
+type chunkDownloadResult struct {
+	BackupID         string
+	Name             string
+	Type             string
+	OwnerApplication string
+	Bytes            int64
+}
+
+// downloadChunkedBackup streams 2 MiB chunks over native gRPC Controller.Command directly to a 0600 file.
+func (s *session) downloadChunkedBackup(chunkPath, extraQuery, outputPath string, chunkSize int64) (chunkDownloadResult, error) {
+	if chunkSize <= 0 || chunkSize > 2<<20 {
+		chunkSize = 2 << 20
+	}
+	file, writeErr := os.OpenFile(outputPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if writeErr != nil {
+		return chunkDownloadResult{}, model.Err("BACKUP_OUTPUT", "Cannot create backup file; choose a new writable path")
+	}
+	fail := func(err error) (chunkDownloadResult, error) {
+		file.Close()
+		_ = os.Remove(outputPath)
+		return chunkDownloadResult{}, err
+	}
+	var res chunkDownloadResult
+	var offset int64
+	for {
+		query := fmt.Sprintf("offset=%d&limit=%d", offset, chunkSize)
+		if extraQuery != "" {
+			query = extraQuery + "&" + query
+		}
+		var page struct {
+			BackupID         string `json:"backupId"`
+			Name             string `json:"name"`
+			Type             string `json:"type"`
+			OwnerApplication string `json:"ownerApplication"`
+			Offset           int64  `json:"offset"`
+			NextOffset       int64  `json:"nextOffset"`
+			Size             int64  `json:"size"`
+			Done             bool   `json:"done"`
+			Data             string `json:"data"`
+		}
+		if err := s.request("GET", chunkPath+"?"+query, nil, &page); err != nil {
+			return fail(err)
+		}
+		raw, decErr := base64.StdEncoding.DecodeString(page.Data)
+		if decErr != nil {
+			return fail(model.Err("BACKUP_RESPONSE", "Invalid backup chunk encoding"))
+		}
+		if len(raw) > 0 {
+			if _, err := file.Write(raw); err != nil {
+				return fail(model.Err("BACKUP_OUTPUT", "Cannot write backup output file"))
+			}
+		}
+		res.BackupID = page.BackupID
+		res.Name = page.Name
+		res.Type = page.Type
+		res.OwnerApplication = page.OwnerApplication
+		offset += int64(len(raw))
+		res.Bytes = offset
+		if page.Done {
+			if page.Size > 0 && offset != page.Size {
+				return fail(model.Err("BACKUP_RESPONSE", "Backup export size mismatch"))
+			}
+			break
+		}
+		if len(raw) == 0 {
+			return fail(model.Err("BACKUP_RESPONSE", "Backup chunk stream stalled"))
+		}
+	}
+	if err := file.Sync(); err != nil {
+		return fail(model.Err("BACKUP_OUTPUT", "Cannot sync backup output file"))
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(outputPath)
+		return chunkDownloadResult{}, model.Err("BACKUP_OUTPUT", "Cannot close backup output file")
+	}
+	if dir, err := os.Open(filepath.Dir(outputPath)); err == nil {
+		_ = dir.Sync()
+		dir.Close()
+	}
+	return res, nil
 }
 
 // writeBackupOutput creates backup output exclusively and syncs both file and directory.

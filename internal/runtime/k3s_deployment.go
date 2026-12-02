@@ -197,6 +197,7 @@ func (d *k3sDeployment) activate() error {
 		d.out.Status = "stopped"
 	}
 	d.s.Apps[d.spec.Name] = appRecord{EndpointUpstreams: clusterEndpointUpstreams(d.spec, upstream), PreviousRuntimeID: d.previousID(), Deployment: d.out, Spec: d.spec, Upstream: upstream, OperationID: d.dc.OperationID, DependencyNetworks: d.dc.DependencyNetworks, PullSecret: d.pullConfig != nil}
+	k.base.setIdleAuthSecret(d.spec.Name, d.dc.Secrets[model.FunctionAuthSecretKey])
 	// Preserve native replica ownership during replay of the already committed operation.
 	if d.old.OperationID == d.dc.OperationID {
 		app := d.s.Apps[d.spec.Name]

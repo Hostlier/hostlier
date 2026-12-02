@@ -171,14 +171,18 @@ func normalizeSource(p model.Project) (model.Project, error) {
 	if p.Source == nil {
 		return p, invalid("Version 2 requires source")
 	}
+	// Local function sources are packaged by the CLI into an immutable image before validation.
+	if p.Source.Function != nil {
+		return p, invalid("Prepare function source with the Hostlier CLI before validation")
+	}
 	// Artifact preparation replaces this source with its immutable image before planning.
 	if p.Source.Container != nil {
 		return p, invalid("Prepare local artifacts with the Hostlier CLI before validation")
 	}
-	// Workflow sources are valid only for standalone cron workloads without an image.
+	// Workflow sources are valid only for standalone cron or workflow workloads without an image.
 	if p.Source.Workflow != nil {
-		if p.Kind != model.CronKind {
-			return p, invalid("source.workflow requires kind: cron")
+		if p.Kind != model.CronKind && p.Kind != model.WorkflowKind {
+			return p, invalid("source.workflow requires kind: cron or kind: workflow")
 		}
 		if p.Source.Image != "" || p.Image != "" {
 			return p, invalid("Select only one workload source")
@@ -248,7 +252,7 @@ func validateCommands(p model.Project) error {
 
 // invalidMember excludes nested ownership and scheduling from sidecar declarations.
 func invalidMember(name string, m model.Project) bool {
-	return !nameRE.MatchString(name) || name == "app" || m.Kind == model.CronKind || len(m.Cron) > 0 || len(m.Sidecars) > 0 || m.Replicas != nil || m.Workflow != nil || len(m.Dependencies) > 0
+	return !nameRE.MatchString(name) || name == "app" || m.Kind == model.CronKind || m.Kind == model.FunctionKind || m.Kind == model.WorkflowKind || len(m.Cron) > 0 || len(m.Sidecars) > 0 || m.Replicas != nil || m.Workflow != nil || len(m.Dependencies) > 0
 }
 
 // legacyProcessFields groups v2-only process data so legacy validation stays explicit.

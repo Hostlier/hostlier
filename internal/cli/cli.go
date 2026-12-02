@@ -112,7 +112,7 @@ func (s *session) dispatch() error {
 	if s.command == "approval" {
 		return s.approval()
 	}
-	handlers := map[string]func() error{"token": s.accessToken, "swarm": s.swarmCommand, "memory": s.memoryCommand, "tunnel": s.tunnelCommand, "fused": s.fused, "backup": s.backup, "ui": s.ui, "operation": s.operation, "scale": s.scale, "sidecar": s.sidecar, "product": s.product, "workflow": s.workflow, "usage": s.usage, "resource": s.resource, "plan": s.deploy, "deploy": s.deploy, "update": s.deploy, "rollback": s.deploy, "list": s.list, "doctor": s.doctor, "status": s.status, "start": s.lifecycle, "stop": s.lifecycle, "restart": s.lifecycle, "delete": s.lifecycle, "logs": s.logs, "controller": s.controllerCommand, "pairing": s.pairing, "clients": s.clients, "secret": s.secret, "domains": s.domains}
+	handlers := map[string]func() error{"function": s.functionCommand, "token": s.accessToken, "swarm": s.swarmCommand, "memory": s.memoryCommand, "tunnel": s.tunnelCommand, "fused": s.fused, "backup": s.backup, "ui": s.ui, "operation": s.operation, "scale": s.scale, "sidecar": s.sidecar, "product": s.product, "workflow": s.workflow, "usage": s.usage, "resource": s.resource, "plan": s.deploy, "deploy": s.deploy, "update": s.deploy, "rollback": s.deploy, "list": s.list, "doctor": s.doctor, "status": s.status, "start": s.lifecycle, "stop": s.lifecycle, "restart": s.lifecycle, "delete": s.lifecycle, "logs": s.logs, "controller": s.controllerCommand, "pairing": s.pairing, "clients": s.clients, "secret": s.secret, "domains": s.domains}
 	// Dispatch only recognized authenticated commands.
 	if handler := handlers[s.command]; handler != nil {
 		return handler()
@@ -138,7 +138,7 @@ func (s *session) deploymentApproval() bool {
 	case "product": // Product planning is read-only.
 		return s.sub == "deploy"
 	case "workflow": // Inspecting recovery state is read-only.
-		return s.sub == "reconcile" || s.sub == "run" || s.sub == "resume" || s.sub == "cancel"
+		return s.sub == "reconcile" || s.sub == "reconcile-step" || s.sub == "run" || s.sub == "resume" || s.sub == "cancel"
 	}
 	return false
 }
@@ -165,8 +165,8 @@ func parseInvocation(args []string) (arguments, error) {
 	if err := validateVarFlags(parsed); err != nil {
 		return parsed, err
 	}
-	if parsed.flags["all"] != "" && (len(parsed.args) == 0 || parsed.args[0] != "list") {
-		return parsed, model.Err("ARGUMENTS", "--all requires hostlier list or hostlier app list")
+	if parsed.flags["all"] != "" && !supportsAllFlag(parsed.args) {
+		return parsed, model.Err("ARGUMENTS", "--all requires hostlier list, hostlier app list or hostlier function list")
 	}
 	// Only local project lifecycle commands can claim a package selection.
 	if _, ok := parsed.flags["package"]; ok && (len(parsed.args) == 0 || (parsed.args[0] != "init" && !projectHookCommand(parsed.args[0]))) {

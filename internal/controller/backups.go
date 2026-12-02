@@ -1,24 +1,30 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"net/http"
+	"os"
+	"time"
 
 	"hostlier/internal/model"
 	"hostlier/internal/recovery"
-	"time"
 )
 
 // BackupRecord identifies an encrypted backup and its immutable source metadata.
 type BackupRecord struct {
-	Spec      *model.ResourceSpec     `json:"spec,omitempty"`
-	Evidence  *model.DatabaseEvidence `json:"evidence,omitempty"`
-	ID        string                  `json:"id"`
-	Name      string                  `json:"name"`
-	Type      string                  `json:"type"`
-	CreatedAt int64                   `json:"createdAt"`
-	Size      int                     `json:"size"`
+	Spec             *model.ResourceSpec     `json:"spec,omitempty"`
+	Evidence         *model.DatabaseEvidence `json:"evidence,omitempty"`
+	ID               string                  `json:"id"`
+	Name             string                  `json:"name"`
+	Type             string                  `json:"type"`
+	CreatedAt        int64                   `json:"createdAt"`
+	Size             int64                   `json:"size"`
+	OwnerApplication string                  `json:"ownerApplication,omitempty"`
+	OwnerDependency  string                  `json:"ownerDependency,omitempty"`
+	SwarmID          string                  `json:"swarmId,omitempty"`
+	Policy           string                  `json:"policy,omitempty"`
 }
 
 // backupManager defines the optional runtime backup and restore capability.
@@ -39,9 +45,10 @@ func (c *Controller) createBackup(r *http.Request, resource *ResourceRecord) (an
 	if resource.Type == "neo4j" && len(c.resourceDependents(resource.Name)) > 0 {
 		return nil, model.Err("RESOURCE_IN_USE", "Offline Neo4j backup requires detaching active application dependencies first")
 	}
-	manager, ok := c.opts.ResourceManager.(backupManager)
+	_, hasStream := c.opts.ResourceManager.(model.StreamingBackupManager)
+	_, hasLegacy := c.opts.ResourceManager.(backupManager)
 	// Reject this path: Resource backup unavailable.
-	if !ok {
+	if !hasStream && !hasLegacy {
 		return nil, model.Err("UNSUPPORTED_OPERATION", "Resource backup unavailable")
 	}
 	// Reject this path: Resource has active operation.
@@ -72,12 +79,17 @@ func (c *Controller) createBackup(r *http.Request, resource *ResourceRecord) (an
 	c.mu.Unlock()
 	ctx, cancel := context.WithTimeout(c.ctx, c.opts.LongOperationTimeout)
 	// The accepted backup belongs to the controller even if the caller disconnects.
-	var data []byte
+	var spoolPath string
+	var size int64
+	var cleanup func()
 	// Invoke the resource manager only after running state was persisted.
 	if err == nil {
-		data, err = manager.Backup(ctx, resource.Name, model.ResourceContext{Credentials: credentials, OperationID: id})
+		spoolPath, _, size, cleanup, err = c.backupResourceToFile(ctx, resource.Name, model.ResourceContext{Credentials: credentials, OperationID: id, PackageDigest: resource.Spec.PackageDigest})
 	}
 	cancel()
+	if cleanup != nil {
+		defer cleanup()
+	}
 	c.mu.Lock()
 	c.execMu.Unlock()
 	// The request handler's state lock is held again on every return path.
@@ -88,7 +100,7 @@ func (c *Controller) createBackup(r *http.Request, resource *ResourceRecord) (an
 		c.store.Save(c.state)
 		return nil, op.Error
 	}
-	return c.commitBackup(resource, op, data)
+	return c.commitBackupFile(resource, op, spoolPath, size, "")
 }
 
 // backupBytes loads and decrypts an existing backup for authorized export or restore.
@@ -97,17 +109,16 @@ func (c *Controller) backupBytes(id string) ([]byte, error) {
 	if _, exists := c.state.Backups[id]; !exists {
 		return nil, model.Err("NOT_FOUND", "Backup not found")
 	}
-	encrypted, err := c.store.ReadBlob(id + ".backup")
-	// Require the persisted artifact bytes before decoding or exposing their contents.
-	if err != nil {
+	var buf bytes.Buffer
+	if _, err := c.store.DecryptBlobToWriter(id+".backup", &buf); err != nil {
 		return nil, err
 	}
-	plain, err := c.store.Decrypt(string(encrypted))
-	return []byte(plain), err
+	return buf.Bytes(), nil
 }
 
-// backupExport exposes backup bytes only through the authenticated export route.
-func (c *Controller) backupExport(r *http.Request, p []string) (any, error) {
+// backupExport exposes backup bytes only through the authenticated export route,
+// enforcing strict service ownership isolation when the backup belongs to a service.
+func (c *Controller) backupExport(r *http.Request, p []string, actor string) (any, error) {
 	// Reject this path: Endpoint not found.
 	if r.Method != "GET" || len(p) != 4 || p[3] != "export" {
 		return nil, model.Err("NOT_FOUND", "Endpoint not found")
@@ -117,36 +128,51 @@ func (c *Controller) backupExport(r *http.Request, p []string) (any, error) {
 	if !exists {
 		return nil, model.Err("NOT_FOUND", "Backup not found")
 	}
+	if !c.actorCanAccessBackup(actor, record) {
+		return nil, model.Err("SCOPE_DENIED", "Backup is exclusively owned by another service")
+	}
 	data, err := c.backupBytes(record.ID)
 	// Reject this path: Backup could not be read.
 	if err != nil {
 		return nil, model.Err("BACKUP_UNAVAILABLE", "Backup could not be read")
 	}
-	return map[string]any{"data": base64.StdEncoding.EncodeToString(data), "name": record.Name, "type": record.Type, "backupId": record.ID}, nil
+	out := map[string]any{"data": base64.StdEncoding.EncodeToString(data), "name": record.Name, "type": record.Type, "backupId": record.ID}
+	if record.OwnerApplication != "" {
+		out["ownerApplication"] = record.OwnerApplication
+	}
+	return out, nil
 }
 
 // executeRestore restores an approved backup into the separately provisioned target.
 func (c *Controller) executeRestore(ctx context.Context, op *Operation, onEvent func(model.Event)) error {
-	manager, ok := c.opts.ResourceManager.(backupManager)
+	_, hasStream := c.opts.ResourceManager.(model.StreamingBackupManager)
+	_, hasLegacy := c.opts.ResourceManager.(backupManager)
 	// Reject this path: Resource restore unavailable.
-	if !ok {
+	if !hasStream && !hasLegacy {
 		return model.Err("UNSUPPORTED_OPERATION", "Resource restore unavailable")
 	}
 	c.mu.Lock()
-	data, err := c.backupBytes(op.RestoreBackupID)
+	if _, exists := c.state.Backups[op.RestoreBackupID]; !exists {
+		c.mu.Unlock()
+		return model.Err("NOT_FOUND", "Backup not found")
+	}
+	spoolPath, size, cleanup, err := c.decryptBackupToSpool(op.RestoreBackupID)
 	var credentials model.ResourceCredentials
 	// Load stable target credentials only after the backup was decrypted.
 	if err == nil {
 		credentials, err = c.resourceCredentials(op.Name, *op.ResourceSpec)
 	}
 	c.mu.Unlock()
+	if cleanup != nil {
+		defer cleanup()
+	}
 	// Require stable protected resource credentials before invoking runtime work.
 	if err != nil {
 		return err
 	}
 	operation := model.ResourceContext{Credentials: credentials, OperationID: op.ID, OnEvent: onEvent, PackageDigest: op.ResourceSpec.PackageDigest}
 	// Propagate failure before performing the next recovery side effect.
-	if err = manager.Restore(ctx, op.Name, data, operation); err != nil {
+	if err = c.restoreResourceFromFile(ctx, op.Name, spoolPath, size, operation); err != nil {
 		return err
 	}
 	c.mu.Lock()
@@ -169,30 +195,53 @@ func (c *Controller) executeRestore(ctx context.Context, op *Operation, onEvent 
 	return nil
 }
 
-// commitBackup encrypts backup bytes and durably records their metadata.
-func (c *Controller) commitBackup(resource *ResourceRecord, op *Operation, data []byte) (any, error) {
+// commitBackupFile streams a native backup spool file into a chunk-authenticated encrypted blob
+// without enforcing the legacy 64 MiB / 256 MiB in-memory cap.
+func (c *Controller) commitBackupFile(resource *ResourceRecord, op *Operation, spoolPath string, size int64, policy string) (any, error) {
 	id := op.ID
 	op.Status = "failed"
 	op.Error = &model.Error{Code: "BACKUP_FAILED", Message: "Backup could not be durably committed"}
 	// Persist the final backup operation status on every exit path.
 	defer func() { c.store.Save(c.state); c.signalOperationChange() }()
-	// Reject this path: Backup must contain 1 byte to 256 MiB.
-	if len(data) == 0 || len(data) > 256*1024*1024 {
-		return nil, model.Err("BACKUP_SIZE", "Backup must contain 1 byte to 256 MiB")
+	if size <= 0 {
+		return nil, model.Err("BACKUP_SIZE", "Backup must contain data")
 	}
-	encrypted, err := c.store.Encrypt(string(data))
-	// Never persist private data when encryption fails.
+	src, err := os.Open(spoolPath)
 	if err != nil {
 		return nil, err
 	}
-	// Stop if durable storage rejects the encrypted backup artifact.
-	if err = c.store.WriteBlob(id+".backup", []byte(encrypted)); err != nil {
-		return nil, err
+	written, encErr := c.store.EncryptStreamToBlob(id+".backup", src)
+	src.Close()
+	if encErr != nil || written != size {
+		return nil, model.Err("BACKUP_FAILED", "Backup could not be encrypted durably")
 	}
-	record := BackupRecord{ID: id, Name: resource.Name, Type: resource.Type, CreatedAt: c.opts.Now().UnixMilli(), Size: len(data)}
+	swarmID := resource.SwarmID
+	if swarmID == "" && resource.OwnerApplication != "" {
+		swarmID = c.appSwarmID(resource.OwnerApplication)
+	}
+	specCopy := resource.Spec
+	record := BackupRecord{
+		ID:               id,
+		Name:             resource.Name,
+		Type:             resource.Type,
+		CreatedAt:        c.opts.Now().UnixMilli(),
+		Size:             size,
+		Spec:             &specCopy,
+		OwnerApplication: resource.OwnerApplication,
+		OwnerDependency:  resource.OwnerDependency,
+		SwarmID:          swarmID,
+		Policy:           policy,
+	}
 	c.state.Backups[id] = record
 	op.Status = "succeeded"
 	op.Error = nil
 	c.log("Resource backup committed", id, "info")
-	return map[string]any{"backupId": id, "name": record.Name, "type": record.Type, "createdAt": record.CreatedAt, "size": record.Size}, nil
+	out := map[string]any{"backupId": id, "name": record.Name, "type": record.Type, "createdAt": record.CreatedAt, "size": record.Size}
+	if record.OwnerApplication != "" {
+		out["ownerApplication"] = record.OwnerApplication
+	}
+	if record.SwarmID != "" {
+		out["swarm"] = c.swarmDisplayName(record.SwarmID)
+	}
+	return out, nil
 }

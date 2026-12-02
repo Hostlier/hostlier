@@ -110,12 +110,18 @@ func TestDeployRequiresPerOperationApproval(t *testing.T) {
 	assertDeployPlanDecision(t, f, options)
 }
 
-// TestResourceExportUsesOwnerOnlyNewFileAndNeverPrintsData verifies resource export uses owner only new file and never prints data.
+// TestResourceExportUsesOwnerOnlyNewFileAndNeverPrintsData verifies resource export uses an approved export session, writes an owner-only new file, and never prints data.
 func TestResourceExportUsesOwnerOnlyNewFileAndNeverPrintsData(t *testing.T) {
 	dir := t.TempDir()
-	// Return encoded backup data without using a real controller.
+	// Return an approved export session and chunked gRPC payload without using a real controller.
 	f := &fakeClient{reply: func(c call) (any, error) {
-		return map[string]string{"data": "c2Vuc2l0aXZlLWJhY2t1cC1kYXRh", "name": "database", "type": "postgres"}, nil
+		if c.method == "POST" && c.path == "/v1/backups/backup-id/export-sessions" {
+			return map[string]any{"sessionId": "sess-1", "backupId": "backup-id", "name": "database", "type": "postgres", "size": 21}, nil
+		}
+		if c.method == "GET" && strings.HasPrefix(c.path, "/v1/backups/backup-id/chunks?session=sess-1") {
+			return map[string]any{"data": "c2Vuc2l0aXZlLWJhY2t1cC1kYXRh", "done": true, "name": "database", "type": "postgres", "backupId": "backup-id"}, nil
+		}
+		return nil, errors.New("unexpected export call: " + c.method + " " + c.path)
 	}}
 	output, err := invoke([]string{"resource", "export", "backup-id", "--output", "database.dump"}, "", Options{Client: f, CWD: dir})
 	// Fail immediately if fixture setup or execution fails.

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"time"
 
 	"connectrpc.com/connect"
 	pb "hostlier/internal/controlrpc"
@@ -14,25 +13,7 @@ import (
 	"hostlier/internal/model"
 )
 
-// NewGRPC selects native gRPC for CLI connections, retaining the same origin,
-// trust roots, device credential and owner-only Unix socket as the HTTP API.
-func NewGRPC(options Options) (*Client, error) {
-	c, err := New(options)
-	if err != nil {
-		return nil, err
-	}
-	t := c.HTTP.Transport.(*http.Transport)
-	t.HTTP2 = &http.HTTP2Config{SendPingTimeout: 30 * time.Second, PingTimeout: 10 * time.Second}
-	t.Protocols = new(http.Protocols)
-	if options.SocketPath != "" {
-		t.Protocols.SetUnencryptedHTTP2(true)
-	} else {
-		t.Protocols.SetHTTP2(true)
-	}
-	c.grpc = true
-	return c, nil
-}
-
+// service builds the Connect gRPC client over the verified transport. Every CLI call uses it.
 func (c *Client) service(transport *http.Client, limit int) controlrpcconnect.ControllerClient {
 	// The protobuf field tag and length prefix are outside the JSON size limit.
 	return controlrpcconnect.NewControllerClient(transport, c.URL, connect.WithGRPC(), connect.WithReadMaxBytes(limit+1024))

@@ -40,8 +40,9 @@ Usage: hostlier-controller run [options]
        hostlier-controller migrate prepare status|rollback --backup-dir DIRECTORY [--yes]
        hostlier-controller bootstrap --url HTTPS_ORIGIN --request ID [--socket PATH --name OWNER]
        hostlier-controller agent run --controller-fingerprint SHA256 [options]
-       hostlier-controller backup --output FILE [--state-dir DIR --config FILE]
-       hostlier-controller restore --input FILE --source-stopped --state-dir DIR
+       hostlier-controller backup --output FILE [--state-dir DIR --config FILE --socket PATH --sqlite-only]
+       hostlier-controller restore (--input FILE | --from-s3 OBJECT_ID --data-config FILE --destination ID) --source-stopped --state-dir DIR
+       hostlier-controller recover (--input FILE | --from-s3 OBJECT_ID|latest --data-config FILE --destination ID) --state-dir DIR [--source-stopped --install-config --dry-run]
 Options: --state-dir --config --runtime --mode --memory-root --proxy --hostname --controller-hostname
          --host --port --socket --log-path --auth-config --data-config
          --controller-fingerprint --tunnel-domain --tunnel-url
@@ -127,6 +128,8 @@ func (s *session) execute() error {
 		return s.runController()
 	case "backup", "restore": // Recovery requires exclusive ownership of controller state.
 		return s.controllerRecovery()
+	case "recover": // Guided single-command disaster recovery onto a replacement VPS.
+		return s.runControllerRecover()
 	default: // Do not fall through into remote CLI commands.
 		return fmt.Errorf("unknown controller command %q; run hostlier-controller help", s.sub)
 	}
@@ -138,11 +141,14 @@ func (s *session) parse(args []string, errOut io.Writer) error {
 	flags.SetOutput(errOut)
 	values := map[string]*string{}
 	// Each value is loaded into the daemon session after successful parsing.
-	for _, name := range strings.Fields("state-dir config runtime mode memory-root proxy hostname controller-hostname host port socket log-path auth-config data-config controller-fingerprint master-fingerprint master-url output input tunnel-domain tunnel-url url request name tls-cert tls-key fleet-address") {
+	for _, name := range strings.Fields("state-dir config runtime mode memory-root proxy hostname controller-hostname host port socket log-path auth-config data-config controller-fingerprint master-fingerprint master-url output input from-s3 destination settings-root caddy-root tunnel-domain tunnel-url url request name tls-cert tls-key fleet-address") {
 		values[name] = flags.String(name, "", name)
 	}
 	flags.Bool("json", false, "emit JSON status (default)")
 	stopped := flags.Bool("source-stopped", false, "original controller is stopped")
+	sqliteOnly := flags.Bool("sqlite-only", false, "write only a live consistent copy of state.db")
+	installConfig := flags.Bool("install-config", false, "reinstall staged /etc/hostlier and /var/lib/caddy files during recovery")
+	dryRun := flags.Bool("dry-run", false, "verify archive and preview recovery plan without modifying disk")
 	// Parsing errors must not open controller state.
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -158,6 +164,15 @@ func (s *session) parse(args []string, errOut io.Writer) error {
 	// Restore requires an explicit positive assertion.
 	if *stopped {
 		s.flags["source-stopped"] = "true"
+	}
+	if *sqliteOnly {
+		s.flags["sqlite-only"] = "true"
+	}
+	if *installConfig {
+		s.flags["install-config"] = "true"
+	}
+	if *dryRun {
+		s.flags["dry-run"] = "true"
 	}
 	return nil
 }

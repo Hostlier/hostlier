@@ -15,6 +15,7 @@ var inventoryReadRoutes = map[string]string{
 	"/api/hosts":                   "/v1/hosts",
 	"/api/swarms":                  "/v1/swarms",
 	"/api/workflows":               "/v1/workflow-runs",
+	"/api/functions":               "/v1/functions",
 	"/api/packages":                "/v1/packages",
 	"/api/memory":                  "/v1/memory",
 	"/api/controller/capabilities": "/v1/controller/capabilities",
@@ -87,7 +88,7 @@ func workflowHistoryPath(r *http.Request, id string) (string, error) {
 }
 
 // dashboardCollections are static embedded shell routes, independent of upstream authority.
-var dashboardCollections = map[string]bool{"logs": true, "overview": true, "deployments": true, "operations": true, "observability": true, "resources": true, "hosts": true, "recovery": true, "access": true, "settings": true, "workflows": true}
+var dashboardCollections = map[string]bool{"logs": true, "overview": true, "deployments": true, "operations": true, "observability": true, "resources": true, "hosts": true, "recovery": true, "access": true, "settings": true, "workflows": true, "functions": true}
 
 // dashboardDetails limits deep links to typed entities with canonical identifiers.
 var dashboardDetails = map[string]bool{"tunnels": true, "deployments": true, "operations": true, "resources": true, "hosts": true, "recovery": true, "workflows": true}

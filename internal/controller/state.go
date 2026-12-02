@@ -36,6 +36,7 @@ type State struct {
 	WorkflowData          map[string]string                `json:"workflowData,omitempty"`
 	WorkflowRecords       map[string]*WorkflowRecord       `json:"workflowRecords,omitempty"`
 	Backups               map[string]BackupRecord          `json:"backups"`
+	VolumeBackups         map[string]VolumeBackupRecord    `json:"volumeBackups,omitempty"`
 	Resources             map[string]*ResourceRecord       `json:"resources"`
 	ResourceCredentials   map[string]string                `json:"resourceCredentials"`
 	Version               int                              `json:"version"`

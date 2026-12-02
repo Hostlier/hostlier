@@ -6,10 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"io"
-	"mime"
 	"net"
-	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -60,49 +57,9 @@ func (c *Client) WatchOperationOn(ctx context.Context, host, operationID, cursor
 	}
 }
 
-// connect opens one credential-scoped stream using the same verified transport as ordinary API requests.
+// connect opens one credential-scoped WatchOperation RPC on the verified gRPC transport.
 func (w *operationWatch) connect(ctx context.Context) error {
-	if w.client.grpc {
-		return w.connectRPC(ctx)
-	}
-	req, err := http.NewRequestWithContext(ctx, "GET", w.client.URL+"/v1/operations/"+url.PathEscape(w.operationID)+"/events", nil)
-	// Invalid local request configuration is permanent and must not enter a retry loop.
-	if err != nil {
-		return model.Err("EVENT_PROTOCOL", "Cannot construct operation event request")
-	}
-	req.Header.Set("Accept", "text/event-stream")
-	// Resume only from the last event acknowledged by the consumer.
-	if w.cursor != "" {
-		req.Header.Set("Last-Event-ID", w.cursor)
-	}
-	// Anonymous local clients omit bearer credentials entirely.
-	if err := w.client.authorizeRequest(req, nil); err != nil {
-		return err
-	}
-	transport := *w.client.HTTP
-	// Do not forward bearer tokens even if an injected HTTP client follows redirects by default.
-	transport.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
-	response, err := transport.Do(req)
-	// Distinguish certificate/authentication configuration from retryable interrupted connections.
-	if err != nil {
-		return streamConnectionError(ctx, err)
-	}
-	defer response.Body.Close()
-	// Decode bounded API errors before interpreting a response as an SSE stream.
-	if response.StatusCode != 200 {
-		return operationHTTPError(response)
-	}
-	return w.readResponse(response)
-}
-
-// readResponse enforces an SSE media type and returns retryable EOF only for incomplete observation.
-func (w *operationWatch) readResponse(response *http.Response) error {
-	media, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
-	// HTML login pages and JSON success bodies cannot be interpreted as operation progress.
-	if err != nil || media != "text/event-stream" {
-		return model.Err("EVENT_PROTOCOL", "Controller did not return an operation event stream")
-	}
-	return w.readOperationFrames(response.Body)
+	return w.connectRPC(ctx)
 }
 
 // streamConnectionError normalizes permanent TLS failures while allowing transient network drops to resume.
@@ -154,21 +111,6 @@ func (c *Client) operationWatcher(operationID, cursor string, consume func(Opera
 		watch.sequence = sequence
 	}
 	return watch, nil
-}
-
-// operationHTTPError rejects unexpected successful statuses and preserves bounded structured API errors.
-func operationHTTPError(response *http.Response) error {
-	// Intermediary gateway failures are transient and carry no acknowledged operation progress.
-	switch response.StatusCode {
-	// Reopen the same operation stream with its last consumed cursor after bounded backoff.
-	case 502, 503, 504:
-		return io.EOF
-	}
-	// SSE requires exactly200 rather than a different successful non-streaming response.
-	if response.StatusCode < 300 {
-		return model.Err("EVENT_PROTOCOL", "Unexpected operation event response status")
-	}
-	return decodeResponse(response, "/v1/operations", nil)
 }
 
 // streamObservationError separates local delivery failures from connection drops that permit reconnecting.

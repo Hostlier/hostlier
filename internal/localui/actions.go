@@ -106,6 +106,10 @@ func (s *Server) actionAPI(r *http.Request) (any, error) {
 		return s.proposeFusedDisconnect(r)
 	}
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	// Delegate workflow, function, and deployment resource mutations to the dedicated workload handler.
+	if result, handled, err := s.workloadActionAPI(r, parts); handled {
+		return result, err
+	}
 	if r.Method == "POST" && len(parts) == 5 && parts[0] == "api" && parts[1] == "access" && parts[4] == "revoke" {
 		if parts[2] == "clients" && validPathSegment(parts[3]) {
 			return s.submitApproval(r, map[string]any{"method": "POST", "path": "/v1/clients/" + url.PathEscape(parts[3]) + "/revoke", "body": map[string]any{}})
@@ -301,9 +305,14 @@ func (s *Server) submitApproval(r *http.Request, request map[string]any) (any, e
 
 // decodeStrictJSON bounds size and rejects trailing tokens or unrecognized fields.
 func decodeStrictJSON(r *http.Request, target any, message string) error {
-	data, err := io.ReadAll(io.LimitReader(r.Body, 4097))
+	return decodeBoundedJSON(r, 4096, target, message)
+}
+
+// decodeBoundedJSON reads at most maxBytes and decodes exactly one strict JSON object.
+func decodeBoundedJSON(r *http.Request, maxBytes int64, target any, message string) error {
+	data, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
 	// Reject oversized payloads before JSON parsing.
-	if err != nil || len(data) > 4096 {
+	if err != nil || int64(len(data)) > maxBytes {
 		return model.Err("INVALID_REQUEST", "Request exceeds size limit")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))

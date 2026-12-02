@@ -36,6 +36,12 @@ func (c *Controller) apiApps(r *http.Request, p []string, actor string) (any, er
 	if len(p) >= 4 && p[3] == "cron" {
 		return c.apiCron(r, p, app, actor)
 	}
+	if len(p) >= 4 && p[3] == "backups" {
+		return c.apiAppBackups(r, p, app, actor)
+	}
+	if len(p) >= 4 && p[3] == "volumes" {
+		return c.apiAppVolumes(r, p, app, actor)
+	}
 	// Return safe status for the exact application route.
 	if matches(r, p, "GET", 3, "") {
 		return c.applicationStatus(r, app)

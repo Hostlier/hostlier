@@ -191,10 +191,12 @@ func (c *Controller) moveSwarmApp(r *http.Request, to model.Swarm, name string) 
 	priorSpec := app.Spec.Swarm
 	app.SwarmID = to.ID
 	app.Spec.Swarm = to.Name
+	c.moveServiceBackupsSwarm(name, to.ID)
 	c.state.Generation++
 	if err := c.store.Save(c.state); err != nil {
 		app.SwarmID = from
 		app.Spec.Swarm = priorSpec
+		c.moveServiceBackupsSwarm(name, from)
 		c.state.Generation--
 		return nil, err
 	}

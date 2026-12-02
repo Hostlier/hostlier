@@ -10,10 +10,11 @@ import (
 	"os"
 )
 
-// main packages the two laptop-built executable architectures with a trusted CA bundle.
+// main packages one or both Linux collector architectures with a trusted CA bundle.
 func main() {
 	output := flag.String("output", "collector/dist/collector-image", "new OCI layout directory")
 	ca := flag.String("ca", "", "PEM public certificate bundle from the pinned image")
+	arch := flag.String("arch", "all", "target Linux architecture: amd64, arm64, or all")
 	arm := flag.String("arm64", "collector/dist/hostlier-collector-linux-arm64", "Linux arm64 executable")
 	amd := flag.String("amd64", "collector/dist/hostlier-collector-linux-amd64", "Linux amd64 executable")
 	flag.Parse()
@@ -22,7 +23,18 @@ func main() {
 		fmt.Fprintln(os.Stderr, "--ca is required")
 		os.Exit(2)
 	}
-	inputs := []collectorimage.PlatformInput{{Architecture: "arm64", BinaryPath: *arm, CAPath: *ca}, {Architecture: "amd64", BinaryPath: *amd, CAPath: *ca}}
+	var inputs []collectorimage.PlatformInput
+	switch *arch {
+	case "amd64":
+		inputs = []collectorimage.PlatformInput{{Architecture: "amd64", BinaryPath: *amd, CAPath: *ca}}
+	case "arm64":
+		inputs = []collectorimage.PlatformInput{{Architecture: "arm64", BinaryPath: *arm, CAPath: *ca}}
+	case "all":
+		inputs = []collectorimage.PlatformInput{{Architecture: "arm64", BinaryPath: *arm, CAPath: *ca}, {Architecture: "amd64", BinaryPath: *amd, CAPath: *ca}}
+	default:
+		fmt.Fprintf(os.Stderr, "unsupported --arch %q (expected amd64, arm64, or all)\n", *arch)
+		os.Exit(2)
+	}
 	// Failed packaging leaves no partially published layout.
 	if err := collectorimage.Build(*output, inputs); err != nil {
 		fmt.Fprintln(os.Stderr, err)

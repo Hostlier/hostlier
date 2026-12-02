@@ -89,8 +89,17 @@ func (c *Controller) makePlan(r *http.Request, actor string) (any, error) {
 	plan.StatefulSource = c.statefulSource(spec.Name)
 	if spec.Kind == model.CronKind {
 		plan.Changes = cronPlanChanges(spec, refs, warnings)
-	} else if changes := c.serviceCronChanges(spec); changes != nil {
-		plan.Changes.(map[string]any)["cron"] = changes
+	} else if spec.Kind == model.WorkflowKind {
+		plan.Changes = workflowAppPlanChanges(spec, refs, warnings)
+	} else {
+		// Record optional function metadata and synthesized schedule triggers in the deployment plan.
+		if spec.Kind == model.FunctionKind {
+			plan.Changes.(map[string]any)["function"] = functionPlanChanges(spec)
+		}
+		// Include attached or function-synthesized cron schedule changes when present.
+		if changes := c.serviceCronChanges(functionCronSpec(spec)); changes != nil {
+			plan.Changes.(map[string]any)["cron"] = changes
+		}
 	}
 	plan.Fingerprint = config.Fingerprint(plan)
 	c.state.Plans[plan.ID] = plan

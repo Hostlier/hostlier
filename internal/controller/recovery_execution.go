@@ -3,11 +3,14 @@ package controller
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"os"
+	"time"
+
 	"hostlier/internal/model"
 	"hostlier/internal/recovery"
 	"hostlier/internal/store"
-	"net/http"
-	"time"
 )
 
 // recoveryCredentials retrieves only the credentials for the exact reserved resource.
@@ -42,19 +45,20 @@ func (c *Controller) runOffsiteBackup(ctx context.Context, job *RecoveryJob) err
 	if err = c.updateRecoveryPhase(job.ID, "native-backup"); err != nil {
 		return err
 	}
-	data, err := c.opts.ResourceManager.(backupManager).Backup(ctx, job.Source, recoveryOperation(job, job.SourceSpec, credentials))
+	spoolPath, payloadSHA, size, cleanup, err := c.backupResourceToFile(ctx, job.Source, recoveryOperation(job, job.SourceSpec, credentials))
 	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return err
 	}
-	evidence, err := c.restoreRecoveryTarget(ctx, job, data)
+	defer cleanup()
+	evidence, err := c.restoreRecoveryTargetFile(ctx, job, spoolPath, size)
 	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return err
 	}
-	bundle := recovery.Bundle{ID: job.ID, Source: job.Source, CreatedAt: job.CreatedAt, Spec: job.SourceSpec, Data: data, Evidence: evidence}
+	meta := recovery.BundleMeta{ID: job.ID, Source: job.Source, CreatedAt: job.CreatedAt, Spec: job.SourceSpec, Evidence: evidence, SHA256: payloadSHA, Size: size}
 	// Propagate failure before performing the next recovery side effect.
-	if err = c.publishRecovery(ctx, job, destination, bundle); err != nil {
+	if err = c.publishRecoveryFile(ctx, job, destination, meta, spoolPath); err != nil {
 		return err
 	}
 	// Propagate failure before performing the next recovery side effect.
@@ -68,8 +72,8 @@ func (c *Controller) runOffsiteBackup(ctx context.Context, job *RecoveryJob) err
 	return c.retainRecovery(ctx, job, destination)
 }
 
-// restoreRecoveryTarget creates an independent database whose data can be checked without touching the source.
-func (c *Controller) restoreRecoveryTarget(ctx context.Context, job *RecoveryJob, data []byte) (model.DatabaseEvidence, error) {
+// restoreRecoveryTargetFile creates an independent database whose data can be checked without touching the source.
+func (c *Controller) restoreRecoveryTargetFile(ctx context.Context, job *RecoveryJob, spoolPath string, size int64) (model.DatabaseEvidence, error) {
 	// Propagate failure before performing the next recovery side effect.
 	if err := c.updateRecoveryPhase(job.ID, "target-provision"); err != nil {
 		return model.DatabaseEvidence{}, err
@@ -85,7 +89,7 @@ func (c *Controller) restoreRecoveryTarget(ctx context.Context, job *RecoveryJob
 		return model.DatabaseEvidence{}, err
 	}
 	// Propagate failure before performing the next recovery side effect.
-	if err = c.opts.ResourceManager.(backupManager).Restore(ctx, job.Target.Name, data, operation); err != nil {
+	if err = c.restoreResourceFromFile(ctx, job.Target.Name, spoolPath, size, operation); err != nil {
 		return model.DatabaseEvidence{}, err
 	}
 	// Propagate failure before performing the next recovery side effect.
@@ -95,40 +99,58 @@ func (c *Controller) restoreRecoveryTarget(ctx context.Context, job *RecoveryJob
 	return c.opts.ResourceManager.(model.DatabaseRecoveryManager).Evidence(ctx, job.Target.Name, operation)
 }
 
-// publishRecovery verifies the exact encrypted object read back from S3 before publishing a successful receipt.
-func (c *Controller) publishRecovery(ctx context.Context, job *RecoveryJob, d *recovery.Destination, bundle recovery.Bundle) error {
-	sealed, err := recovery.Seal(d.Key, bundle)
-	// Propagate failure before performing the next recovery side effect.
+// publishRecoveryFile encrypts, uploads (with multipart when large), and stream-verifies the remote object.
+func (c *Controller) publishRecoveryFile(ctx context.Context, job *RecoveryJob, d *recovery.Destination, meta recovery.BundleMeta, spoolPath string) error {
+	sealedFile, sealedPath, sealedCleanup, err := c.newBackupSpoolFile("sealed-s3-*.tmp")
 	if err != nil {
 		return err
 	}
+	defer sealedCleanup()
+
+	payloadFile, err := os.Open(spoolPath)
+	if err != nil {
+		sealedFile.Close()
+		return err
+	}
+	sealErr := recovery.SealStream(d.Key, meta, payloadFile, sealedFile)
+	payloadFile.Close()
+	if sealErr == nil {
+		sealErr = sealedFile.Sync()
+	}
+	closeErr := sealedFile.Close()
+	if sealErr != nil {
+		return sealErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	sealedDigest, sealedSize, err := fileSHA256(sealedPath)
+	if err != nil {
+		return err
+	}
+
 	// Propagate failure before performing the next recovery side effect.
 	if err = c.updateRecoveryPhase(job.ID, "s3-upload"); err != nil {
 		return err
 	}
 	// Propagate failure before performing the next recovery side effect.
-	if err = d.Objects.Put(ctx, job.ID, sealed); err != nil {
+	if err = putRecoveryFile(ctx, d, job.ID, sealedPath, sealedSize); err != nil {
 		return err
 	}
 	// Propagate failure before performing the next recovery side effect.
 	if err = c.updateRecoveryPhase(job.ID, "s3-readback"); err != nil {
 		return err
 	}
-	received, err := d.Objects.Get(ctx, job.ID)
+	restored, receivedDigest, err := openRecoveryStream(ctx, d, job.ID, io.Discard)
 	// Propagate failure before performing the next recovery side effect.
-	if err != nil {
-		return err
-	}
-	restored, err := recovery.Open(d.Key, received)
-	// Propagate failure before performing the next recovery side effect.
-	if err != nil || restored.ID != job.ID || restored.SHA256 != recovery.Digest(bundle.Data) || recovery.Digest(received) != recovery.Digest(sealed) {
+	if err != nil || restored.ID != job.ID || restored.SHA256 != meta.SHA256 || receivedDigest != sealedDigest {
 		return errors.New("S3 read-back verification failed")
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	retained := c.state.RecoveryJobs[job.ID]
 	retained.ObjectKey = job.ID
-	retained.Evidence = bundle.Evidence
+	retained.Evidence = meta.Evidence
 	c.state.RecoveryPoints[job.ID] = RemoteRecoveryPoint{Key: job.ID, Policy: job.Policy, Source: job.Source, Destination: job.Destination, DestinationFingerprint: job.DestinationFingerprint, CreatedAt: job.CreatedAt, Verified: true}
 	return c.store.Save(c.state)
 }
@@ -174,12 +196,7 @@ func (c *Controller) retainRecovery(ctx context.Context, job *RecoveryJob, d *re
 	if len(points) <= keep {
 		return nil
 	}
-	survivor, err := d.Objects.Get(ctx, points[0].Key)
-	// Propagate failure before performing the next recovery side effect.
-	if err != nil {
-		return err
-	}
-	checked, err := recovery.Open(d.Key, survivor)
+	checked, _, err := openRecoveryStream(ctx, d, points[0].Key, io.Discard)
 	// Propagate failure before performing the next recovery side effect.
 	if err != nil || checked.ID != points[0].Key {
 		return errors.New("retention survivor unavailable")
@@ -221,13 +238,14 @@ func (c *Controller) runUpgrade(ctx context.Context, job *RecoveryJob) error {
 	if err = c.fenceUpgrade(ctx, job, operations); err != nil {
 		return err
 	}
-	bundle, err := c.restoreUpgrade(ctx, job, operations)
+	meta, spoolPath, cleanup, err := c.restoreUpgradeFile(ctx, job, operations)
 	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return err
 	}
+	defer cleanup()
 	// Propagate failure before performing the next recovery side effect.
-	if err = c.publishRecovery(ctx, job, d, bundle); err != nil {
+	if err = c.publishRecoveryFile(ctx, job, d, meta, spoolPath); err != nil {
 		return err
 	}
 	c.mu.Lock()
@@ -287,47 +305,58 @@ func (c *Controller) fenceUpgrade(ctx context.Context, job *RecoveryJob, operati
 	return manager.Fence(ctx, job.Target.Name, true, operations.Target)
 }
 
-// restoreUpgrade stops the original writer before restoring and comparing an independent target.
-func (c *Controller) restoreUpgrade(ctx context.Context, job *RecoveryJob, operations upgradeOperations) (recovery.Bundle, error) {
-	bundle := recovery.Bundle{ID: job.ID, Source: job.Source, CreatedAt: job.CreatedAt, Spec: job.SourceSpec}
+// restoreUpgradeFile stops the original writer before restoring and comparing an independent target.
+func (c *Controller) restoreUpgradeFile(ctx context.Context, job *RecoveryJob, operations upgradeOperations) (recovery.BundleMeta, string, func(), error) {
+	meta := recovery.BundleMeta{ID: job.ID, Source: job.Source, CreatedAt: job.CreatedAt, Spec: job.SourceSpec}
 	manager := c.opts.ResourceManager.(model.DatabaseRecoveryManager)
 	evidence, err := manager.Evidence(ctx, job.Source, operations.Source)
 	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
-		return bundle, err
+		return meta, "", nil, err
 	}
-	bundle.Evidence = evidence
+	meta.Evidence = evidence
 	// Propagate failure before performing the next recovery side effect.
 	if err = c.updateRecoveryPhase(job.ID, "fenced-backup"); err != nil {
-		return bundle, err
+		return meta, "", nil, err
 	}
-	bundle.Data, err = c.opts.ResourceManager.(backupManager).Backup(ctx, job.Source, operations.Source)
+	spoolPath, sha, size, cleanup, err := c.backupResourceToFile(ctx, job.Source, operations.Source)
 	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
-		return bundle, err
+		return meta, "", nil, err
 	}
+	meta.SHA256 = sha
+	meta.Size = size
 	// Propagate failure before performing the next recovery side effect.
 	if err = c.opts.ResourceManager.Action(ctx, job.Source, "stop", operations.Source); err != nil {
-		return bundle, err
+		cleanup()
+		return meta, "", nil, err
 	}
 	// Propagate failure before performing the next recovery side effect.
 	if err = c.updateRecoveryPhase(job.ID, "upgrade-restore"); err != nil {
-		return bundle, err
+		cleanup()
+		return meta, "", nil, err
 	}
 	// Propagate failure before performing the next recovery side effect.
-	if err = c.opts.ResourceManager.(backupManager).Restore(ctx, job.Target.Name, bundle.Data, operations.Target); err != nil {
-		return bundle, err
+	if err = c.restoreResourceFromFile(ctx, job.Target.Name, spoolPath, size, operations.Target); err != nil {
+		cleanup()
+		return meta, "", nil, err
 	}
 	// Propagate failure before performing the next recovery side effect.
 	if err = c.updateRecoveryPhase(job.ID, "upgrade-verification"); err != nil {
-		return bundle, err
+		cleanup()
+		return meta, "", nil, err
 	}
 	target, err := manager.Evidence(ctx, job.Target.Name, operations.Target)
 	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
-		return bundle, err
+		cleanup()
+		return meta, "", nil, err
 	}
-	return bundle, recovery.Match(bundle.Evidence, target, time.Now().UnixMilli())
+	if err = recovery.Match(meta.Evidence, target, time.Now().UnixMilli()); err != nil {
+		cleanup()
+		return meta, "", nil, err
+	}
+	return meta, spoolPath, cleanup, nil
 }
 
 // importOffsite authenticates the complete portable bundle before exposing a new local restore identity.
@@ -337,31 +366,40 @@ func (c *Controller) importOffsite(r *http.Request, input recoveryInput) (any, e
 	if err != nil {
 		return nil, err
 	}
-	c.wg.Add(1)
-	defer c.wg.Done()
-	c.mu.Unlock()
-	data, err := d.Objects.Get(r.Context(), input.ObjectKey)
-	var bundle recovery.Bundle
-	// Propagate failure before performing the next recovery side effect.
-	if err == nil {
-		bundle, err = recovery.Open(d.Key, data)
-	}
-	c.mu.Lock()
-	// Propagate failure before performing the next recovery side effect.
-	if err != nil || bundle.ID != input.ObjectKey || bundle.Spec.Type != bundle.Evidence.Engine {
-		return nil, model.Err("RECOVERY_IMPORT", "Object authentication, identity or engine validation failed")
-	}
-	id := random()
-	encrypted, err := c.store.Encrypt(string(bundle.Data))
-	// Propagate failure before performing the next recovery side effect.
+	spoolFile, spoolPath, spoolCleanup, err := c.newBackupSpoolFile("import-s3-*.tmp")
 	if err != nil {
 		return nil, err
 	}
+	defer spoolCleanup()
+
+	c.wg.Add(1)
+	defer c.wg.Done()
+	c.mu.Unlock()
+	meta, _, err := openRecoveryStream(r.Context(), d, input.ObjectKey, spoolFile)
+	if err == nil {
+		err = spoolFile.Sync()
+	}
+	closeErr := spoolFile.Close()
+	if err == nil {
+		err = closeErr
+	}
+	c.mu.Lock()
 	// Propagate failure before performing the next recovery side effect.
-	if err = c.store.WriteBlob(id+".backup", []byte(encrypted)); err != nil {
+	if err != nil || meta.ID != input.ObjectKey || meta.Spec.Type != meta.Evidence.Engine {
+		return nil, model.Err("RECOVERY_IMPORT", "Object authentication, identity or engine validation failed")
+	}
+	id := random()
+	src, err := os.Open(spoolPath)
+	if err != nil {
 		return nil, err
 	}
-	record := BackupRecord{ID: id, Name: bundle.Source, Type: bundle.Spec.Type, CreatedAt: bundle.CreatedAt, Size: len(bundle.Data), Spec: &bundle.Spec, Evidence: &bundle.Evidence}
+	written, encErr := c.store.EncryptStreamToBlob(id+".backup", src)
+	src.Close()
+	// Propagate failure before performing the next recovery side effect.
+	if encErr != nil || written != meta.Size {
+		return nil, model.Err("RECOVERY_IMPORT", "Imported backup could not be persisted")
+	}
+	record := BackupRecord{ID: id, Name: meta.Source, Type: meta.Spec.Type, CreatedAt: meta.CreatedAt, Size: meta.Size, Spec: &meta.Spec, Evidence: &meta.Evidence}
 	c.state.Backups[id] = record
 	c.state.Generation++
 	return record, nil

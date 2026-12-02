@@ -13,6 +13,8 @@ func (c *Controller) supportsServiceCrons() bool {
 }
 
 func (c *Controller) reconcileServiceCrons(spec model.Project, dc model.DeployContext, owner, revision string, secretRefs map[string]SecretRef) error {
+	spec = functionCronSpec(spec)
+	secretRefs = functionCronSecretRefs(spec, secretRefs)
 	if err := c.reconcileServiceWorkflowCrons(spec, owner, revision, secretRefs); err != nil {
 		return fmt.Errorf("%w: %w", model.Err("CRON_RECONCILE", "Could not apply service workflow cron changes"), err)
 	}

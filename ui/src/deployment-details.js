@@ -2,7 +2,8 @@ import {StatusBadge,OperationList} from './components.js';
 import {element,routeLink,Panel,Facts,LinkList,CommandCard,InventoryTable,JsonDetails} from './primitives.js';
 import {appPath} from './navigation.js';
 import {formatBytes,formatCpu,formatPercent,hashBadge,imageNode,parseByteSize,parseCpuCores,UsageBar} from './format.js';
-import {renderMemoryDeployment,renderCronDeployment,renderServiceCronPanel} from './workloads.js';
+import {renderMemoryDeployment,renderCronDeployment,renderServiceCronPanel,renderWorkflowAppDeployment,renderFunctionDeployment} from './workloads.js';
+import {buildPodResourcesPanel} from './workload-forms.js';
 
 function allocationSummary(spec){
  const parts=[];
@@ -89,6 +90,8 @@ export function renderDeploymentDetails(page,data){
  if(view==='logs')return;
  if(view==='overview'&&spec.kind==='memory'){renderMemoryDeployment(page,data);return;}
  if(view==='overview'&&spec.kind==='cron'){renderCronDeployment(page,data);return;}
+ if(view==='overview'&&spec.kind==='workflow'){renderWorkflowAppDeployment(page,data);return;}
+ if(view==='overview'&&spec.kind==='function'){renderFunctionDeployment(page,data);return;}
  if(view==='resources'){
   const resources=Panel('Connected resources','Databases and caches used by this application.');
   resources.content.append(LinkList(Object.entries(data.resourceRefs||{}).map(([name,resource])=>({label:`${name} · ${resource}`,path:'/resources/'+encodeURIComponent(resource)+'?app='+encodeURIComponent(data.name)})),'This app has no connected databases or caches.'));page.detailBody.append(resources.node);return;
@@ -102,7 +105,7 @@ export function renderDeploymentDetails(page,data){
   const sleeping=data.runtimeStatus?.idleSleeping;
   badge.update(sleeping?'sleeping':data.status,data.status==='running'&&!sleeping?'active':'default');
   const quickLinks=element('div','detail-quick-links');
-  quickLinks.append(routeLink('View metrics →',appPath(data.name,'metrics')),routeLink('View logs →',appPath(data.name,'logs')),routeLink('Settings →',appPath(data.name,'settings')));
+  quickLinks.append(routeLink('View metrics →',appPath(data.name,'metrics')),routeLink('View logs →',appPath(data.name,'logs')),routeLink('Edit pod resources →',appPath(data.name,'settings')));
   controls.append(badge.node);
   if(data.swarmId&&data.swarmId!=='default')controls.append(element('span','workload-type','Swarm · '+data.swarmId));
   controls.append(quickLinks);page.detailBody.append(controls);
@@ -142,6 +145,8 @@ export function renderDeploymentDetails(page,data){
   if(cronPanel)page.detailBody.append(cronPanel);
   return;
  }
+ const podResPanel=buildPodResourcesPanel(page.proposalContext(),data);
+ if(podResPanel)page.detailBody.append(podResPanel);
  const endpoints=Panel('Endpoints','Named listeners, public addresses and upstream transports.');
  const listeners=Object.entries(spec.endpoints||{}).map(([name,value])=>({name,...value}));
  if(!listeners.length&&spec.endpoint)listeners.push({name:'primary',...spec.endpoint});

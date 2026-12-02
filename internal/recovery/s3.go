@@ -45,8 +45,9 @@ type S3 struct {
 func NewS3(endpoint, region, bucket, prefix, access, secret string) *S3 {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
-	// Keep asynchronous work bound to the controller lifetime.
-	client := s3.New(s3.Options{Region: region, BaseEndpoint: aws.String(endpoint), UsePathStyle: true, Credentials: credentials.NewStaticCredentialsProvider(access, secret, ""), RetryMaxAttempts: 1, HTTPClient: &http.Client{Transport: transport, Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}})
+	transport.ResponseHeaderTimeout = 2 * time.Minute
+	// Keep asynchronous work bound to the caller context rather than a short total body timeout.
+	client := s3.New(s3.Options{Region: region, BaseEndpoint: aws.String(endpoint), UsePathStyle: true, Credentials: credentials.NewStaticCredentialsProvider(access, secret, ""), RetryMaxAttempts: 1, HTTPClient: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}})
 	return &S3{Client: client, Bucket: bucket, Prefix: strings.Trim(prefix, "/") + "/"}
 }
 

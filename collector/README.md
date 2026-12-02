@@ -32,7 +32,7 @@ Output: `dist/hostlier-collector-linux-arm64` or `dist/hostlier-collector-linux-
 
 ## Package automatic installation assets
 
-Run `./package-image.sh` to build both Linux architectures and write the deterministic OCI layout to `dist/collector-image/`. It uses the pinned upstream public CA bundle. From the Hostlier module directory, `make release` packages each controller executable alongside these assets in `dist/releases/hostlier-controller-linux-{arm64,amd64}.tar.gz`.
+Run `./package-image.sh` to build both Linux architectures into `dist/collector-image/`, or pass `amd64` / `arm64` to build a single-architecture OCI layout (`dist/collector-image-linux-{amd64,arm64}/`). It uses the pinned upstream public CA bundle. From the Hostlier module directory, `make release` packages each controller executable alongside only its matching architecture's collector image in `dist/releases/hostlier-controller-linux-{arm64,amd64}.tar.gz`.
 
 `hostlier init` installs these assets and the controller serves authenticated image pulls. Its runtime automatically maintains one shared collector per Docker host or Linux k3s node. This delivery path does not require publishing an image registry or preloading node caches. See [automatic installation](../docs/telemetry-collectors.md).
 

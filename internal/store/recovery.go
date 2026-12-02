@@ -34,6 +34,22 @@ func VerifyExport(input string) error {
 	return err
 }
 
+// InspectExport validates a metadata backup and returns its verified manifest without extracting it.
+func InspectExport(input string) (BundleManifest, error) {
+	files, err := readBundle(input)
+	if err != nil {
+		return BundleManifest{}, err
+	}
+	var origin model.RecoveryOrigin
+	_ = json.Unmarshal(files["recovery-origin.json"], &origin)
+	manifest := BundleManifest{StateDirectory: origin.StateDirectory, Version: 1, Files: map[string]string{}}
+	for name, data := range files {
+		sum := sha256.Sum256(data)
+		manifest.Files[name] = hex.EncodeToString(sum[:])
+	}
+	return manifest, nil
+}
+
 // exportWithConfiguration keeps system roots explicit for isolated recovery verification.
 func exportWithConfiguration(dir, output, config, settingsRoot, caddyRoot string) error {
 	// Stable absolute operational paths preserve all runtime and engine ownership hashes.
@@ -417,5 +433,5 @@ func transientRecoveryDirectory(dir, path string) bool {
 	if filepath.Dir(path) == dir && strings.HasPrefix(filepath.Base(path), ".workflow-image-") {
 		return true
 	}
-	return path == filepath.Join(dir, "recovery-config") || path == filepath.Join(dir, "observations") || path == filepath.Join(dir, "collector-image") || path == filepath.Join(dir, "package-uploads") || path == filepath.Join(dir, "migration-data")
+	return path == filepath.Join(dir, "recovery-config") || path == filepath.Join(dir, "observations") || path == filepath.Join(dir, "collector-image") || path == filepath.Join(dir, "package-uploads") || path == filepath.Join(dir, "migration-data") || path == filepath.Join(dir, ".tmp-backups")
 }

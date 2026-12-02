@@ -10,16 +10,21 @@ import (
 // BackupPolicy is finite, independently approved recurring authority for one pinned source and destination.
 type BackupPolicy struct {
 	FleetScheduled         bool               `json:"fleetScheduled,omitempty"`
+	LocalOnly              bool               `json:"localOnly,omitempty"`
+	TargetKind             string             `json:"targetKind,omitempty"`
 	Name                   string             `json:"name"`
 	Resource               string             `json:"resource"`
-	Destination            string             `json:"destination"`
-	DestinationFingerprint string             `json:"destinationFingerprint"`
+	Destination            string             `json:"destination,omitempty"`
+	DestinationFingerprint string             `json:"destinationFingerprint,omitempty"`
 	EverySeconds           int64              `json:"everySeconds"`
 	Retain                 int                `json:"retain"`
 	Spec                   model.ResourceSpec `json:"spec"`
 	KeyFingerprint         string             `json:"keyFingerprint,omitempty"`
 	Enabled                bool               `json:"enabled"`
 	NextRun                int64              `json:"nextRun"`
+	OwnerApplication       string             `json:"ownerApplication,omitempty"`
+	OwnerDependency        string             `json:"ownerDependency,omitempty"`
+	SwarmID                string             `json:"swarmId,omitempty"`
 }
 
 // RecoveryJob is a durable phase record; interrupted mutations are never automatically replayed.
@@ -32,13 +37,16 @@ type RecoveryJob struct {
 	Source                 string                 `json:"source"`
 	SourceSpec             model.ResourceSpec     `json:"sourceSpec"`
 	Target                 model.ResourceSpec     `json:"target"`
-	Destination            string                 `json:"destination"`
-	DestinationFingerprint string                 `json:"destinationFingerprint"`
+	Destination            string                 `json:"destination,omitempty"`
+	DestinationFingerprint string                 `json:"destinationFingerprint,omitempty"`
 	Policy                 string                 `json:"policy,omitempty"`
 	ObjectKey              string                 `json:"objectKey,omitempty"`
 	Evidence               model.DatabaseEvidence `json:"evidence,omitempty"`
 	CreatedAt              int64                  `json:"createdAt"`
 	Error                  string                 `json:"error,omitempty"`
+	OwnerApplication       string                 `json:"ownerApplication,omitempty"`
+	OwnerDependency        string                 `json:"ownerDependency,omitempty"`
+	SwarmID                string                 `json:"swarmId,omitempty"`
 }
 
 // RemoteRecoveryPoint records only successfully restored and read-back-verified offsite objects.
@@ -69,6 +77,9 @@ func (c *Controller) initializeRecovery() {
 	// Advance only after the required recovery invariant holds.
 	if c.state.RecoveryPoints == nil {
 		c.state.RecoveryPoints = map[string]RemoteRecoveryPoint{}
+	}
+	if c.state.VolumeBackups == nil {
+		c.state.VolumeBackups = map[string]VolumeBackupRecord{}
 	}
 	// Inspect each retained item before advancing recovery state.
 	for _, job := range c.state.RecoveryJobs {
@@ -168,8 +179,36 @@ func (c *Controller) scheduleBackups() {
 // backupPolicyLive rechecks key revocation, resource identity and configured storage authority on each scheduled run.
 func (c *Controller) backupPolicyLive(p *BackupPolicy) bool {
 	// Propagate failure before performing the next recovery side effect.
-	if _, err := c.recoveryDestination(p.Destination, p.DestinationFingerprint); err != nil {
-		return false
+	if !p.LocalOnly {
+		if _, err := c.recoveryDestination(p.Destination, p.DestinationFingerprint); err != nil {
+			return false
+		}
+	}
+	if p.TargetKind == "controller" {
+		if p.KeyFingerprint != "" {
+			if c.state.Human == nil {
+				return false
+			}
+			key, ok := c.state.Human.Keys[p.KeyFingerprint]
+			if !ok || key.Revoked {
+				return false
+			}
+		}
+		return true
+	}
+	if p.TargetKind == "volume" {
+		app := c.state.Applications[p.OwnerApplication]
+		if app == nil || app.Status == "deleted" {
+			return false
+		}
+		_, hasVol := app.Spec.Volumes[p.OwnerDependency]
+		return hasVol
+	}
+	if p.OwnerApplication != "" {
+		app := c.state.Applications[p.OwnerApplication]
+		if app == nil || app.Status == "deleted" {
+			return false
+		}
 	}
 	source := c.state.Resources[p.Resource]
 	// Advance only after the required recovery invariant holds.
@@ -220,9 +259,16 @@ func (c *Controller) startRecoveryJob(job *RecoveryJob) {
 		// Propagate failure before performing the next recovery side effect.
 		if err == nil {
 			// Advance only after the required recovery invariant holds.
-			if copy.Kind == "upgrade" {
+			switch copy.Kind {
+			case "upgrade":
 				err = c.runUpgrade(ctx, &copy)
-			} else {
+			case "local-backup":
+				err = c.runLocalScheduledBackup(ctx, &copy)
+			case "controller-backup":
+				err = c.runControllerOffsiteBackup(ctx, &copy)
+			case "volume-backup":
+				err = c.runVolumeBackupJob(ctx, &copy)
+			default:
 				err = c.runOffsiteBackup(ctx, &copy)
 			}
 		}

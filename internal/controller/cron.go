@@ -7,13 +7,13 @@ import (
 	"hostlier/internal/model"
 )
 
-// checkCronDeploymentKind prevents an ordinary app from taking over a registered schedule by name.
+// checkCronDeploymentKind prevents one workload kind from silently taking over another by name.
 func (c *Controller) checkCronDeploymentKind(spec model.Project) error {
-	if app := c.state.Applications[spec.Name]; app != nil && (spec.Kind == model.CronKind) != (app.Spec.Kind == model.CronKind) {
+	if app := c.state.Applications[spec.Name]; app != nil && app.Status != "deleted" && spec.Kind != app.Spec.Kind {
 		return model.Err("APP_KIND", "This name belongs to a different workload kind")
 	}
 	for _, op := range c.state.Operations {
-		if op.Kind == "deploy" && op.Name == spec.Name && op.Status == "interrupted" && (spec.Kind == model.CronKind) != (op.Spec.Kind == model.CronKind) {
+		if op.Kind == "deploy" && op.Name == spec.Name && op.Status == "interrupted" && spec.Kind != op.Spec.Kind {
 			return model.Err("APP_BUSY", "Resolve the interrupted deployment before changing the workload kind")
 		}
 	}

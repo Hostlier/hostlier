@@ -223,6 +223,9 @@ func (c *Controller) dispatch(r *http.Request, local bool) (any, error) {
 	if r.URL.Path == "/v1/fleet/master" && local && actor == "local" {
 		return c.localMaster(r)
 	}
+	if r.URL.Path == "/v1/controller/backup" && r.Method == "POST" && local && actor == "local" {
+		return c.localControllerBackup(r)
+	}
 	return c.routeAPI(r, p, actor)
 }
 
@@ -281,7 +284,7 @@ func (c *Controller) routeAPIAction(r *http.Request, p []string, actor string) (
 	if p[1] == "hosts" {
 		return c.apiHosts(r, p, actor)
 	}
-	handlers := map[string]func(*http.Request, []string, string) (any, error){"workflow-runs": c.apiWorkflowRuns, "tunnels": c.apiTunnels, "fused": c.apiFused, "access": c.apiAccess, "packages": c.apiPackages, "package-uploads": c.apiPackageUploads, "backup-ticks": c.apiRecovery, "recovery-review": c.apiRecovery, "backup-destinations": c.apiRecovery, "backup-policies": c.apiRecovery, "recovery-jobs": c.apiRecovery, "upgrades": c.apiRecovery, "backup-imports": c.apiRecovery, "human": c.apiHuman, "approvals": c.apiApprovals, "planning": c.apiPlanning, "provisioning": c.apiProvisioning, "workflows": c.apiWorkflows, "artifacts": c.apiArtifacts, "pairing": c.apiPairing, "clients": c.apiClients, "secrets": c.apiSecrets, "backups": c.apiBackups, "resource-plans": c.apiResourcePlans, "resources": c.apiResources, "plans": c.apiPlans, "apps": c.apiApps, "status": c.apiStatus, "operations": c.apiOperations, "doctor": c.apiDoctor, "logs": c.apiLogs, "domains": c.apiDomains}
+	handlers := map[string]func(*http.Request, []string, string) (any, error){"functions": c.apiFunctions, "workflow-runs": c.apiWorkflowRuns, "tunnels": c.apiTunnels, "fused": c.apiFused, "access": c.apiAccess, "packages": c.apiPackages, "package-uploads": c.apiPackageUploads, "backup-ticks": c.apiRecovery, "recovery-review": c.apiRecovery, "backup-destinations": c.apiRecovery, "backup-policies": c.apiRecovery, "recovery-jobs": c.apiRecovery, "upgrades": c.apiRecovery, "backup-imports": c.apiRecovery, "human": c.apiHuman, "approvals": c.apiApprovals, "planning": c.apiPlanning, "provisioning": c.apiProvisioning, "workflows": c.apiWorkflows, "artifacts": c.apiArtifacts, "pairing": c.apiPairing, "clients": c.apiClients, "secrets": c.apiSecrets, "backups": c.apiBackups, "resource-plans": c.apiResourcePlans, "resources": c.apiResources, "plans": c.apiPlans, "apps": c.apiApps, "status": c.apiStatus, "operations": c.apiOperations, "doctor": c.apiDoctor, "logs": c.apiLogs, "domains": c.apiDomains}
 	// Dispatch only recognized API resource names.
 	if handler := handlers[p[1]]; handler != nil {
 		return handler(r, p, actor)
@@ -369,8 +372,8 @@ func errorStatus(code string) int {
 	status := 400
 	// Map safe public errors to stable HTTP semantics.
 	switch code {
-	// Exporters must retry transient diagnostic storage failures.
-	case "TELEMETRY_UNAVAILABLE", "HOST_UNAVAILABLE":
+	// Exporters and sleeping functions report transient runtime unavailability with 503.
+	case "TELEMETRY_UNAVAILABLE", "HOST_UNAVAILABLE", "FUNCTION_UNAVAILABLE":
 		status = 503
 	// Require authentication for unavailable bearer identities.
 	case "UNAUTHORIZED":

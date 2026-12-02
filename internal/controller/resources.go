@@ -25,6 +25,8 @@ type DependencyPlan struct {
 type ResourceRecord struct {
 	OwnerApplication string `json:"ownerApplication,omitempty"`
 	OwnerDependency  string `json:"ownerDependency,omitempty"`
+	SwarmID          string `json:"swarmId,omitempty"`
+	BackupIsolated   bool   `json:"backupIsolated,omitempty"`
 	model.Resource
 	Spec model.ResourceSpec `json:"spec"`
 }
@@ -125,8 +127,12 @@ func (c *Controller) makeResourcePlan(r *http.Request, actor string) (any, error
 	if err := decode(r, &body); err != nil {
 		return nil, err
 	}
+	return c.makeResourcePlanFromRequest(r.Context(), body, actor)
+}
+
+func (c *Controller) makeResourcePlanFromRequest(ctx context.Context, body resourcePlanRequest, actor string) (any, error) {
 	c.restorePlanImage(&body)
-	planned, err := c.prepareResource(r.Context(), body.Spec)
+	planned, err := c.prepareResource(ctx, body.Spec)
 	// Do not construct an approval plan from an invalid resource request.
 	if err != nil {
 		return nil, err
@@ -138,19 +144,31 @@ func (c *Controller) makeResourcePlan(r *http.Request, actor string) (any, error
 		if !exists {
 			return nil, model.Err("NOT_FOUND", "Backup not found")
 		}
+		if !c.actorCanAccessBackup(actor, backup) {
+			return nil, model.Err("SCOPE_DENIED", "Backup belongs to another service")
+		}
+		if backup.OwnerApplication != "" && body.OwnerApplication != "" && body.OwnerApplication != backup.OwnerApplication {
+			return nil, model.Err("BACKUP_OWNER", "Backup is exclusively owned by another service")
+		}
 		// Reject this path: Restore requires a separate resource of the same engine type.
 		if backup.Type != planned.Spec.Type || backup.Name == planned.Spec.Name {
 			return nil, model.Err("INVALID_RESTORE", "Restore requires a separate resource of the same engine type")
 		}
 		// Reject this path: Resource restoration unavailable.
-		if _, ok := c.opts.ResourceManager.(backupManager); !ok {
+		_, hasStream := c.opts.ResourceManager.(model.StreamingBackupManager)
+		_, hasLegacy := c.opts.ResourceManager.(backupManager)
+		if !hasStream && !hasLegacy {
 			return nil, model.Err("UNSUPPORTED_OPERATION", "Resource restoration unavailable")
 		}
 		// Reject this path: Restore target must be a new resource.
 		if c.state.Resources[planned.Spec.Name] != nil {
 			return nil, model.Err("RESOURCE_CONFLICT", "Restore target must be a new resource")
 		}
-		planned.Changes = map[string]any{"resource": planned.Changes, "restoreBackupId": backup.ID, "restoreFrom": backup.Name, "target": planned.Spec.Name}
+		changes := map[string]any{"resource": planned.Changes, "restoreBackupId": backup.ID, "restoreFrom": backup.Name, "target": planned.Spec.Name}
+		if backup.OwnerApplication != "" {
+			changes["ownerApplication"] = backup.OwnerApplication
+		}
+		planned.Changes = changes
 	}
 	plan := &Plan{RestoreBackupID: body.RestoreBackupID, ID: random(), Kind: "resource", ResourceSpec: &planned.Spec, Changes: planned.Changes, Actor: actor, ExpiresAt: c.opts.Now().Add(c.opts.PlanTTL).UnixMilli(), Generation: c.state.Generation}
 	plan.Fingerprint = config.Fingerprint(plan)
@@ -316,7 +334,7 @@ func (c *Controller) provisionResource(ctx context.Context, spec model.ResourceS
 	resource.Type = spec.Type
 	c.mu.Lock()
 	existing := c.state.Resources[spec.Name]
-	record := &ResourceRecord{Resource: resource, Spec: spec, OwnerApplication: existing.OwnerApplication, OwnerDependency: existing.OwnerDependency}
+	record := &ResourceRecord{Resource: resource, Spec: spec, OwnerApplication: existing.OwnerApplication, OwnerDependency: existing.OwnerDependency, SwarmID: existing.SwarmID, BackupIsolated: existing.BackupIsolated}
 	c.assignResourceOwner(record, spec.Name, id)
 	c.state.Resources[spec.Name] = record
 	err = c.store.Save(c.state)
@@ -460,6 +478,10 @@ func (c *Controller) prepareDependency(ctx context.Context, appName, key string,
 		if !availableDependency(existing, dep.Type) {
 			return DependencyPlan{}, model.Err("RESOURCE_NOT_FOUND", "Existing dependency unavailable")
 		}
+		// Service-owned databases in named swarms or restored from service-isolated backups cannot be attached by other services.
+		if existing.OwnerApplication != "" && existing.OwnerApplication != appName && (existing.BackupIsolated || (existing.SwarmID != "" && existing.SwarmID != model.DefaultSwarm)) {
+			return DependencyPlan{}, model.Err("RESOURCE_OWNER", "Database resource is exclusively owned by another service")
+		}
 		planned, err := c.prepareResource(ctx, existing.Spec)
 		// Existing resources need a fresh executable approval after package installation or upgrade.
 		if err != nil {
@@ -470,6 +492,9 @@ func (c *Controller) prepareDependency(ctx context.Context, appName, key string,
 		// Reject this path: Provisioned dependency identity is already owned; choose another dependency name or explicitly reference an existing instance.
 		if existing := c.state.Resources[name]; existing != nil && (existing.OwnerApplication != appName || existing.OwnerDependency != key) {
 			return DependencyPlan{}, model.Err("RESOURCE_CONFLICT", "Provisioned dependency identity is already owned; choose another dependency name or explicitly reference an existing instance")
+		}
+		if dep.Backup != nil && dep.Backup.Destination != "" && c.opts.RecoveryDestinations[dep.Backup.Destination] == nil {
+			return DependencyPlan{}, model.Err("RECOVERY_DESTINATION", "Configured auto-backup destination not found on controller")
 		}
 		planned, err := c.prepareResource(ctx, model.ResourceSpec{Name: name, Type: dep.Type, Storage: dep.Storage})
 		// Reject provisioning plans whose resource inputs or immutable images cannot be resolved.
@@ -526,24 +551,39 @@ func (c *Controller) resourceAction(r *http.Request, resource *ResourceRecord) (
 
 // assignResourceOwner preserves ownership across ordinary redeployments without silently transferring it.
 func (c *Controller) assignResourceOwner(record *ResourceRecord, name, id string) {
+	operation := c.state.Operations[id]
+	if operation == nil {
+		return
+	}
 	// Assign ownership only from an accepted application deployment.
-	if operation := c.state.Operations[id]; operation != nil && operation.Kind == "deploy" {
+	if operation.Kind == "deploy" {
 		// Resolve every approved dependency before allowing application runtime work.
 		for key, dep := range operation.Dependencies {
 			// Link ownership only to dependencies explicitly requested for provisioning.
 			if dep.Name == name && dep.Source == "provision" {
 				record.OwnerApplication = operation.Spec.Name
 				record.OwnerDependency = key
+				record.SwarmID = model.SwarmName(operation.SwarmID)
 			}
 		}
-
+		return
+	}
+	// Resources restored from a service-owned backup strictly inherit that service's exclusive ownership.
+	if operation.Kind == "resource" && operation.RestoreBackupID != "" {
+		if backup, ok := c.state.Backups[operation.RestoreBackupID]; ok && backup.OwnerApplication != "" {
+			record.OwnerApplication = backup.OwnerApplication
+			record.OwnerDependency = backup.OwnerDependency
+			record.SwarmID = backup.SwarmID
+			record.BackupIsolated = true
+		}
 	}
 }
 
 // resourcePlanRequest bounds the recognized JSON fields for this API action.
 type resourcePlanRequest struct {
-	Spec            model.ResourceSpec `json:"spec"`
-	RestoreBackupID string             `json:"restoreBackupId"`
+	Spec             model.ResourceSpec `json:"spec"`
+	RestoreBackupID  string             `json:"restoreBackupId"`
+	OwnerApplication string             `json:"ownerApplication,omitempty"`
 }
 
 // availableDependency rejects missing, deleted, failed or mismatched dependency instances.

@@ -1,9 +1,27 @@
 #!/bin/sh
-# Build both platforms, then atomically publish controller-served release assets.
+# Build one or both Linux collector architectures, then atomically publish controller-served OCI assets.
 set -eu
 cd "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
-./build.sh arm64
-./build.sh amd64
+arch=${1:-all}
+case "$arch" in
+  amd64)
+    ./build.sh amd64
+    target_dir="collector/dist/collector-image-linux-amd64"
+    ;;
+  arm64)
+    ./build.sh arm64
+    target_dir="collector/dist/collector-image-linux-arm64"
+    ;;
+  all)
+    ./build.sh arm64
+    ./build.sh amd64
+    target_dir="collector/dist/collector-image"
+    ;;
+  *)
+    printf '%s\n' 'Usage: package-image.sh [amd64|arm64|all]' >&2
+    exit 2
+    ;;
+esac
 trust_image='otel/opentelemetry-collector-contrib:0.164.0@sha256:340c9ca6a36617084c6661bdc4f0fe92b7cda5a805d61673ec8db375fddc522b'
 expected_ca='5961c0a3c65459931c023e0075c09733f09aea4ca439cb85bc4a08bb4f3f568b'
 ca_digest() {
@@ -32,19 +50,19 @@ export GOWORK=off
 staging=$(mktemp -d collector/dist/.collector-image.XXXXXX)
 cleanup() {
   # Restore the previous valid release if publication failed after moving it aside.
-  if [ -d "$staging/previous" ] && [ ! -e collector/dist/collector-image ]; then
-    mv "$staging/previous" collector/dist/collector-image
+  if [ -d "$staging/previous" ] && [ ! -e "$target_dir" ]; then
+    mv "$staging/previous" "$target_dir"
   fi
   rm -rf "$staging"
 }
 trap cleanup EXIT HUP INT TERM
 GOTOOLCHAIN=go1.27.3 go run ./collector/package-image.go \
-  --ca collector/dist/ca-certificates.crt --output "$staging/image"
-if [ -L collector/dist/collector-image ]; then
+  --arch "$arch" --ca collector/dist/ca-certificates.crt --output "$staging/image"
+if [ -L "$target_dir" ]; then
   printf '%s\n' 'Refusing to replace a symlinked release image directory' >&2
   exit 1
 fi
-if [ -e collector/dist/collector-image ]; then
-  mv collector/dist/collector-image "$staging/previous"
+if [ -e "$target_dir" ]; then
+  mv "$target_dir" "$staging/previous"
 fi
-mv "$staging/image" collector/dist/collector-image
+mv "$staging/image" "$target_dir"

@@ -80,7 +80,7 @@ func Select(command string) ([]Skill, error) {
 		return items, err
 	}
 	command = strings.TrimPrefix(command, "hostlier-")
-	aliases := map[string]string{"domain": "domains", "client": "clients"}
+	aliases := map[string]string{"domain": "domains", "client": "clients", "functions": "function"}
 	// Accept the same command aliases as the CLI.
 	if alias := aliases[command]; alias != "" {
 		command = alias

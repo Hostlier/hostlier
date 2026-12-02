@@ -82,6 +82,7 @@ func (s *session) runController() error {
 	if e != nil {
 		return e
 	}
+	runtimes.SetIdleAuthResolver(adapter, server.ResolveFunctionAuthSecret)
 	closeIdle, err := runtimes.StartIdleGateway(s.ctx, adapter)
 	// Never accept public traffic with an unrestorable idle route.
 	if err != nil {

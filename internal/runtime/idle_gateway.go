@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -18,26 +19,29 @@ import (
 const idleAddress = "127.0.0.1:7465"
 
 // The public edge owns TLS and route matching. Only opted-in application
-// traffic passes through this loopback listener. Host selects a retained
-// deployment, never a request-supplied backend address.
+// traffic passes through this loopback listener. Host and longest matching
+// path prefix select a retained deployment, never a request-supplied backend address.
 type idleGateway struct {
 	mu      sync.Mutex
 	runtime *Runtime
 	scale   func(context.Context, appRecord, bool) (string, error)
 	ctx     context.Context
-	routes  map[string]*idleRoute
+	routes  map[string][]*idleRoute
 	server  *http.Server
 	workers sync.WaitGroup
 }
 
-// Each route tracks in-flight requests and the completion time of the last one.
+// Each route tracks in-flight requests, path prefix, gateway auth and idle timing.
 type idleRoute struct {
-	name, host, operation, upstream string
-	after                           time.Duration
-	last                            time.Time
-	active                          int
-	sleeping, stopped               bool
-	wake                            *idleWake
+	name, host, path, operation, upstream string
+	stripPrefix                           bool
+	auth                                  *model.FunctionAuth
+	authSecret                            string
+	after                                 time.Duration
+	last                                  time.Time
+	active                                int
+	sleeping, stopped                     bool
+	wake                                  *idleWake
 }
 
 // All cold requests for one deployment wait on the same completion signal.
@@ -64,7 +68,7 @@ func StartIdleGateway(ctx context.Context, adapter model.Runtime) (func(), error
 		return nil, errors.New("runtime does not support idle scaling")
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	g := &idleGateway{runtime: r, scale: scale, ctx: ctx, routes: map[string]*idleRoute{}}
+	g := &idleGateway{runtime: r, scale: scale, ctx: ctx, routes: map[string][]*idleRoute{}}
 	r.mu.Lock()
 	r.idle = g
 	s, err := r.read()
@@ -110,11 +114,11 @@ func (r *Runtime) syncIdleRoutes(s state) error {
 	return g.publish(s)
 }
 
-// publish retains request counters across unrelated deployments.
+// publish retains request counters across unrelated deployments and sorts prefixes longest-first.
 func (g *idleGateway) publish(s state) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	next := map[string]*idleRoute{}
+	next := map[string][]*idleRoute{}
 	// Rebuild from the same candidate set supplied to the public edge.
 	for _, a := range s.Apps {
 		// Manual stops and deletions withdraw demand-based activation.
@@ -126,21 +130,47 @@ func (g *idleGateway) publish(s state) error {
 		if err != nil {
 			return err
 		}
-		next[host] = entry
+		next[host] = append(next[host], entry)
+	}
+	// Sort routes per hostname by descending path length so specific prefixes win over root.
+	for host := range next {
+		sortIdleRoutes(next[host])
 	}
 	// Bind before enabling the first idle route in Nginx or Caddy.
-	if g.server == nil && len(next) != 0 {
-		listener, err := net.Listen("tcp", idleAddress)
-		// An occupied port cannot be adopted as a trusted workload gateway.
-		if err != nil {
-			return err
-		}
-		g.server = &http.Server{Handler: g, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
-		go g.server.Serve(listener)
-		g.workers.Add(1)
-		go g.monitor()
+	if err := g.ensureListenerLocked(len(next)); err != nil {
+		return err
 	}
 	g.routes = next
+	return nil
+}
+
+// sortIdleRoutes orders path prefixes longest-first with deterministic tie-breaking.
+func sortIdleRoutes(entries []*idleRoute) {
+	// Longer segment prefixes must always precede shorter ancestors and root "/".
+	sort.Slice(entries, func(i, j int) bool {
+		// Distinguish non-root paths from root "/" even when lengths match.
+		if len(entries[i].path) != len(entries[j].path) {
+			return len(entries[i].path) > len(entries[j].path)
+		}
+		return entries[i].path > entries[j].path
+	})
+}
+
+// ensureListenerLocked opens the loopback gateway listener once when idle routes exist.
+func (g *idleGateway) ensureListenerLocked(count int) error {
+	// Skip binding when already listening or when no idle routes are active.
+	if g.server != nil || count == 0 {
+		return nil
+	}
+	listener, err := net.Listen("tcp", idleAddress)
+	// An occupied port cannot be adopted as a trusted workload gateway.
+	if err != nil {
+		return err
+	}
+	g.server = &http.Server{Handler: g, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
+	go g.server.Serve(listener)
+	g.workers.Add(1)
+	go g.monitor()
 	return nil
 }
 
@@ -148,7 +178,7 @@ func (g *idleGateway) publish(s state) error {
 // remain eligible for reconciliation until their capacity is confirmed.
 func (g *idleGateway) route(a appRecord) (string, *idleRoute, error) {
 	address, err := config.ParseRoute(a.Spec.Route, nil, "")
-	// Route matching uses the canonical public hostname.
+	// Route matching uses the canonical public hostname and normalized path prefix.
 	if err != nil {
 		return "", nil, err
 	}
@@ -157,17 +187,70 @@ func (g *idleGateway) route(a appRecord) (string, *idleRoute, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	entry := g.routes[address.Hostname]
+	entry := g.findExactRouteLocked(address.Hostname, address.Path)
 	// Keep counters on edge reload, but isolate distinct deployment revisions.
 	if entry == nil || entry.operation != a.OperationID || entry.name != a.Name {
-		entry = &idleRoute{name: a.Name, host: address.Hostname, operation: a.OperationID, after: after, last: time.Now()}
+		entry = &idleRoute{name: a.Name, host: address.Hostname, path: address.Path, operation: a.OperationID, after: after, last: time.Now()}
 	}
+	g.applyRouteConfig(entry, a)
+	return address.Hostname, entry, nil
+}
+
+// applyRouteConfig refreshes mutable upstream, stripPrefix and auth settings on an idleRoute.
+func (g *idleGateway) applyRouteConfig(entry *idleRoute, a appRecord) {
 	entry.upstream, entry.sleeping = a.Upstream, a.IdleSleeping
+	entry.stripPrefix = a.Spec.Proxy != nil && a.Spec.Proxy.StripPrefix && entry.path != "/"
+	entry.auth = nil
+	entry.authSecret = ""
+	// Copy optional gateway auth policy and attach any cached in-memory secret.
+	if a.Spec.Auth != nil {
+		authCopy := *a.Spec.Auth
+		entry.auth = &authCopy
+		// Populate the cached secret from the runtime's in-memory store when available.
+		if g.runtime != nil && model.FunctionAuthEnabled(a.Spec) {
+			entry.authSecret = g.runtime.idleAuthSecret(a.Name)
+		}
+	}
 	// A manual start clears the prior stop confirmation.
 	if !entry.sleeping {
 		entry.stopped = false
 	}
-	return address.Hostname, entry, nil
+}
+
+// findExactRouteLocked locates an existing route entry matching both hostname and path prefix.
+func (g *idleGateway) findExactRouteLocked(host, routePath string) *idleRoute {
+	// Scan the bounded list of routes registered under this hostname.
+	for _, entry := range g.routes[host] {
+		// Exact host+path match preserves active counters across unrelated publishes.
+		if entry.path == routePath {
+			return entry
+		}
+	}
+	return nil
+}
+
+// matchRouteLocked selects the longest segment-prefix route for (host, reqPath).
+func (g *idleGateway) matchRouteLocked(host, reqPath string) *idleRoute {
+	// Candidate routes are kept sorted longest-prefix-first by publish.
+	for _, entry := range g.routes[host] {
+		// Return the first exact segment-boundary prefix match.
+		if matchIdlePath(reqPath, entry.path) {
+			return entry
+		}
+	}
+	return nil
+}
+
+// routeActiveLocked reports whether entry is still installed in the live route table.
+func (g *idleGateway) routeActiveLocked(entry *idleRoute) bool {
+	// Verify pointer identity so a replaced revision cannot accept predecessor traffic.
+	for _, candidate := range g.routes[entry.host] {
+		// Pointer match guarantees exact route identity.
+		if candidate == entry {
+			return true
+		}
+	}
+	return false
 }
 
 // Restore the live route table when an edge publication fails before activation.
@@ -188,45 +271,102 @@ func (r *Runtime) checkIdlePublication(err error) error {
 	return errors.Join(err, readErr)
 }
 
-// ServeHTTP holds the original request open across readiness and streaming.
+// ServeHTTP enforces optional gateway auth before waking, then holds the request open across readiness.
 func (g *idleGateway) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	host := req.Host
-	// The port is not part of the configured route identity.
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
+	host := canonicalRequestHost(req.Host)
+	reqPath := req.URL.Path
+	// Verify gateway auth BEFORE waking a sleeping container so unauthorized traffic never wakes capacity.
+	if !g.authorizeRequest(w, req, host, reqPath) {
+		return
 	}
-	host = strings.ToLower(host)
-	entry, wake, status := g.admit(host)
-	// Unknown hosts and excess cold requests are rejected before touching the runtime.
+	entry, wake, status := g.admit(host, reqPath)
+	// Unknown routes and excess cold requests are rejected before touching the runtime.
 	if status != 0 {
 		http.Error(w, http.StatusText(status), status)
 		return
 	}
 	// Count requests through response completion, including upgraded connections.
-	defer func() {
-		g.mu.Lock()
-		entry.active--
-		entry.last = time.Now()
-		g.mu.Unlock()
-	}()
+	defer g.release(entry)
 	// No byte of the original body has been sent when waking fails.
 	if err := wake.wait(req.Context()); err != nil {
 		http.Error(w, "Service could not wake", http.StatusServiceUnavailable)
 		return
 	}
-	g.mu.Lock()
-	upstream := entry.upstream
-	valid := g.routes[host] == entry
-	g.mu.Unlock()
+	upstream, routePath, stripPrefix, valid := g.snapshotUpstream(entry)
 	// A replaced revision must not receive traffic from its predecessor's queue.
 	if !valid {
 		http.Error(w, "Service route changed", http.StatusServiceUnavailable)
 		return
 	}
-	// Choose the backend from the retained route, preserving the external host and request URI.
+	proxyIdleRequest(w, req, upstream, routePath, stripPrefix)
+}
+
+// canonicalRequestHost normalizes the incoming Host header by stripping any port and lowercasing.
+func canonicalRequestHost(raw string) string {
+	host := raw
+	// The port is not part of the configured route identity.
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.ToLower(host)
+}
+
+// authorizeRequest looks up the target route without waking it and verifies any configured gateway auth.
+func (g *idleGateway) authorizeRequest(w http.ResponseWriter, req *http.Request, host, reqPath string) bool {
+	g.mu.Lock()
+	entry := g.matchRouteLocked(host, reqPath)
+	// Reject unknown routes or closing runtimes before inspecting auth headers.
+	if entry == nil || g.ctx.Err() != nil {
+		g.mu.Unlock()
+		http.Error(w, http.StatusText(http.StatusNotFound), http.StatusNotFound)
+		return false
+	}
+	auth := entry.auth
+	secret := entry.authSecret
+	name := entry.name
+	g.mu.Unlock()
+	// Ordinary sleepAfter apps and public functions need no gateway credential check.
+	if auth == nil || auth.Mode == "" || auth.Mode == "public" {
+		return true
+	}
+	// Lazily resolve the pinned secret after a daemon restart if not yet cached.
+	if secret == "" && g.runtime != nil {
+		secret = g.runtime.idleAuthSecret(name)
+		// Cache the resolved secret on the active route entry.
+		if secret != "" {
+			g.mu.Lock()
+			entry.authSecret = secret
+			g.mu.Unlock()
+		}
+	}
+	return verifyIdleAuth(w, req, *auth, secret)
+}
+
+// release decrements the active request counter and refreshes the idle deadline.
+func (g *idleGateway) release(entry *idleRoute) {
+	g.mu.Lock()
+	entry.active--
+	entry.last = time.Now()
+	g.mu.Unlock()
+}
+
+// snapshotUpstream reads the active upstream details and verifies the route was not replaced.
+func (g *idleGateway) snapshotUpstream(entry *idleRoute) (string, string, bool, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return entry.upstream, entry.path, entry.stripPrefix, g.routeActiveLocked(entry)
+}
+
+// proxyIdleRequest forwards an admitted request to the warm backend, applying optional prefix stripping.
+func proxyIdleRequest(w http.ResponseWriter, req *http.Request, upstream, routePath string, stripPrefix bool) {
+	// Choose the backend from the retained route, preserving the external host and forwarding metadata.
 	proxy := httputil.ReverseProxy{Rewrite: func(p *httputil.ProxyRequest) {
 		p.Out.URL.Scheme, p.Out.URL.Host = "http", upstream
 		p.Out.Host = p.In.Host
+		// Strip the matched function prefix only when explicitly requested by proxy.stripPrefix.
+		if stripPrefix {
+			stripRoutePrefix(p.Out.URL, routePath)
+		}
 		// Preserve the public edge's forwarding metadata.
 		for _, name := range []string{"X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host"} {
 			// Copy only forwarding fields actually supplied by the edge.
@@ -240,14 +380,19 @@ func (g *idleGateway) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 // Admit and count the request before inspecting idle state, so an in-flight
 // stream cannot race the idle deadline. Cold callers share one wake operation.
-func (g *idleGateway) admit(host string) (*idleRoute, *idleWake, int) {
+func (g *idleGateway) admit(host, reqPath string) (*idleRoute, *idleWake, int) {
 	g.mu.Lock()
-	entry := g.routes[host]
+	entry := g.matchRouteLocked(host, reqPath)
 	// A missing route or a closing runtime cannot initiate a start.
 	if entry == nil || g.ctx.Err() != nil {
 		g.mu.Unlock()
 		return nil, nil, http.StatusNotFound
 	}
+	return g.admitEntryLocked(entry)
+}
+
+// admitEntryLocked increments active count and starts a shared wake when sleeping. Caller holds g.mu.
+func (g *idleGateway) admitEntryLocked(entry *idleRoute) (*idleRoute, *idleWake, int) {
 	// Bound the number of held requests while the backend is unavailable.
 	if entry.sleeping && entry.active >= 128 {
 		g.mu.Unlock()
@@ -264,6 +409,51 @@ func (g *idleGateway) admit(host string) (*idleRoute, *idleWake, int) {
 	}
 	g.mu.Unlock()
 	return entry, wake, 0
+}
+
+// admitByName admits an authenticated controller invocation by application name, waking if asleep.
+func (g *idleGateway) admitByName(ctx context.Context, name string) (string, string, bool, func(), bool, error) {
+	g.mu.Lock()
+	entry := g.findRouteByNameLocked(name)
+	// Let callers fall back to direct lookup when no idle route exists for this name.
+	if entry == nil {
+		g.mu.Unlock()
+		return "", "", false, noopRelease, false, nil
+	}
+	entry, wake, status := g.admitEntryLocked(entry)
+	// Report overload or shutdown clearly.
+	if status != 0 {
+		return "", "", false, noopRelease, true, model.Err("FUNCTION_UNAVAILABLE", "Function is temporarily unavailable")
+	}
+	// Wait for cold start completion before exposing the backend address.
+	if err := wake.wait(ctx); err != nil {
+		g.release(entry)
+		return "", "", false, noopRelease, true, model.Err("FUNCTION_UNAVAILABLE", "Function could not wake")
+	}
+	upstream, routePath, strip, valid := g.snapshotUpstream(entry)
+	// Reject invocations whose route was superseded during wake.
+	if !valid {
+		g.release(entry)
+		return "", "", false, noopRelease, true, model.Err("FUNCTION_UNAVAILABLE", "Function route changed")
+	}
+	// Release active counter once the HTTP invocation completes.
+	release := func() { g.release(entry) }
+	return upstream, routePath, strip, release, true, nil
+}
+
+// findRouteByNameLocked locates an active idleRoute by application name. Caller holds g.mu.
+func (g *idleGateway) findRouteByNameLocked(name string) *idleRoute {
+	// Scan all host route lists for the named workload.
+	for _, list := range g.routes {
+		// Return the matching entry if present.
+		for _, entry := range list {
+			// Match on the exact owned application name.
+			if entry.name == name {
+				return entry
+			}
+		}
+	}
+	return nil
 }
 
 // Request cancellation releases that caller without cancelling a shared wake.
@@ -329,10 +519,13 @@ func (g *idleGateway) tick() {
 	g.mu.Lock()
 	var due []*idleRoute
 	// Collect due routes under the gateway lock, then release it before doing I/O.
-	for _, entry := range g.routes {
-		// Leave active streams and confirmed sleeping workloads alone.
-		if entry.active == 0 && !entry.stopped && time.Since(entry.last) >= entry.after {
-			due = append(due, entry)
+	for _, list := range g.routes {
+		// Inspect every path-mounted route registered under this hostname.
+		for _, entry := range list {
+			// Leave active streams and confirmed sleeping workloads alone.
+			if entry.active == 0 && !entry.stopped && time.Since(entry.last) >= entry.after {
+				due = append(due, entry)
+			}
 		}
 	}
 	g.mu.Unlock()
@@ -410,7 +603,7 @@ func (g *idleGateway) applyCapacity(ctx context.Context, s state, app appRecord,
 func (g *idleGateway) current(e *idleRoute, a appRecord) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.routes[e.host] == e && a.OperationID == e.operation && a.Status == "running" && a.Spec.SleepAfter != ""
+	return g.routeActiveLocked(e) && a.OperationID == e.operation && a.Status == "running" && a.Spec.SleepAfter != ""
 }
 
 // claimSleep rechecks activity immediately before closing admission to the warm backend.

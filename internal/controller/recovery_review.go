@@ -31,7 +31,11 @@ func (c *Controller) addRecoveryReview(request humanRequest, review map[string]a
 	}
 	// Advance only after the required recovery invariant holds.
 	if parts[1] == "backup-policies" {
-		review["restoreTest"] = "Each run provisions and purges a separate temporary database, verifies native recovery and reads back encrypted S3 data before retention. Neo4j backup requires offline maintenance."
+		if input.TargetKind == "controller" || input.Resource == controllerBackupResource {
+			review["controllerBackup"] = "Each run captures a live consistent SQLite WAL controller metadata snapshot without stopping hostlier.service, encrypts it with the independent S3 recovery key, and verifies read-back before retention."
+		} else {
+			review["restoreTest"] = "Each run provisions and purges a separate temporary database, verifies native recovery and reads back encrypted S3 data before retention. Neo4j backup requires offline maintenance."
+		}
 	}
 }
 

@@ -58,7 +58,7 @@ test('settings renders balanced 6-card grid, open domains/diagnostics panels, an
   });
   await flush();
 
-  assert.equal(document.querySelectorAll('.settings-destination').length, 6);
+  assert.equal(document.querySelectorAll('.settings-destination').length, 7);
   // Domains and Diagnostics panels are directly visible (not hidden in closed accordions).
   assert.ok(document.querySelector('.domain-add-form'));
   assert.match(document.getElementById('page-content').textContent, /existing\.example\.com/);

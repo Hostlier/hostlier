@@ -166,20 +166,53 @@ func (s *session) domains() error {
 		return model.Err("ARGUMENTS", "Domain required")
 	}
 	var result any
-	// Send domain additions through server-side normalization.
+	// Send one or more domain additions atomically through server-side normalization.
 	if s.sub == "add" {
-		e = s.request("POST", "/v1/domains", map[string]string{"domain": s.target}, &result)
+		domains, err := parseDomainArgs(s.parsed.args[2:])
+		if err != nil {
+			return err
+		}
+		if len(domains) == 1 {
+			e = s.request("POST", "/v1/domains", map[string]string{"domain": domains[0]}, &result)
+		} else {
+			e = s.request("POST", "/v1/domains", map[string]any{"domains": domains}, &result)
+		}
 		// Send removals through the exact domain deletion route.
 	} else if s.sub == "remove" {
+		if len(s.parsed.args) != 3 {
+			return model.Err("ARGUMENTS", "Usage: domains remove HOSTNAME")
+		}
 		e = s.request("DELETE", "/v1/domains/"+url.PathEscape(s.target), nil, &result)
 	} else {
-		return model.Err("ARGUMENTS", "Usage: domain list | add HOSTNAME | remove HOSTNAME")
+		return model.Err("ARGUMENTS", "Usage: domains list | add HOSTNAME [HOSTNAME...] | remove HOSTNAME")
 	}
 	// Do not print success when the domain update was rejected.
 	if e != nil {
 		return e
 	}
 	return s.print(result)
+}
+
+func parseDomainArgs(rawArgs []string) ([]string, error) {
+	var domains []string
+	seen := map[string]bool{}
+	for _, arg := range rawArgs {
+		for _, part := range strings.Split(arg, ",") {
+			d := strings.TrimSpace(part)
+			if d == "" {
+				return nil, model.Err("ARGUMENTS", "Empty domain in argument list")
+			}
+			key := strings.ToLower(d)
+			if !seen[key] {
+				seen[key] = true
+				domains = append(domains, d)
+			}
+		}
+	}
+	if len(domains) == 0 {
+		return nil, model.Err("ARGUMENTS", "Domain required")
+	}
+	return domains, nil
 }
 
 // secretValue selects explicit stdin, environment or hidden-prompt secret input.

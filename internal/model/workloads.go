@@ -2,10 +2,11 @@ package model
 
 import "sort"
 
-// Source selects immutable image content, a local container build, or an installed workflow package.
+// Source selects immutable image content, a local container build, a function runtime, or an installed workflow package.
 type Source struct {
 	Image     string           `json:"image,omitempty" yaml:"image,omitempty"`
 	Container *ContainerSource `json:"container,omitempty" yaml:"container,omitempty"`
+	Function  *FunctionSource  `json:"function,omitempty" yaml:"function,omitempty"`
 	Workflow  *CronWorkflow    `json:"workflow,omitempty" yaml:"workflow,omitempty"`
 }
 
@@ -79,6 +80,10 @@ func SecretBindings(p Project) map[string]string {
 		if file.Secret != "" {
 			out["files/"+name] = file.Secret
 		}
+	}
+	// Gateway auth secrets stay outside container environment names and participate in revision pinning.
+	if name := FunctionAuthSecretName(p.Auth); name != "" {
+		out[FunctionAuthSecretKey] = name
 	}
 	// Primary names remain compatible with retained v1 secret revisions.
 	for key, value := range p.Secrets {

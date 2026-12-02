@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"hostlier/internal/model"
@@ -17,7 +18,7 @@ import (
 
 // durableWorkflowCommand distinguishes standalone runs from existing deployment workflow recovery.
 func durableWorkflowCommand(sub string) bool {
-	return sub == "run" || sub == "runs" || sub == "status" || sub == "resume" || sub == "cancel" || sub == "history"
+	return sub == "run" || sub == "runs" || sub == "status" || sub == "resume" || sub == "cancel" || sub == "history" || sub == "signal" || sub == "reconcile-step"
 }
 
 // localWorkflow keeps history playback offline while preserving authenticated execution commands.
@@ -38,6 +39,14 @@ func (s *session) workflowRunCommand() error {
 	// Inventory does not require a run identity or mutation approval.
 	if s.sub == "runs" && len(s.parsed.args) == 2 {
 		return s.getPrint("/v1/workflow-runs")
+	}
+	// Signal delivers a JSON payload to one named external wait step.
+	if s.sub == "signal" {
+		return s.signalWorkflowRun()
+	}
+	// Reconcile-step records an explicit operator decision for an interrupted infra-op step.
+	if s.sub == "reconcile-step" {
+		return s.reconcileWorkflowStep()
 	}
 	// All remaining operations address one exact accepted execution.
 	if len(s.parsed.args) != 3 {
@@ -64,11 +73,76 @@ func (s *session) workflowRunCommand() error {
 	return s.print(receipt)
 }
 
+// signalWorkflowRun sends a bounded JSON signal payload to a waiting or active durable run.
+func (s *session) signalWorkflowRun() error {
+	// Require both the target run ID and the signal name as positional arguments.
+	if len(s.parsed.args) != 4 {
+		return model.Err("ARGUMENTS", "Use workflow signal RUN_ID SIGNAL_NAME [--file PAYLOAD.json]")
+	}
+	payload, err := s.workflowInput()
+	// Fail before asking for approval when the JSON signal payload is unreadable or invalid.
+	if err != nil {
+		return err
+	}
+	// Confirm explicit operator intent before waking or buffering a signal on a durable run.
+	if err := s.approve("Deliver this external signal to the workflow run? [y/N] "); err != nil {
+		return err
+	}
+	path := "/v1/workflow-runs/" + url.PathEscape(s.parsed.args[2]) + "/signal/" + url.PathEscape(s.parsed.args[3])
+	var receipt workflowrun.View
+	// Only print the updated run receipt when the controller acknowledges signal delivery.
+	if err := s.request("POST", path, payload, &receipt); err != nil {
+		return err
+	}
+	return s.print(receipt)
+}
+
+// reconcileWorkflowStep records an operator's explicit decision ("retry" or "complete") for a blocked infra-op step.
+func (s *session) reconcileWorkflowStep() error {
+	if len(s.parsed.args) != 4 || s.flags["decision"] == "" {
+		return model.Err("ARGUMENTS", "Use workflow reconcile-step RUN_ID STEP_ID --decision retry|complete [--file OUTPUT.json]")
+	}
+	req := workflowrun.ReconcileStepRequest{
+		StepID:   s.parsed.args[3],
+		Decision: s.flags["decision"],
+	}
+	if s.flags["file"] != "" {
+		out, err := s.workflowInput()
+		if err != nil {
+			return err
+		}
+		req.Output = out
+	}
+	if err := s.approve("Record this workflow step reconciliation decision and resume the run? [y/N] "); err != nil {
+		return err
+	}
+	path := "/v1/workflow-runs/" + url.PathEscape(s.parsed.args[2]) + "/reconcile"
+	var receipt workflowrun.View
+	if err := s.request("POST", path, req, &receipt); err != nil {
+		return err
+	}
+	return s.print(receipt)
+}
+
+func splitCSV(value string) []string {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	var out []string
+	for _, item := range strings.Split(value, ",") {
+		item = strings.TrimSpace(item)
+		if item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
 // startWorkflowRun resolves exact installed bytes and requires a caller-owned retry identity.
 func (s *session) startWorkflowRun() error {
 	// A caller-owned retry identity is mandatory for durable admission.
 	if len(s.parsed.args) != 3 || s.flags["request-id"] == "" {
-		return model.Err("ARGUMENTS", "Use workflow run PACKAGE --request-id ID [--file INPUT.json]")
+		return model.Err("ARGUMENTS", "Use workflow run PACKAGE --request-id ID [--file INPUT.json] [--infra-ops OPS] [--infra-apps APPS] [--infra-resources RES]")
 	}
 	input, err := s.workflowInput()
 	// Invalid input must fail before inventory lookup or approval.
@@ -76,6 +150,16 @@ func (s *session) startWorkflowRun() error {
 		return err
 	}
 	request := workflowrun.Start{RequestID: s.flags["request-id"], Package: s.target, Input: input, CPU: s.flags["cpu"], Memory: s.flags["memory"]}
+	if s.flags["infra-ops"] != "" || s.flags["infra-apps"] != "" || s.flags["infra-resources"] != "" {
+		request.Infra = &workflowrun.InfraScope{
+			Operations: splitCSV(s.flags["infra-ops"]),
+			Apps:       splitCSV(s.flags["infra-apps"]),
+			Resources:  splitCSV(s.flags["infra-resources"]),
+		}
+		if err := workflowrun.ValidateInfraScope(request.Infra); err != nil {
+			return model.Err("ARGUMENTS", err.Error())
+		}
+	}
 	request.Digest, err = s.workflowPackageDigest()
 	// Resolve approved installed bytes before asking to execute a new run.
 	if err != nil {
@@ -86,8 +170,12 @@ func (s *session) startWorkflowRun() error {
 	if err != nil {
 		return err
 	}
+	prompt := "Run this installed workflow in a private pod? [y/N] "
+	if request.Infra != nil {
+		prompt = "Run this installed workflow in a private pod with approved controller infrastructure access (" + strings.Join(request.Infra.Operations, ",") + ")? [y/N] "
+	}
 	// Present the private pod execution boundary before starting work.
-	if err := s.approve("Run this installed workflow in a private pod? [y/N] "); err != nil {
+	if err := s.approve(prompt); err != nil {
 		return err
 	}
 	var receipt workflowrun.View

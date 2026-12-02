@@ -339,6 +339,7 @@ func (d *dockerDeployment) activate() error {
 	}
 	d.result = model.Deployment{Endpoints: endpointURLs(d.spec), Name: d.spec.Name, URL: d.route.URL, RuntimeID: d.candidate.ID, ImageDigest: d.spec.Image, Status: "running"}
 	d.s.Apps[d.spec.Name] = appRecord{EndpointUpstreams: upstreams, Anchor: d.anchor, Members: d.members, PreviousRuntimeID: d.previousID(), PreviousGroup: d.sourceGroup(), Deployment: d.result, Spec: d.spec, Upstream: net.JoinHostPort(r.options.UpstreamHost, d.port), Volumes: d.volumes, OperationID: d.operation}
+	r.setIdleAuthSecret(d.spec.Name, d.dc.Secrets[model.FunctionAuthSecretKey])
 	d.event("route", "Activating Caddy route")
 	// A failed edge activation leaves rollback responsible for the previous route.
 	if e = r.caddy(ctx, d.s); e != nil {

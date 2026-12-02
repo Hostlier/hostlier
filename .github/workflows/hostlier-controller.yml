@@ -175,12 +175,16 @@ jobs:
       - name: Verify Linux bundle contents and checksums
         run: |
           for arch in amd64 arm64; do
+            other=$([ "$arch" = "amd64" ] && echo "arm64" || echo "amd64")
             archive="hostlier-controller-linux-${arch}.tar.gz"
             (cd dist/releases && sha256sum -c "${archive}.sha256")
             tar -tzf "dist/releases/$archive" > "$RUNNER_TEMP/hostlier-${arch}-contents.txt"
             grep -Fx 'hostlier-controller' "$RUNNER_TEMP/hostlier-${arch}-contents.txt"
             grep -Fx 'collector-image/index.json' "$RUNNER_TEMP/hostlier-${arch}-contents.txt"
             grep -Fx 'collector-image/oci-layout' "$RUNNER_TEMP/hostlier-${arch}-contents.txt"
+            index_json=$(tar -xOzf "dist/releases/$archive" collector-image/index.json)
+            printf '%s' "$index_json" | grep -q "\"architecture\":\"${arch}\""
+            ! printf '%s' "$index_json" | grep -q "\"architecture\":\"${other}\""
           done
       - name: Build macOS controllers
         run: |

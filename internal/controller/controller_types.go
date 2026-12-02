@@ -21,6 +21,8 @@ import (
 type Options struct {
 	// WorkflowConcurrency bounds simultaneous private workflow pods; zero selects four.
 	WorkflowConcurrency int
+	// WorkflowAPIAddr optionally overrides the loopback listen address for exposed workflow APIs.
+	WorkflowAPIAddr string
 	// Maintenance is provided only by the installed server executable.
 	Maintenance model.ControllerMaintenance
 	SSHAccess   model.ControllerSSHAccess
@@ -63,6 +65,7 @@ type ListenOptions struct {
 // Controller owns durable state, listener lifecycle and serialized background execution.
 type Controller struct {
 	workflowRuns           *workflowrun.Engine
+	workflowAPI            *workflowAPIGateway
 	workflowCronMu         sync.Mutex
 	workflowCronWake       chan struct{}
 	fleetAddress           string
@@ -96,4 +99,5 @@ type Controller struct {
 	eventPersistedSequence uint64
 	operationChange        chan struct{}
 	jobChange              chan struct{}
+	exportSessions         map[string]exportSession
 }

@@ -40,14 +40,16 @@ func (s *Store) openDatabase(state any) error {
 	}
 	s.db = db
 	db.SetMaxOpenConns(1)
-	// FULL synchronization makes a returned commit durable across process crashes.
-	if _, err = db.Exec("PRAGMA synchronous=FULL; PRAGMA journal_mode=DELETE; CREATE TABLE IF NOT EXISTS controller_snapshot (id INTEGER PRIMARY KEY CHECK(id=1), payload BLOB NOT NULL, key_check TEXT NOT NULL, schema_version INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS activity_history(sequence INTEGER PRIMARY KEY,stamp INTEGER NOT NULL,application TEXT NOT NULL,operation TEXT NOT NULL,level TEXT NOT NULL,message TEXT NOT NULL,payload BLOB NOT NULL); CREATE INDEX IF NOT EXISTS activity_time ON activity_history(stamp,sequence); CREATE INDEX IF NOT EXISTS activity_app_time ON activity_history(application,stamp,sequence)"); err != nil {
+	// WAL mode with FULL synchronization keeps every commit durable across crashes
+	// while allowing online consistent VACUUM INTO snapshots without stopping the controller.
+	if _, err = db.Exec("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS controller_snapshot (id INTEGER PRIMARY KEY CHECK(id=1), payload BLOB NOT NULL, key_check TEXT NOT NULL, schema_version INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS activity_history(sequence INTEGER PRIMARY KEY,stamp INTEGER NOT NULL,application TEXT NOT NULL,operation TEXT NOT NULL,level TEXT NOT NULL,message TEXT NOT NULL,payload BLOB NOT NULL); CREATE INDEX IF NOT EXISTS activity_time ON activity_history(stamp,sequence); CREATE INDEX IF NOT EXISTS activity_app_time ON activity_history(application,stamp,sequence)"); err != nil {
 		return err
 	}
 	// Propagate failures before publishing recovery state.
 	if err = os.Chmod(path, 0600); err != nil {
 		return err
 	}
+	protectSQLiteSidecars(path)
 	var payload []byte
 	var check string
 	var version int
@@ -73,6 +75,15 @@ func (s *Store) openDatabase(state any) error {
 		return err
 	}
 	return s.ensureCollectionIndex(payload)
+}
+
+// protectSQLiteSidecars enforces owner-only permissions on WAL/SHM sidecar files when present.
+func protectSQLiteSidecars(dbPath string) {
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, err := os.Lstat(dbPath + suffix); err == nil {
+			_ = os.Chmod(dbPath+suffix, 0600)
+		}
+	}
 }
 
 // initializeSnapshot verifies the legacy document before committing its migration.

@@ -30,6 +30,10 @@ func ValidateInput(p model.Project) error {
 
 // placeholderArtifacts makes artifact source syntax explicit without fetching registry content.
 func placeholderArtifacts(p *model.Project) error {
+	// Validate function source syntax before replacing its local entry path.
+	if err := placeholderFunction(p); err != nil {
+		return err
+	}
 	// Validate container source exclusivity before replacing its local paths.
 	if err := placeholderContainer(p); err != nil {
 		return err

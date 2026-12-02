@@ -469,6 +469,18 @@
   .token-form-grid { @apply grid grid-cols-2 gap-3 lg:grid-cols-3; }
   .issued-credential-box { @apply mt-2 flex flex-col gap-2.5 rounded-lg border border-neutral-300 bg-neutral-50 p-4 text-xs; }
   .issued-credential-box .code-block { @apply m-0 whitespace-pre-wrap; overflow-wrap:anywhere; }
+
+  /* Workflow, function, and pod resource editor forms. */
+  .overview-actions { @apply mb-3 flex flex-wrap items-center justify-between gap-2; }
+  .overview-actions .application-summary { @apply mb-0; }
+  .field-hint { @apply text-[10px] font-normal text-neutral-400; }
+  .field-label select, .field-label textarea { @apply w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-xs text-black outline-offset-2 placeholder:text-neutral-400 focus:outline-2 focus:outline-black; }
+  .field-label select { @apply min-h-10 py-0; }
+  .code-textarea { @apply font-mono text-[11px] leading-relaxed; }
+  .checkbox-field { @apply inline-flex items-center gap-2 text-xs text-neutral-700 cursor-pointer; }
+  .checkbox-field input[type="checkbox"] { @apply h-4 w-4 accent-black; }
+  .invoke-result-box { @apply mt-2 flex flex-col gap-2.5 rounded-lg border border-neutral-200 bg-neutral-50 p-4 text-xs; }
+  .invoke-result-box .code-block { @apply m-0 whitespace-pre-wrap; overflow-wrap:anywhere; }
 }
 @media(max-width:1100px){.kpi-strip{grid-template-columns:repeat(2,minmax(0,1fr))}.settings-destinations{grid-template-columns:repeat(2,minmax(0,1fr))}.host-enroll-grid{grid-template-columns:1fr}.token-form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:640px){.kpi-strip{grid-template-columns:1fr}.settings-destinations{grid-template-columns:1fr}.token-form-grid{grid-template-columns:1fr}.inline-form-row{flex-direction:column;align-items:stretch}.component-breakdown{grid-template-columns:1fr}.application-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.detail-quick-links{margin-left:0;flex-basis:100%;margin-top:8px}}

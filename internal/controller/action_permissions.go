@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"hostlier/internal/model"
+	"hostlier/internal/workflowrun"
 )
 
 // validActionLimits accepts exact capabilities with explicit lifetime and use limits.
@@ -59,7 +60,7 @@ func deploymentActions(action string, spec model.Project, prior *Application) []
 	if model.HasVolumes(spec) {
 		actions = append(actions, model.AppsVolumes)
 	}
-	if spec.Kind == model.CronKind || len(spec.Cron) > 0 {
+	if spec.Kind == model.CronKind || len(spec.Cron) > 0 || (spec.Kind == model.FunctionKind && spec.Schedule != "") {
 		actions = append(actions, model.AppsCron)
 	}
 	if prior != nil {
@@ -120,6 +121,18 @@ func (c *Controller) actionIntent(a *HumanApproval, request humanRequest) (strin
 			return host, p[2], []string{model.AppsCron}, true
 		}
 	}
+	if request.Method == "POST" && len(p) >= 4 && p[1] == "apps" && (p[3] == "backups" || p[3] == "volumes") {
+		actions := []string{model.AppsBackups}
+		if p[3] == "volumes" && len(p) == 6 && p[5] == "backup" && len(request.Body) > 0 {
+			var vb struct {
+				Stop bool `json:"stop"`
+			}
+			if json.Unmarshal(request.Body, &vb) == nil && vb.Stop {
+				actions = append(actions, model.AppsStop, model.AppsStart)
+			}
+		}
+		return host, p[2], actions, true
+	}
 	if len(p) >= 2 && p[1] == "swarms" && (request.Method == "POST" || request.Method == "DELETE") {
 		return host, "", []string{model.SwarmsManage}, true
 	}
@@ -156,8 +169,68 @@ func (c *Controller) actionGrantAllows(g *Authorization, a *HumanApproval, reque
 	if strings.HasPrefix(inner, "/v1/swarms") {
 		return actionSwarmRequest(g, a, request)
 	}
+	if request.Method == "POST" && inner == "/v1/workflow-runs" {
+		return c.grantAllowsWorkflowStart(g, request.Body)
+	}
 	if plan, _, ok := c.planFromApproval(a, request); ok {
 		return c.planAllowedForActionGrant(g, plan) && grantAllowsPlan(g, plan, request)
+	}
+	return true
+}
+
+// grantAllowsWorkflowStart prevents a workflows.run action grant from authorizing declared workflow
+// infrastructure operations unless the same grant explicitly covers every requested action and target.
+func (c *Controller) grantAllowsWorkflowStart(g *Authorization, body json.RawMessage) bool {
+	var start workflowrun.Start
+	if json.Unmarshal(body, &start) != nil {
+		return false
+	}
+	if start.Infra == nil {
+		return true
+	}
+	if workflowrun.ValidateInfraScope(start.Infra) != nil {
+		return false
+	}
+	for _, op := range start.Infra.Operations {
+		switch op {
+		case "app-status":
+			if !containsName(g.Actions, model.AppsRead) {
+				return false
+			}
+		case "backup-app-database", "backup-volume", "restore-volume":
+			if !containsName(g.Actions, model.AppsBackups) {
+				return false
+			}
+		case "app-action":
+			if !hasActions(g, []string{model.AppsStart, model.AppsStop, model.AppsRestart}) {
+				return false
+			}
+		case "scale-app":
+			if !hasActions(g, []string{model.AppsScale, model.AppsStop}) {
+				return false
+			}
+		case "resource-status":
+			if !containsName(g.Actions, model.AppsRead) {
+				return false
+			}
+		case "backup-database":
+			if !containsName(g.Actions, model.AppsBackups) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	for _, app := range start.Infra.Apps {
+		if !grantSwarmApp(g, c.appSwarmID(app), app) {
+			return false
+		}
+	}
+	for _, resName := range start.Infra.Resources {
+		res := c.state.Resources[resName]
+		if res == nil || res.OwnerApplication == "" || !grantSwarmApp(g, c.appSwarmID(res.OwnerApplication), res.OwnerApplication) {
+			return false
+		}
 	}
 	return true
 }
@@ -255,6 +328,10 @@ func (c *Controller) actionGrantRoute(r *http.Request, g *Authorization) bool {
 	if r.Method == "GET" && len(p) == 2 && p[1] == "apps" && containsName(g.Actions, model.AppsRead) {
 		return true
 	}
+	// Admit scoped function listing and direct invocation when explicitly permitted.
+	if len(p) >= 2 && p[1] == "functions" {
+		return c.allowFunctionActionRoute(r, g, p)
+	}
 	if len(p) < 3 {
 		return false
 	}
@@ -262,6 +339,9 @@ func (c *Controller) actionGrantRoute(r *http.Request, g *Authorization) bool {
 		return r.Method == "GET" && len(p) == 3 && containsName(g.Actions, model.ServersAdd) && g.hasRemainingUse()
 	}
 	if p[1] == "apps" {
+		if len(p) >= 4 && (p[3] == "backups" || p[3] == "volumes") {
+			return !remote && containsName(g.Actions, model.AppsBackups) && grantCoversApp(g, p[2]) && grantSwarmMatches(g, c.appSwarmID(p[2]))
+		}
 		return c.swarmAppReadRoute(r, p, g, remote)
 	}
 	if p[1] == "plans" {

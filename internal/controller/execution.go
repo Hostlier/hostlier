@@ -58,7 +58,7 @@ func (c *Controller) beginOperation(op *Operation) bool {
 // operationInput snapshots prior deployment and decrypts exactly the approved secret revisions.
 // The caller holds the state lock; accepted operation specifications are immutable.
 func (c *Controller) operationInput(op *Operation) operationInput {
-	input := operationInput{operation: op, serviceCrons: len(op.Spec.Cron) != 0 || c.hasServiceCrons(op.Name)}
+	input := operationInput{operation: op, serviceCrons: len(op.Spec.Cron) != 0 || (op.Spec.Kind == model.FunctionKind && op.Spec.Schedule != "") || c.hasServiceCrons(op.Name)}
 	input.secrets, input.err = c.operationSecrets(op.SecretRefs)
 	// Snapshot the existing deployment for runtime replacement and lifecycle work.
 	if app := c.state.Applications[op.Name]; app != nil {
@@ -76,7 +76,7 @@ func (c *Controller) operationSecrets(refs map[string]SecretRef) (map[string]str
 		secret := c.state.Secrets[ref.Name]
 		// Reject this path: Secret unavailable.
 		if secret == nil {
-			return nil, model.Err("SECRET_NOT_FOUND", "Secret unavailable")
+			return nil, model.Err("SECRET_NOT_FOUND", "Secret unavailable: "+ref.Name)
 		}
 		plain, err := c.store.Decrypt(secret.Revisions[ref.Revision])
 		// Stop when encrypted protected data cannot be authenticated and decrypted.
@@ -116,6 +116,12 @@ func (c *Controller) executeOperation(input operationInput) operationResult {
 		result.err = c.executeResourceAction(op, onEvent)
 	// Run an ordinary application lifecycle action for remaining operation kinds.
 	default:
+		if op.Kind == "action" {
+			if handled, err := c.maybeExecuteWorkflowAppAction(op); handled {
+				result.err = err
+				return result
+			}
+		}
 		if op.Kind == "action" && op.Action == "delete" && input.serviceCrons {
 			result.err = c.reconcileServiceCrons(model.Project{Name: op.Name}, model.DeployContext{}, op.Actor, op.ID, nil)
 			if result.err != nil {
@@ -157,6 +163,9 @@ func (c *Controller) executeDeployment(input operationInput, onEvent func(model.
 	}
 	if op.Spec.Kind == model.CronKind {
 		return c.executeCronDeployment(input)
+	}
+	if op.Spec.Kind == model.WorkflowKind {
+		return c.executeWorkflowAppDeployment(input)
 	}
 	workflowBindings, workflowErr := c.executeWorkflow(op)
 	// Package provisioning and output publication must complete before deploying the app.
@@ -315,6 +324,9 @@ func (c *Controller) recordDeployment(op *Operation, result operationResult) {
 	c.state.Applications[op.Name] = &Application{CronReconcilePending: result.cronReconcilePending, ProductPolicy: c.nextProductPolicy(op.Spec), ResourceRefs: result.resourceRefs, Deployment: deployment, Spec: op.Spec, SecretRefs: op.SecretRefs, Revision: op.ID, Revisions: revisions}
 	c.state.Applications[op.Name].MemorySources = op.MemorySources
 	c.recordSwarmDeployment(op)
+	if op.Spec.Kind == model.WorkflowKind {
+		_ = c.syncWorkflowAPIGatewayLocked()
+	}
 }
 
 // actionStatus maps lifecycle actions to their durable observed state.
@@ -358,6 +370,9 @@ func (c *Controller) recordApplicationAction(op *Operation) {
 			return
 		}
 		app.Status = actionStatus(op.Action)
+		if app.Spec.Kind == model.WorkflowKind {
+			_ = c.syncWorkflowAPIGatewayLocked()
+		}
 	}
 }
 

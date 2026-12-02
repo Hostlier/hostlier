@@ -46,8 +46,11 @@ type Options struct {
 
 // Runtime owns private edge access, application state and the selected standalone transport.
 type Runtime struct {
-	idle          *idleGateway
-	edgeMu        sync.Mutex
+	idle             *idleGateway
+	idleAuthMu       sync.Mutex
+	idleAuth         map[string]string
+	idleAuthResolver func(string) (string, error)
+	edgeMu           sync.Mutex
 	usageMu       sync.Mutex
 	usageSamples  map[string]dockerUsageSample
 	stateFilename string

@@ -18,6 +18,9 @@ import (
 	"syscall"
 )
 
+// ErrStateLocked indicates another controller process currently owns controller.lock.
+var ErrStateLocked = errors.New("controller state is already locked")
+
 // Store owns the exclusive writer lock and authenticated encryption state.
 type Store struct {
 	db     *sql.DB
@@ -132,6 +135,7 @@ func (s *Store) Decrypt(value string) (string, error) {
 func (s *Store) Close() error {
 	// Repeated closes are safe once the writer descriptor has been cleared.
 	if s.db != nil {
+		_, _ = s.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
 		s.db.Close()
 		s.db = nil
 	}
@@ -170,6 +174,25 @@ func (s *Store) ReadBlob(name string) ([]byte, error) {
 	}
 	return os.ReadFile(filepath.Join(s.dir, name))
 }
+
+// DeleteBlob removes a confined encrypted blob from the protected state directory.
+func (s *Store) DeleteBlob(name string) error {
+	if err := validBlobName(name); err != nil {
+		return err
+	}
+	path := filepath.Join(s.dir, name)
+	if err := regularOrMissing(path); err != nil {
+		return err
+	}
+	err := os.Remove(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// Dir returns the store's absolute state directory path.
+func (s *Store) Dir() string { return s.dir }
 
 // Authenticate protects secret-write deduplication without publishing an offline guessing oracle.
 func (s *Store) Authenticate(value string) string {
@@ -268,7 +291,7 @@ func lockDirectory(dir string) (*os.File, error) {
 	// Acquire the nonblocking exclusive writer lock or close the unused descriptor.
 	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		lock.Close()
-		return nil, fmt.Errorf("controller state is already locked: %w", err)
+		return nil, fmt.Errorf("%w: %v", ErrStateLocked, err)
 	}
 	return lock, nil
 }

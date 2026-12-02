@@ -2,11 +2,44 @@ package config
 
 import (
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"hostlier/internal/model"
 )
+
+var backupDestRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+
+// ParseBackupInterval validates an auto-backup cadence between 1 hour and 31 days.
+func ParseBackupInterval(raw string) (time.Duration, error) {
+	d, err := time.ParseDuration(strings.TrimSpace(raw))
+	if err != nil || d < time.Hour || d > 31*24*time.Hour {
+		return 0, invalid("Auto-backup interval must be a duration between 1h and 744h (31 days)")
+	}
+	return d, nil
+}
+
+func validateDependencyBackup(engine string, b model.DependencyBackup) error {
+	if engine == "neo4j" {
+		return invalid("Auto-backup is not supported for active Neo4j dependencies (Neo4j Community requires offline detached maintenance)")
+	}
+	return validateVolumeBackup(b)
+}
+
+func validateVolumeBackup(b model.DependencyBackup) error {
+	if _, err := ParseBackupInterval(b.Every); err != nil {
+		return err
+	}
+	if b.Retain < 1 || b.Retain > 100 {
+		return invalid("Auto-backup retain count must be between 1 and 100")
+	}
+	if b.Destination != "" && !backupDestRE.MatchString(b.Destination) {
+		return invalid("Invalid auto-backup destination identifier")
+	}
+	return nil
+}
 
 // validateProjectIdentity validates schema version, application name, image syntax and TCP port.
 func validateProjectIdentity(p model.Project) (model.Project, error) {
@@ -29,9 +62,9 @@ func validateProjectIdentity(p model.Project) (model.Project, error) {
 	return p, nil
 }
 
-// validProjectImage skips container image validation for controller-managed cron targets.
+// validProjectImage skips container image validation for controller-managed cron and workflow targets.
 func validProjectImage(p model.Project) bool {
-	if model.IsControllerCron(p) {
+	if model.IsControllerCron(p) || model.IsWorkflowApp(p) {
 		return true
 	}
 	return len(p.Image) <= 512 && imageRE.MatchString(p.Image)
@@ -39,7 +72,7 @@ func validProjectImage(p model.Project) bool {
 
 // requiresProjectPort checks TCP port bounds for request-serving workloads.
 func requiresProjectPort(p model.Project) bool {
-	if p.Workload == "worker" || p.Kind == model.CronKind {
+	if p.Workload == "worker" || p.Kind == model.CronKind || p.Kind == model.WorkflowKind {
 		return false
 	}
 	return p.Port < 1 || p.Port > 65535
@@ -145,6 +178,11 @@ func validateProjectVolumes(p model.Project) (model.Project, error) {
 		if invalidVolume(key, v) {
 			return p, invalid("Invalid volume name, size, or mount")
 		}
+		if v.Backup != nil {
+			if err := validateVolumeBackup(*v.Backup); err != nil {
+				return p, err
+			}
+		}
 		// Inspect mount components before accepting the destination.
 		for _, part := range strings.Split(v.Mount, "/") {
 			// Reject path aliases that can name the same mount in different ways.
@@ -177,11 +215,19 @@ func validateProjectDependencies(p model.Project) (model.Project, error) {
 			if !ValidSize(d.Storage) || d.Instance != "" {
 				return p, invalid("Provisioned dependency requires storage")
 			}
+			if d.Backup != nil {
+				if err := validateDependencyBackup(d.Type, *d.Backup); err != nil {
+					return p, err
+				}
+			}
 		// An existing dependency supplies an instance rather than a new storage request.
 		case "existing":
 			// Require a valid reference and reject provisioning-only storage.
 			if !nameRE.MatchString(d.Instance) || d.Storage != "" {
 				return p, invalid("Existing dependency requires an instance reference")
+			}
+			if d.Backup != nil {
+				return p, invalid("Auto-backup is only supported on provisioned service-owned databases")
 			}
 		// Reject unrecognized dependency source modes.
 		default:

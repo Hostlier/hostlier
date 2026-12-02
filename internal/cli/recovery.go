@@ -3,13 +3,15 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
-	"hostlier/internal/model"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"time"
+
+	"hostlier/internal/model"
 )
 
-// backup exposes recurring policy, portable import and durable recovery-job observation.
+// backup exposes recurring policy, service-isolated backup, portable import and durable recovery-job observation.
 func (s *session) backup() error {
 	// Select the explicit recovery operation or native engine behavior.
 	switch s.sub {
@@ -18,10 +20,41 @@ func (s *session) backup() error {
 		return s.getPrint("/v1/backup-destinations")
 	// Handle only this supported recovery operation or retained state.
 	case "list", "":
+		if app := s.flags["app"]; app != "" {
+			return s.getPrint("/v1/apps/" + url.PathEscape(app) + "/backups")
+		}
 		return s.getPrint("/v1/backup-policies")
+	case "app":
+		if s.target == "" {
+			return model.Err("ARGUMENTS", "Use backup app APP [--dependency DEP]")
+		}
+		body := map[string]any{}
+		if dep := s.flags["dependency"]; dep != "" {
+			body["dependency"] = dep
+		}
+		return s.recoveryMutation("/v1/apps/"+url.PathEscape(s.target)+"/backups", body)
+	case "export":
+		return s.backupAppExport()
+	case "restore":
+		return s.backupAppRestore()
+	case "volume":
+		return s.backupVolumeCreate()
+	case "volume-list":
+		if app := s.flags["app"]; app != "" {
+			return s.getPrint("/v1/apps/" + url.PathEscape(app) + "/volumes/backups")
+		}
+		return model.Err("ARGUMENTS", "Use backup volume-list --app APP")
+	case "volume-export":
+		return s.backupVolumeExport()
+	case "volume-restore":
+		return s.backupVolumeRestore()
 	// Handle only this supported recovery operation or retained state.
 	case "objects":
 		return s.getPrint("/v1/backup-destinations/" + url.PathEscape(s.target) + "/objects")
+	case "controller-objects":
+		return s.getPrint("/v1/backup-destinations/" + url.PathEscape(s.target) + "/controller-objects")
+	case "volume-objects":
+		return s.getPrint("/v1/backup-destinations/" + url.PathEscape(s.target) + "/volume-objects")
 	// Handle only this supported recovery operation or retained state.
 	case "job":
 		return s.recoveryJob(s.target)
@@ -41,7 +74,104 @@ func (s *session) backup() error {
 	case "policy":
 		return s.backupPolicy()
 	}
-	return model.Err("ARGUMENTS", "Use backup destinations|objects|list|policy|run|disable|import|job")
+	return model.Err("ARGUMENTS", "Use backup destinations|objects|list|app|export|restore|policy|run|disable|import|job")
+}
+
+func (s *session) backupAppExport() error {
+	app := s.flags["app"]
+	output := s.flags["output"]
+	if s.target == "" || app == "" || output == "" {
+		return model.Err("ARGUMENTS", "Use backup export BACKUP_ID --app APP --output FILE")
+	}
+	if !filepath.IsAbs(output) {
+		output = filepath.Join(s.cwd, output)
+	}
+	base := "/v1/apps/" + url.PathEscape(app) + "/backups/" + url.PathEscape(s.target)
+	res, err := s.exportViaSession(base, output)
+	if err != nil {
+		return err
+	}
+	return s.print(map[string]any{"backupId": res.BackupID, "name": res.Name, "type": res.Type, "ownerApplication": res.OwnerApplication, "output": output, "bytes": res.Bytes})
+}
+
+func (s *session) backupAppRestore() error {
+	app := s.flags["app"]
+	target := s.flags["target"]
+	if s.target == "" || app == "" || target == "" {
+		return model.Err("ARGUMENTS", "Use backup restore BACKUP_ID --app APP --target NEW_DB [--storage SIZE]")
+	}
+	body := map[string]any{"target": target}
+	if storage := s.flags["storage"]; storage != "" {
+		body["storage"] = storage
+	}
+	path := "/v1/apps/" + url.PathEscape(app) + "/backups/" + url.PathEscape(s.target) + "/restore"
+	return s.recoveryMutation(path, body)
+}
+
+func (s *session) backupVolumeCreate() error {
+	app := s.target
+	vol := s.flags["volume"]
+	if vol == "" {
+		vol = s.position(3)
+	}
+	if app == "" || vol == "" {
+		return model.Err("ARGUMENTS", "Use backup volume APP VOLUME [--destination ID] [--stop] [--output FILE]")
+	}
+	body := map[string]any{}
+	if dest := s.flags["destination"]; dest != "" {
+		body["destination"] = dest
+	}
+	if s.flags["stop"] == "true" {
+		body["stop"] = true
+	}
+	var created map[string]any
+	path := "/v1/apps/" + url.PathEscape(app) + "/volumes/" + url.PathEscape(vol) + "/backup"
+	if err := s.request("POST", path, body, &created); err != nil {
+		return err
+	}
+	if output := s.flags["output"]; output != "" {
+		id, _ := created["id"].(string)
+		if id == "" {
+			return model.Err("BACKUP_RESPONSE", "Controller returned no volume backup ID")
+		}
+		if !filepath.IsAbs(output) {
+			output = filepath.Join(s.cwd, output)
+		}
+		base := "/v1/apps/" + url.PathEscape(app) + "/volumes/backups/" + url.PathEscape(id)
+		res, err := s.exportViaSession(base, output)
+		if err != nil {
+			return err
+		}
+		return s.print(map[string]any{"backupId": id, "application": app, "volume": vol, "output": output, "bytes": res.Bytes})
+	}
+	return s.print(created)
+}
+
+func (s *session) backupVolumeExport() error {
+	app := s.flags["app"]
+	output := s.flags["output"]
+	if s.target == "" || app == "" || output == "" {
+		return model.Err("ARGUMENTS", "Use backup volume-export BACKUP_ID --app APP --output FILE")
+	}
+	if !filepath.IsAbs(output) {
+		output = filepath.Join(s.cwd, output)
+	}
+	base := "/v1/apps/" + url.PathEscape(app) + "/volumes/backups/" + url.PathEscape(s.target)
+	res, err := s.exportViaSession(base, output)
+	if err != nil {
+		return err
+	}
+	return s.print(map[string]any{"backupId": res.BackupID, "name": res.Name, "type": "volume", "ownerApplication": res.OwnerApplication, "output": output, "bytes": res.Bytes})
+}
+
+func (s *session) backupVolumeRestore() error {
+	app := s.flags["app"]
+	vol := s.flags["volume"]
+	if s.target == "" || app == "" || vol == "" {
+		return model.Err("ARGUMENTS", "Use backup volume-restore BACKUP_ID --app APP --volume VOLUME")
+	}
+	path := "/v1/apps/" + url.PathEscape(app) + "/volumes/" + url.PathEscape(vol) + "/restore"
+	return s.recoveryMutation(path, map[string]any{"backupId": s.target})
 }
 
 // destinationIntent retrieves the nonsecret storage fingerprint before proposing exact human approval.
@@ -81,7 +211,12 @@ func (s *session) backupPolicy() error {
 		return err
 	}
 	body["name"] = s.target
-	body["resource"] = s.flags["resource"]
+	if s.flags["controller"] == "true" {
+		body["targetKind"] = "controller"
+		body["resource"] = "@controller"
+	} else {
+		body["resource"] = s.flags["resource"]
+	}
 	body["everySeconds"] = int64(every / time.Second)
 	body["retain"] = retain
 	return s.recoveryMutation("/v1/backup-policies", body)

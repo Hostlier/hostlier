@@ -1,10 +1,12 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,7 +18,9 @@ import (
 	"hostlier/internal/model"
 )
 
-// fixtureTransport tests the production device-signing client against real controller handlers.
+// fixtureTransport carries the production gRPC client to real controller handlers in process.
+// Requests are presented as HTTP/2 gRPC exactly as the TLS listener would deliver them; the
+// management handler rejects anything else, so these tests cannot pass over HTTP JSON.
 type fixtureTransport struct {
 	handler http.Handler
 	last    *http.Request
@@ -24,10 +28,28 @@ type fixtureTransport struct {
 
 // RoundTrip carries requests without bypassing controller authentication or request-body verification.
 func (t *fixtureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Proto, r.ProtoMajor, r.ProtoMinor = "HTTP/2.0", 2, 0
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, err
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
 	t.last = r.Clone(r.Context())
+	t.last.Body = io.NopCloser(bytes.NewReader(body))
 	w := httptest.NewRecorder()
 	t.handler.ServeHTTP(w, r)
-	return w.Result(), nil
+	response := w.Result()
+	response.Proto, response.ProtoMajor, response.ProtoMinor = "HTTP/2.0", 2, 0
+	return response, nil
+}
+
+// grpcStatus reports the gRPC status code carried in a recorded response's trailers.
+func grpcStatus(w *httptest.ResponseRecorder) string {
+	if status := w.Result().Trailer.Get("Grpc-Status"); status != "" {
+		return status
+	}
+	return w.Header().Get("Grpc-Status")
 }
 
 // enrollmentMailFixture captures codes in memory without external delivery.
@@ -100,12 +122,12 @@ func TestEmailControllerEnrollmentAndSignedReconnect(t *testing.T) {
 	if err = api.Request(context.Background(), "GET", "/v1/clients", nil, &result); err != nil {
 		t.Fatal(err)
 	}
-	// Replaying the same signed request in a fresh HTTP context must fail.
+	// Replaying the same signed gRPC request in a fresh context must fail.
 	replay := transport.last.Clone(context.Background())
 	w := httptest.NewRecorder()
 	f.c.Handler().ServeHTTP(w, replay)
-	// Fail if the fixture violates this invariant: signed request replay accepted.
-	if w.Code == 200 {
+	// gRPC failures arrive as HTTP 200 with a non-zero grpc-status trailer.
+	if w.Code == 200 && grpcStatus(w) == "0" {
 		t.Fatal("signed request replay accepted")
 	}
 	f.c.deviceEpoch = random()

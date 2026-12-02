@@ -1,7 +1,9 @@
-// Specialized views for Memory controller exports, Cron jobs (standalone & service-attached), and Durable Workflows.
+// Specialized views for Memory exports, Cron jobs, Durable Workflows, and Serverless Functions.
 import {Button, EmptyState, StatusBadge, text} from './components.js';
 import {element, routeLink, Panel, Facts, InventoryTable, CommandCard, JsonDetails, humanTime} from './primitives.js';
 import {formatDuration, formatImage, formatRelativeTime, hashBadge, imageNode, shortHash} from './format.js';
+import {appPath} from './navigation.js';
+import {buildFunctionInvokePanel, buildWorkflowRunPanel} from './workload-forms.js';
 
 function statusBadge(value) {
   const badge = StatusBadge();
@@ -404,7 +406,7 @@ export function renderWorkflowsInventory(root, {runs, packages, filter, onFilter
 }
 
 // Render `/workflows/:id` detail + durable event timeline.
-export function renderWorkflowDetail(root, {run, history, command}) {
+export function renderWorkflowDetail(root, {run, history, command, actionsPanel = null}) {
   const durationText =
     run.createdAt && run.updatedAt && run.updatedAt >= run.createdAt
       ? formatDuration((run.updatedAt - run.createdAt) / 1000)
@@ -421,6 +423,7 @@ export function renderWorkflowDetail(root, {run, history, command}) {
     ...(run.operationId ? [['Operation', routeLink(shortHash(run.operationId), '/operations/' + encodeURIComponent(run.operationId))]] : []),
     ['Steps', String(run.steps ?? 0)],
     ['Attempt', `${run.attempt ?? 1}${run.recoveries ? ` (${run.recoveries} recover${run.recoveries === 1 ? 'y' : 'ies'})` : ''}`],
+    ...(run.waitingSignal ? [['Waiting on signal', element('span', 'hash-chip', run.waitingSignal)]] : []),
     ...(run.wakeAt ? [['Timer wake-up', `${humanTime(run.wakeAt)}${wakeLabel(run) ? ` (${wakeLabel(run)})` : ''}`]] : []),
     ['Created', humanTime(run.createdAt)],
     ['Updated', humanTime(run.updatedAt)],
@@ -429,6 +432,7 @@ export function renderWorkflowDetail(root, {run, history, command}) {
   ];
   summary.content.append(Facts(facts));
   root.append(summary.node);
+  if (actionsPanel) root.append(actionsPanel);
 
   const timeline = Panel('Execution timeline', 'Durable checkpoints, activity transitions, and timers.');
   const events = Array.isArray(history) ? history : [];
@@ -461,9 +465,154 @@ export function renderWorkflowDetail(root, {run, history, command}) {
   const cliBody = element('div', 'panel-body');
   cliBody.append(
     CommandCard('Inspect status', ['workflow', 'status', run.id], command),
+    CommandCard('Deliver external signal', ['workflow', 'signal', run.id, run.waitingSignal || 'SIGNAL_NAME', '--file', 'payload.json'], command),
     CommandCard('Export history', ['workflow', 'history', run.id], command),
     CommandCard('Cancel workflow', ['workflow', 'cancel', run.id], command)
   );
   cli.append(cliBody);
   root.append(cli);
+}
+
+// Render a consolidated `kind: workflow` deployment's Overview tab with embedded Run trigger.
+export function renderWorkflowAppDeployment(page, data) {
+  const spec = data.spec || {};
+  const wf = spec.source?.workflow || {};
+  const api = spec.api || null;
+  const controls = element('div', 'detail-actions');
+  const quickLinks = element('div', 'detail-quick-links');
+  quickLinks.append(
+    routeLink('All workflow runs →', '/workflows'),
+    routeLink('Edit pod resources →', appPath(data.name, 'settings'))
+  );
+  controls.append(statusBadge(data.status || 'running'), element('span', 'workload-type', 'Durable workflow'), quickLinks);
+  page.detailBody.append(controls);
+
+  page.detailBody.append(
+    kpiStrip([
+      {label: 'Package', value: wf.package || '—', detail: wf.digest ? `Pinned ${shortHash(wf.digest)}` : 'Verified executable', meta: 'Workflow'},
+      {label: 'HTTP API', value: api?.route ? 'Exposed' : 'Disabled', detail: api?.route ? `${api.auth?.mode || 'controller'} auth` : 'CLI / SDK / schedule only'},
+      {label: 'Schedule', value: spec.schedule || 'On-demand', detail: spec.schedule ? (spec.timeZone || 'Etc/UTC') : 'No cron schedule'},
+      {label: 'Pod resources', value: [spec.resources?.cpu && `${spec.resources.cpu} CPU`, spec.resources?.memory].filter(Boolean).join(' · ') || 'Default', detail: wf.timeoutSeconds ? `Timeout ${wf.timeoutSeconds}s` : 'Default attempt timeout'},
+    ])
+  );
+
+  const info = Panel('Workflow configuration', 'Durable execution identity, optional cron schedule, and user-exposed HTTP API.');
+  const facts = [
+    ['Package', wf.package || '—'],
+    ...(wf.digest ? [['Pinned digest', hashBadge(wf.digest, {length: 12})]] : []),
+    ['Revision', hashBadge(data.revision)],
+    ...(spec.schedule ? [['Cron schedule', element('span', 'image-label', `${spec.schedule} (${spec.timeZone || 'Etc/UTC'})`)]] : []),
+    ...(api?.route ? [['API route', element('span', 'image-label', api.route)]] : []),
+    ...(api?.route ? [['API auth mode', api.auth?.mode || 'controller']] : []),
+    ...(api?.route ? [['Sync wait cap', `${api.syncWaitSeconds ?? 0}s`]] : []),
+    ...(api?.route ? [['Signals / Cancel', `${api.allowSignals ? 'Signals enabled' : 'Signals off'} · ${api.allowCancel ? 'Cancel enabled' : 'Cancel off'}`]] : []),
+  ];
+  info.content.append(Facts(facts));
+  page.detailBody.append(info.node);
+
+  page.detailBody.append(
+    buildWorkflowRunPanel(page.proposalContext(), {
+      defaultPackage: wf.package || '',
+      defaultDigest: wf.digest || '',
+    })
+  );
+}
+
+// Render a serverless `kind: function` deployment's Overview tab with interactive Test Invoke.
+export function renderFunctionDeployment(page, data) {
+  const spec = data.spec || {};
+  const sleeping = Boolean(data.runtimeStatus?.idleSleeping);
+  const authMode = spec.auth?.mode || 'public';
+  const controls = element('div', 'detail-actions');
+  const quickLinks = element('div', 'detail-quick-links');
+  quickLinks.append(
+    routeLink('All functions →', '/functions'),
+    routeLink('View logs →', appPath(data.name, 'logs')),
+    routeLink('Edit pod resources →', appPath(data.name, 'settings'))
+  );
+  controls.append(
+    statusBadge(sleeping ? 'sleeping' : data.status || 'running'),
+    element('span', 'workload-type', 'Serverless function'),
+    quickLinks
+  );
+  page.detailBody.append(controls);
+
+  page.detailBody.append(
+    kpiStrip([
+      {label: 'Execution state', value: sleeping ? 'Sleeping' : (data.status || 'Running'), detail: spec.idleTimeout ? `Scales to zero after ${spec.idleTimeout}` : 'Always warm', meta: 'FaaS'},
+      {label: 'Gateway auth', value: authMode.toUpperCase(), detail: authMode === 'public' ? 'Unauthenticated public route' : 'Verified before cold-start wake'},
+      {label: 'Timeout', value: spec.timeoutSeconds ? `${spec.timeoutSeconds}s` : '30s', detail: spec.schedule ? `Cron: ${spec.schedule}` : 'HTTP triggered'},
+      {label: 'Pod resources', value: [spec.resources?.cpu && `${spec.resources.cpu} CPU`, spec.resources?.memory].filter(Boolean).join(' · ') || 'Default', detail: spec.port ? `Port ${spec.port}` : 'HTTP handler'},
+    ])
+  );
+
+  const info = Panel('Function endpoint & trigger', 'Public HTTPS route, pre-wake authentication, and container identity.');
+  const facts = [
+    ['HTTPS route', element('span', 'image-label', data.url || spec.route || '—')],
+    ['Image', imageNode(spec.image || spec.source?.image)],
+    ['Revision', hashBadge(data.revision)],
+    ['Auth mode', authMode],
+    ...(spec.auth?.secret ? [['Auth secret', spec.auth.secret]] : []),
+    ...(spec.auth?.header ? [['HMAC header', spec.auth.header]] : []),
+    ['Idle timeout', spec.idleTimeout || '5m'],
+    ...(spec.schedule ? [['Cron schedule', `${spec.schedule} (${spec.timeZone || 'Etc/UTC'})`]] : []),
+  ];
+  info.content.append(Facts(facts));
+  page.detailBody.append(info.node);
+
+  page.detailBody.append(buildFunctionInvokePanel(page.proposalContext(), {name: data.name, route: data.url || spec.route || ''}));
+}
+
+// Render the `/functions` inventory page with KPIs, function table, and inline quick-invoke drawer.
+export function renderFunctionsInventory(root, {functions = [], ctx}) {
+  const list = Array.isArray(functions) ? functions : [];
+  const sleeping = list.filter(f => f.sleeping || f.status === 'sleeping').length;
+  const protectedCount = list.filter(f => (f.authMode || 'public') !== 'public').length;
+  const scheduledCount = list.filter(f => Boolean(f.schedule)).length;
+
+  root.append(
+    kpiStrip([
+      {label: 'Serverless functions', value: String(list.length), detail: `${list.length - sleeping} warm · ${sleeping} sleeping`, meta: 'FaaS'},
+      {label: 'Scale to zero', value: String(sleeping), detail: 'Wake automatically on next request'},
+      {label: 'Gateway-protected', value: String(protectedCount), detail: 'Bearer / HMAC verified pre-wake'},
+      {label: 'Scheduled triggers', value: String(scheduledCount), detail: 'Functions with cron schedules'},
+    ])
+  );
+
+  const panel = Panel('Deployed functions', 'Externally triggered scale-to-zero functions. Click Invoke to test any function directly.');
+  const invokeDrawer = element('div', 'cron-log-drawer');
+  invokeDrawer.hidden = true;
+
+  panel.content.append(
+    InventoryTable(
+      [
+        ['Function', row => routeLink(row.name, appPath(row.name))],
+        ['Route', row => element('span', 'image-label', row.route || row.url || '—')],
+        ['State', row => statusBadge(row.sleeping ? 'sleeping' : row.status || 'running')],
+        ['Auth', row => element('span', 'workload-type', (row.authMode || 'public').toUpperCase())],
+        ['Idle timeout', row => row.idleTimeout || '5m'],
+        ['Schedule', row => row.schedule || '—'],
+        [
+          'Run',
+          row =>
+            Button({
+              label: 'Invoke',
+              onClick: () => {
+                invokeDrawer.hidden = false;
+                invokeDrawer.replaceChildren(
+                  buildFunctionInvokePanel(ctx, {name: row.name, route: row.route || row.url || ''})
+                );
+              },
+            }),
+        ],
+      ],
+      list,
+      {
+        emptyTitle: 'No serverless functions deployed yet',
+        emptyDescription: 'Register a container-backed function below or scaffold a zero-Dockerfile Go/Minion function.',
+      }
+    ),
+    invokeDrawer
+  );
+  root.append(panel.node);
 }

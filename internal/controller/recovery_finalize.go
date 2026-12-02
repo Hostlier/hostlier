@@ -3,11 +3,13 @@ package controller
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"time"
+
 	"hostlier/internal/model"
 	"hostlier/internal/recovery"
 	"hostlier/internal/store"
-	"net/http"
-	"time"
 )
 
 // recoveryJobAPI keeps cutover and rollback-to-source outside the initial upgrade approval.
@@ -185,12 +187,7 @@ func (c *Controller) cutoverRecovery(ctx context.Context, job *RecoveryJob) erro
 	if err != nil {
 		return err
 	}
-	data, err := destination.Objects.Get(ctx, job.ObjectKey)
-	// Propagate failure before performing the next recovery side effect.
-	if err != nil {
-		return err
-	}
-	bundle, err := recovery.Open(destination.Key, data)
+	bundle, _, err := openRecoveryStream(ctx, destination, job.ObjectKey, io.Discard)
 	// Propagate failure before performing the next recovery side effect.
 	if err != nil || bundle.ID != job.ID {
 		return errors.New("upgrade recovery copy unavailable")

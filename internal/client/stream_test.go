@@ -2,205 +2,257 @@ package client
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
-	"hostlier/internal/model"
+	"connectrpc.com/connect"
+	pb "hostlier/internal/controlrpc"
 )
 
-// chunkedEventReader forces transport-sized reads smaller than any complete SSE field.
-type chunkedEventReader struct {
-	reader io.Reader
-	size   int
+// discardOperationEvent acknowledges fixture events without altering their cursor or payload.
+func discardOperationEvent(OperationEvent) error { return nil }
+
+func logMessage(sequence uint64) *pb.Event {
+	return &pb.Event{Kind: "log", Cursor: fmt.Sprintf("job:%d", sequence), JsonData: []byte(fmt.Sprintf(`{"operationId":"job","sequence":%d,"message":"[REDACTED]"}`, sequence))}
 }
 
-// Read exposes split field names, JSON payloads and frame separators without changing byte order.
-func (r chunkedEventReader) Read(p []byte) (int, error) {
-	return r.reader.Read(p[:min(len(p), r.size)])
+func statusMessage(status string) *pb.Event {
+	return &pb.Event{Kind: "operation", JsonData: []byte(`{"id":"job","status":"` + status + `"}`)}
 }
 
-// eventTransport injects bounded HTTP responses without external network or cloud dependencies.
-type eventTransport func(*http.Request) (*http.Response, error)
-
-// RoundTrip supplies the exact response sequence requested by a stream fixture.
-func (f eventTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-// eventResponse returns a small SSE or typed-error HTTP response body.
-func eventResponse(status int, body string) *http.Response {
-	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(body))}
+func watchClient(t *testing.T, svc *fakeController, wrap func(http.Handler) http.Handler, token string) *Client {
+	t.Helper()
+	server, ca := grpcServer(t, svc, wrap)
+	c, err := New(Options{URL: server.URL, CAFile: ca, Token: token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }
 
-// logEvent supplies a sanitized log whose wire cursor agrees with its durable sequence.
-func logEvent(sequence uint64) string {
-	return fmt.Sprintf("event: log\nid: job:%d\ndata: {\"operationId\":\"job\",\"sequence\":%d,\"message\":\"[REDACTED]\"}\n\n", sequence, sequence)
-}
-
-// statusEvent supplies an operation-scoped lifecycle snapshot without a cursor.
-func statusEvent(status string) string {
-	return "event: operation\ndata: {\"id\":\"job\",\"status\":\"" + status + "\"}\n\n"
-}
-
-// TestOperationParserSplitFramesReplayAndHeartbeats checks framing independently of HTTP packet boundaries.
-func TestOperationParserSplitFramesReplayAndHeartbeats(t *testing.T) {
-	var events []OperationEvent
-	// Record consumed progress to prove replay duplicates and heartbeats are not delivered as new logs.
-	watch := &operationWatch{operationID: "job", consume: func(event OperationEvent) error { events = append(events, event); return nil }}
-	stream := ": heartbeat\r\n\r\n" + logEvent(1) + logEvent(1) + "event: reset\ndata: {\"reason\":\"history_expired\"}\n\n" + logEvent(3) + statusEvent("succeeded")
-	err := watch.readOperationFrames(chunkedEventReader{reader: strings.NewReader(stream), size: 1})
-	// Only unique logs, the reset notification and final status are application events.
-	if err != nil || len(events) != 4 || watch.cursor != "job:3" || !watch.terminal {
-		t.Fatalf("incorrect framing/replay: %v, events=%d, cursor=%s", err, len(events), watch.cursor)
+// TestStreamSemanticResponsesDoNotRetry protects authorization and protocol boundaries.
+func TestStreamSemanticResponsesDoNotRetry(t *testing.T) {
+	for _, code := range []connect.Code{connect.CodeInvalidArgument, connect.CodeUnauthenticated, connect.CodePermissionDenied, connect.CodeNotFound, connect.CodeFailedPrecondition, connect.CodeInternal} {
+		var calls atomic.Int32
+		c := watchClient(t, &fakeController{watchOperation: func(context.Context, *connect.Request[pb.EventRequest], *connect.ServerStream[pb.Event]) error {
+			calls.Add(1)
+			return controllerError(code, "DENIED", "Request denied")
+		}}, nil, "private-token")
+		err := c.WatchOperation(context.Background(), "job", "", discardOperationEvent)
+		if err == nil || calls.Load() != 1 {
+			t.Fatalf("code %v was retried or accepted (calls=%d)", code, calls.Load())
+		}
 	}
 }
 
-// TestOperationParserRejectsInvalidFrames keeps malformed identity and lifecycle data out of consumers.
-func TestOperationParserRejectsInvalidFrames(t *testing.T) {
-	cases := []string{
-		"event: unknown\ndata: {}\n\n",
-		strings.Replace(logEvent(1), "id: job:1", "id: other:1", 1),
-		strings.Replace(logEvent(1), "\"sequence\":1", "\"sequence\":2", 1),
-		strings.Replace(logEvent(1), "id: job:1\n", "", 1),
-		strings.Replace(logEvent(1), "id: job:1", "id: job:01", 1),
-		strings.Replace(logEvent(1), "id: job:1", "id: job:1\nid: job:1", 1),
-		strings.Replace(statusEvent("succeeded"), "\"job\"", "\"other\"", 1),
-		statusEvent("unrecognized"),
-		"event: reset\ndata: {\"reason\":\"unknown\"}\n\n",
-		"event: operation\nid: job:1\ndata: {}\n\n",
-		"event: log\nid: job:1\ndata: not-json-secret\n\n",
-	}
-	// Every invalid frame must fail before its payload is acknowledged or reproduced in an error.
-	for _, input := range cases {
-		checkInvalidOperationFrame(t, input)
+// TestTransientStreamFailuresReconnect retries unavailable controllers and dropped streams.
+func TestTransientStreamFailuresReconnect(t *testing.T) {
+	var calls atomic.Int32
+	c := watchClient(t, &fakeController{watchOperation: func(_ context.Context, _ *connect.Request[pb.EventRequest], out *connect.ServerStream[pb.Event]) error {
+		if calls.Add(1) == 1 {
+			return connect.NewError(connect.CodeUnavailable, errors.New("controller restarting"))
+		}
+		return out.Send(statusMessage("succeeded"))
+	}}, nil, "")
+	if err := c.WatchOperation(context.Background(), "job", "", discardOperationEvent); err != nil || calls.Load() != 2 {
+		t.Fatalf("unavailable stream did not resume: %v calls=%d", err, calls.Load())
 	}
 }
 
-// checkInvalidOperationFrame asserts safe semantic errors without printing attacker-controlled frame data.
-func checkInvalidOperationFrame(t *testing.T, input string) {
-	consumed := false
-	// A validation failure must occur before application-level delivery.
-	watch := &operationWatch{operationID: "job", consume: func(OperationEvent) error { consumed = true; return nil }}
-	err := watch.readOperationFrames(strings.NewReader(input))
-	// Raw server payloads must not leak through parser diagnostics or advance a resume position.
-	if err == nil || consumed || watch.cursor != "" || strings.Contains(err.Error(), "not-json-secret") {
-		t.Fatal("invalid event was consumed or leaked its contents")
+// TestStreamRejectsInvalidTLSWithoutRetry keeps certificate failures permanent.
+func TestStreamRejectsInvalidTLSWithoutRetry(t *testing.T) {
+	var calls atomic.Int32
+	server, _ := grpcServer(t, &fakeController{watchOperation: func(context.Context, *connect.Request[pb.EventRequest], *connect.ServerStream[pb.Event]) error {
+		calls.Add(1)
+		return nil
+	}}, nil)
+	c, err := New(Options{URL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err = c.WatchOperation(ctx, "job", "", discardOperationEvent); err == nil || errors.Is(err, context.DeadlineExceeded) || calls.Load() != 0 {
+		t.Fatalf("untrusted certificate was retried or accepted: %v", err)
 	}
 }
 
-// TestOperationParserBoundsAndPartialDisconnect checks both memory bounds and unacknowledged partial frames.
-func TestOperationParserBoundsAndPartialDisconnect(t *testing.T) {
-	// This consumer should never see either an oversized field or a frame missing its final separator.
-	watch := &operationWatch{operationID: "job", consume: func(OperationEvent) error { t.Fatal("partial or oversized event consumed"); return nil }}
-	err := watch.readOperationFrames(strings.NewReader("data: " + strings.Repeat("x", MaxOperationFrameBytes+1)))
-	// Oversized frames are permanent protocol-limit failures rather than reconnectable EOF.
-	if !eventErrorCode(err, "EVENT_LIMIT") {
-		t.Fatal("oversized event did not fail its bound")
+// TestWatchRejectsMalformedResumeBeforeNetwork prevents a cross-operation cursor from reaching transport.
+func TestWatchRejectsMalformedResumeBeforeNetwork(t *testing.T) {
+	var calls atomic.Int32
+	c := watchClient(t, &fakeController{watchOperation: func(context.Context, *connect.Request[pb.EventRequest], *connect.ServerStream[pb.Event]) error {
+		calls.Add(1)
+		return nil
+	}}, nil, "")
+	err := c.WatchOperation(context.Background(), "job", "other:1", discardOperationEvent)
+	if !eventErrorCode(err, "INVALID_EVENT_CURSOR") || calls.Load() != 0 {
+		t.Fatal("malformed cursor reached controller")
 	}
-	err = watch.readOperationFrames(strings.NewReader(strings.TrimSuffix(logEvent(1), "\n\n")))
-	// A disconnected partial frame is replayable because no cursor was committed.
-	if !errors.Is(err, io.EOF) || watch.cursor != "" {
-		t.Fatal("partial event advanced cursor")
+}
+
+// TestConsumerEOFFailureDoesNotReconnect keeps an output EOF distinct from a transport EOF.
+func TestConsumerEOFFailureDoesNotReconnect(t *testing.T) {
+	for _, failure := range []error{io.EOF, fmt.Errorf("output closed: %w", io.EOF)} {
+		var calls atomic.Int32
+		c := watchClient(t, &fakeController{watchOperation: func(_ context.Context, _ *connect.Request[pb.EventRequest], out *connect.ServerStream[pb.Event]) error {
+			calls.Add(1)
+			return out.Send(logMessage(1))
+		}}, nil, "")
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		err := c.WatchOperation(ctx, "job", "", func(OperationEvent) error { return failure })
+		cancel()
+		if err != failure || calls.Load() != 1 {
+			t.Fatalf("consumer EOF triggered a reconnect: %v calls=%d", err, calls.Load())
+		}
+	}
+}
+
+// TestWatchOperationReconnectsWithConsumedCursor checks resume cursors and duplicate suppression end to end.
+func TestWatchOperationReconnectsWithConsumedCursor(t *testing.T) {
+	var calls atomic.Int32
+	logs := 0
+	c := watchClient(t, &fakeController{watchOperation: func(_ context.Context, r *connect.Request[pb.EventRequest], out *connect.ServerStream[pb.Event]) error {
+		if r.Header().Get("Authorization") != "Bearer fixture-token" || r.Msg.OperationId != "job" {
+			t.Error("unsafe stream request")
+		}
+		if calls.Add(1) == 1 {
+			if r.Msg.Cursor != "" {
+				t.Error("unexpected initial cursor")
+			}
+			if err := out.Send(statusMessage("running")); err != nil {
+				return err
+			}
+			if err := out.Send(logMessage(1)); err != nil {
+				return err
+			}
+			return connect.NewError(connect.CodeUnavailable, errors.New("stream rotated"))
+		}
+		if r.Msg.Cursor != "job:1" {
+			t.Errorf("incorrect reconnect cursor %q", r.Msg.Cursor)
+		}
+		for _, e := range []*pb.Event{logMessage(1), logMessage(2), statusMessage("succeeded")} {
+			if err := out.Send(e); err != nil {
+				return err
+			}
+		}
+		return nil
+	}}, nil, "fixture-token")
+	err := c.WatchOperation(context.Background(), "job", "", func(event OperationEvent) error {
+		if event.Event == "log" {
+			logs++
+		}
+		return nil
+	})
+	if err != nil || calls.Load() != 2 || logs != 2 {
+		t.Fatalf("reconnect failed: %v, requests=%d, logs=%d", err, calls.Load(), logs)
+	}
+}
+
+// TestWatchCancellationNeverCancelsServer checks local cancellation between stream messages.
+func TestWatchCancellationNeverCancelsServer(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var calls atomic.Int32
+	c := watchClient(t, &fakeController{watchOperation: func(_ context.Context, _ *connect.Request[pb.EventRequest], out *connect.ServerStream[pb.Event]) error {
+		calls.Add(1)
+		return out.Send(logMessage(1))
+	}}, nil, "")
+	err := c.WatchOperation(ctx, "job", "", func(OperationEvent) error { cancel(); return nil })
+	if !errors.Is(err, context.Canceled) || calls.Load() != 1 {
+		t.Fatalf("unexpected cancellation: %v, requests=%d", err, calls.Load())
+	}
+}
+
+// TestOperationFramesRejectInvalidIdentity keeps malformed identity and lifecycle data out of consumers.
+func TestOperationFramesRejectInvalidIdentity(t *testing.T) {
+	cases := []operationFrame{
+		{event: "unknown", data: []string{"{}"}},
+		{event: "log", id: "other:1", hasID: true, data: []string{`{"operationId":"job","sequence":1}`}},
+		{event: "log", id: "job:1", hasID: true, data: []string{`{"operationId":"job","sequence":2}`}},
+		{event: "log", data: []string{`{"operationId":"job","sequence":1}`}},
+		{event: "log", id: "job:01", hasID: true, data: []string{`{"operationId":"job","sequence":1}`}},
+		{event: "operation", data: []string{`{"id":"other","status":"succeeded"}`}},
+		{event: "operation", data: []string{`{"id":"job","status":"unrecognized"}`}},
+		{event: "reset", data: []string{`{"reason":"unknown"}`}},
+		{event: "operation", id: "job:1", hasID: true, data: []string{"{}"}},
+		{event: "log", id: "job:1", hasID: true, data: []string{"not-json-secret"}},
+		{event: "log", id: "job:1", hasID: true, data: []string{strings.Repeat("x", MaxOperationFrameBytes+1)}},
+	}
+	for _, frame := range cases {
+		consumed := false
+		watch := &operationWatch{operationID: "job", consume: func(OperationEvent) error { consumed = true; return nil }}
+		err := watch.consumeFrame(frame)
+		if err == nil || consumed || watch.cursor != "" || strings.Contains(err.Error(), "not-json-secret") {
+			t.Fatal("invalid event was consumed or leaked its contents")
+		}
 	}
 }
 
 // TestOperationConsumerFailureDoesNotAcknowledge preserves replay after an output consumer fails.
 func TestOperationConsumerFailureDoesNotAcknowledge(t *testing.T) {
 	failure := errors.New("output failed")
-	// Consumer acknowledgement is deliberately withheld for this otherwise valid log.
 	watch := &operationWatch{operationID: "job", consume: func(OperationEvent) error { return failure }}
-	err := watch.readOperationFrames(strings.NewReader(logEvent(1)))
-	// Neither sequence nor cursor may move before successful consumption.
+	err := watch.consumeFrame(operationFrame{event: "log", id: "job:1", hasID: true, data: []string{`{"operationId":"job","sequence":1}`}})
 	if !errors.Is(err, failure) || watch.sequence != 0 || watch.cursor != "" {
 		t.Fatal("failed consumer advanced resume state")
 	}
 }
 
-// TestWatchOperationReconnectsWithConsumedCursor checks HTTP reconnect headers and duplicate suppression end to end.
-func TestWatchOperationReconnectsWithConsumedCursor(t *testing.T) {
-	calls := 0
-	logs := 0
-	// Split the final log across a disconnected response, then replay already consumed history on reconnect.
-	transport := eventTransport(func(request *http.Request) (*http.Response, error) {
-		calls++
-		return reconnectResponse(t, request, calls)
-	})
-	c := &Client{URL: "https://controller.test", Token: "fixture-token", HTTP: &http.Client{Transport: transport}}
-	// Count only log events; operation snapshots must not masquerade as additional durable progress.
-	err := c.WatchOperation(context.Background(), "job", "", func(event OperationEvent) error {
-		// Operation snapshots are not durable log progress.
-		if event.Event == "log" {
-			logs++
+// TestStatusWatchReconnectsToCompleteSnapshots proves an invalid snapshot never replaces acknowledged state.
+func TestStatusWatchReconnectsToCompleteSnapshots(t *testing.T) {
+	var calls atomic.Int32
+	seen := 0
+	stop := errors.New("consumer finished")
+	c := watchClient(t, &fakeController{watchStatus: func(_ context.Context, r *connect.Request[pb.StatusRequest], out *connect.ServerStream[pb.Event]) error {
+		if r.Header().Get("Authorization") != "Bearer credential" {
+			t.Error("status authority missing")
+		}
+		if calls.Add(1) == 1 {
+			return connect.NewError(connect.CodeUnavailable, errors.New("rotating"))
+		}
+		return out.Send(&pb.Event{Kind: "snapshot", JsonData: []byte(`{"id":"epoch:2","applications":[],"operations":[]}`)})
+	}}, nil, "credential")
+	err := c.WatchStatus(context.Background(), func(event StatusEvent) error {
+		if event.Snapshot != nil {
+			seen++
+			return stop
 		}
 		return nil
 	})
-	// Successful completion requires the terminal snapshot from the second connection.
-	if err != nil || calls != 2 || logs != 2 {
-		t.Fatalf("reconnect failed: %v, requests=%d, logs=%d", err, calls, logs)
+	if !errors.Is(err, stop) || calls.Load() != 2 || seen != 1 {
+		t.Fatalf("calls=%d samples=%d err=%v", calls.Load(), seen, err)
 	}
 }
 
-// reconnectResponse verifies transport identity and the exact acknowledged resume position.
-func reconnectResponse(t *testing.T, request *http.Request, call int) (*http.Response, error) {
-	// Every reconnect is an authenticated read against the configured origin.
-	if request.Method != "GET" || request.Header.Get("Authorization") != "Bearer fixture-token" {
-		t.Fatal("unsafe stream request")
-	}
-	// The first connection has no resume cursor and ends before completing its second log frame.
-	if call == 1 {
-		// Initial observation must never invent a cursor before receiving progress.
-		if request.Header.Get("Last-Event-ID") != "" {
-			t.Fatal("unexpected initial cursor")
-		}
-		return eventResponse(200, statusEvent("running")+logEvent(1)+"event: log\nid: job:2\ndata: {"), nil
-	}
-	// Partial frames must not advance the resume token beyond the last successfully consumed log.
-	if request.Header.Get("Last-Event-ID") != "job:1" {
-		t.Fatal("incorrect reconnect cursor")
-	}
-	return eventResponse(200, logEvent(1)+logEvent(2)+statusEvent("succeeded")), nil
-}
-
-// TestWatchCancellationNeverCancelsServer checks cancellation between bounded stream connections.
-func TestWatchCancellationNeverCancelsServer(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	calls := 0
-	// Return a single valid log; cancellation occurs only in its local consumer.
-	c := &Client{URL: "https://controller.test", HTTP: &http.Client{Transport: eventTransport(func(request *http.Request) (*http.Response, error) {
-		calls++
-		return eventResponse(200, logEvent(1)), nil
-	})}}
-	// Stop observing immediately after receiving progress without sending a mutation.
-	err := c.WatchOperation(ctx, "job", "", func(OperationEvent) error { cancel(); return nil })
-	// Context cancellation must be distinguishable from server operation failure.
-	if !errors.Is(err, context.Canceled) || calls != 1 {
-		t.Fatalf("unexpected cancellation: %v, requests=%d", err, calls)
+// TestStatusWatchStopsOnRevokedCredentials ensures semantic failures do not loop forever.
+func TestStatusWatchStopsOnRevokedCredentials(t *testing.T) {
+	var calls atomic.Int32
+	c := watchClient(t, &fakeController{watchStatus: func(context.Context, *connect.Request[pb.StatusRequest], *connect.ServerStream[pb.Event]) error {
+		calls.Add(1)
+		return controllerError(connect.CodeUnauthenticated, "UNAUTHORIZED", "Authentication required")
+	}}, nil, "")
+	err := c.WatchStatus(context.Background(), func(StatusEvent) error { return nil })
+	if !eventErrorCode(err, "UNAUTHORIZED") || calls.Load() != 1 {
+		t.Fatal("revoked status client retried", err)
 	}
 }
 
-// eventErrorCode matches stable semantic errors without depending on potentially sensitive provider text.
-func eventErrorCode(err error, code string) bool {
-	var failure *model.Error
-	return errors.As(err, &failure) && failure.Code == code
-}
-
-// TestOperationMultilineData checks valid SSE data folding before JSON schema validation.
-func TestOperationMultilineData(t *testing.T) {
-	count := 0
-	// Multiline JSON is one event even when the server folds it across data fields.
-	watch := &operationWatch{operationID: "job", consume: func(event OperationEvent) error {
-		var object map[string]any
-		err := json.Unmarshal(event.Data, &object)
-		count++
-		return err
-	}}
-	frame := "event: log\nid: job:1\ndata: {\"operationId\":\"job\",\ndata: \"sequence\":1}\n\n" + statusEvent("failed")
-	// A failed operation is still a successfully consumed terminal snapshot at the client transport layer.
-	if err := watch.readOperationFrames(strings.NewReader(frame)); err != nil || count != 2 {
-		t.Fatal("multiline SSE data was not preserved")
+// TestStatusFrameBoundsAndConsumerEOF preserves snapshot bounds and acknowledgement guarantees.
+func TestStatusFrameBoundsAndConsumerEOF(t *testing.T) {
+	valid := operationFrame{event: "snapshot", data: []string{`{"id":"epoch:1","applications":[],"operations":[]}`}}
+	err := consumeStatusFrame(valid, func(StatusEvent) error { return io.EOF })
+	var delivery *eventConsumerFailure
+	if !errors.As(err, &delivery) {
+		t.Fatal("consumer EOF lost identity")
+	}
+	err = consumeStatusFrame(operationFrame{event: "snapshot", data: []string{strings.Repeat("x", MaxOperationFrameBytes+1)}}, func(StatusEvent) error { return nil })
+	if !eventErrorCode(err, "EVENT_LIMIT") {
+		t.Fatal("oversized status frame accepted", err)
 	}
 }

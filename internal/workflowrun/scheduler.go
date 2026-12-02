@@ -50,23 +50,38 @@ func (e *Engine) dispatch() {
 		if e.active[run.ID] != nil {
 			continue
 		}
-		// An inactive running lease can remain after a failed durable terminal write.
-		if run.Status == "running" {
-			run, err = e.recoverRun(run)
-			// A failed recovery write cannot grant a replacement execution lease.
-			if err != nil {
-				continue
-			}
-		}
-		// Backoff releases the pod and worker slot while retaining a durable wake time.
-		if run.ReadyAt > time.Now().UnixMilli() {
+		prepared, runnable := e.prepareRunForDispatch(run)
+		// Skip runs that remain waiting, sleeping in backoff, or failed lease recovery.
+		if !runnable {
 			continue
 		}
 		ctx, cancel := context.WithCancel(e.ctx)
-		e.active[run.ID] = cancel
+		e.active[prepared.ID] = cancel
 		e.wg.Add(1)
-		go e.work(ctx, run, cancel)
+		go e.work(ctx, prepared, cancel)
 	}
+}
+
+// prepareRunForDispatch recovers stale leases, wakes ready waiting runs, and enforces backoff delays.
+func (e *Engine) prepareRunForDispatch(run Run) (Run, bool) {
+	var err error
+	// An inactive running lease can remain after a failed durable terminal write.
+	if run.Status == "running" {
+		run, err = e.recoverRun(run)
+		// A failed recovery write cannot grant a replacement execution lease.
+		if err != nil {
+			return run, false
+		}
+	}
+	// Waiting runs stay idle with zero pod cost until their signal arrives or deadline passes.
+	if run.Status == "waiting" && !e.wakeWaitingRun(&run) {
+		return run, false
+	}
+	// Backoff releases the pod and worker slot while retaining a durable wake time.
+	if run.ReadyAt > time.Now().UnixMilli() {
+		return run, false
+	}
+	return run, true
 }
 
 // work owns one pod attempt and always reconciles its resources before releasing the slot.
@@ -218,9 +233,14 @@ func (e *Engine) cleanup(fallback Run) {
 		e.deferCleanup(id)
 		return
 	}
+	e.finalizeCleanedRun(id)
+}
+
+// finalizeCleanedRun commits the post-cleanup run status and notifies synchronous waiters or the scheduler.
+func (e *Engine) finalizeCleanedRun(id string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	run, err = e.Get(id)
+	run, err := e.Get(id)
 	// Re-read cancellation and other lifecycle changes after external cleanup.
 	if err != nil {
 		return
@@ -235,20 +255,25 @@ func (e *Engine) cleanup(fallback Run) {
 		run.Status = "cleanup"
 	}
 	// Only a durable cleanup outcome can become a terminal receipt.
-	if run.Status != "cleanup" {
-		return
-	}
-	// Successful or cancelled runs retain history but need no recovery executable.
-	if !e.releaseTerminalArtifacts(run) {
+	if run.Status != "cleanup" || !e.releaseTerminalArtifacts(run) {
 		return
 	}
 	run.Status, run.Outcome = run.Outcome, ""
 	restoreTimerWake(&run)
 	_ = e.commit(&run, nil, event("resources-cleaned", nil, nil))
+	// Wake any synchronous callers waiting for a terminal run outcome.
+	if isTerminalStatus(run.Status) {
+		e.notifyWaiters(run)
+	}
+	// Re-notify the scheduler immediately when a buffered signal already satisfies a waiting run.
+	if run.Status == "queued" && run.ReadyAt == 0 {
+		e.notify()
+	}
 }
 
 // releaseTerminalArtifacts drops pinned executables once a run reaches a final non-resumable state.
 func (e *Engine) releaseTerminalArtifacts(run Run) bool {
+	// Keep pinned executables for resumable, failed, blocked, or waiting runs.
 	if run.Outcome != "succeeded" && run.Outcome != "cancelled" {
 		return true
 	}
@@ -257,8 +282,14 @@ func (e *Engine) releaseTerminalArtifacts(run Run) bool {
 
 // restoreTimerWake re-arms ReadyAt after a sleeping workflow pod has been cleaned up.
 func restoreTimerWake(run *Run) {
+	// A sleeping timer preserves WakeAt as its next dispatch ReadyAt.
 	if run.Status == "queued" && run.WakeAt > 0 {
 		run.ReadyAt, run.WakeAt = run.WakeAt, 0
+		return
+	}
+	// If a signal arrived while the waiting pod was cleaning up, queue immediately.
+	if run.Status == "waiting" && run.WaitingSignal != "" && len(run.Signals[run.WaitingSignal]) > 0 {
+		run.Status, run.WakeAt, run.ReadyAt = "queued", 0, 0
 	}
 }
 

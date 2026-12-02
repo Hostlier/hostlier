@@ -1,6 +1,9 @@
 package model
 
-import "context"
+import (
+	"context"
+	"io"
+)
 
 // DatabaseItem is a hashed Redis value with its absolute native expiration time.
 type DatabaseItem struct {
@@ -21,4 +24,17 @@ type DatabaseEvidence struct {
 type DatabaseRecoveryManager interface {
 	Evidence(context.Context, string, ResourceContext) (DatabaseEvidence, error)
 	Fence(context.Context, string, bool, ResourceContext) error
+}
+
+// StreamingBackupManager streams native engine backups and restores without imposing
+// the legacy 64 MiB in-memory buffer limit.
+type StreamingBackupManager interface {
+	BackupTo(context.Context, string, ResourceContext, io.Writer) (int64, error)
+	RestoreFrom(context.Context, string, io.Reader, int64, ResourceContext) error
+}
+
+// VolumeBackupManager streams verified application volume archives for backup and recovery.
+type VolumeBackupManager interface {
+	BackupVolumeTo(ctx context.Context, app, volume string, dst io.Writer) (int64, error)
+	RestoreVolumeFrom(ctx context.Context, app, volume string, src io.Reader, size int64) error
 }

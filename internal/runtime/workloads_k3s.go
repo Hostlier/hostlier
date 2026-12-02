@@ -71,6 +71,10 @@ func groupSecretData(values map[string]string) map[string]string {
 	out := map[string]string{}
 	// Slash separates component scope internally and cannot occur in environment identifiers.
 	for key, value := range values {
+		// Gateway auth secrets remain in the controller and never enter pod Secrets.
+		if key == model.FunctionAuthSecretKey {
+			continue
+		}
 		out[strings.ReplaceAll(key, "/", ".")] = value
 	}
 	return out

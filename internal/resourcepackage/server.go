@@ -92,7 +92,11 @@ func execute(engine string, req resourceprotocol.Request) resourceprotocol.Respo
 	if err != nil {
 		return failure(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	timeout := 15 * time.Minute
+	if req.DataFile != "" {
+		timeout = 2 * time.Hour
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	return dispatch(ctx, manager, engine, req)
 }
@@ -161,13 +165,21 @@ func observation(ctx context.Context, m model.ResourceManager, r resourceprotoco
 		v.Logs, err = m.Logs(ctx, r.Name)
 	// Dispatch only this explicitly supported operation.
 	case "backup":
-		v.Data, err = m.(backupManager).Backup(ctx, r.Name, c)
+		if r.DataFile != "" {
+			v.DataSize, err = backupToFile(ctx, m, r, c)
+		} else {
+			v.Data, err = m.(backupManager).Backup(ctx, r.Name, c)
+		}
 	// Dispatch only this explicitly supported operation.
 	case "plan-resize", "resize":
 		return allocationObservation(ctx, m, r, c)
 	// Dispatch only this explicitly supported operation.
 	case "restore":
-		err = m.(backupManager).Restore(ctx, r.Name, r.Data, c)
+		if r.DataFile != "" {
+			err = restoreFromFile(ctx, m, r, c)
+		} else {
+			err = m.(backupManager).Restore(ctx, r.Name, r.Data, c)
+		}
 	// Dispatch only this explicitly supported operation.
 	default:
 		err = model.Err("RESOURCE_OPERATION", "Unsupported resource operation")

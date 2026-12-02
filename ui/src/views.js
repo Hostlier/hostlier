@@ -59,7 +59,7 @@ function reconcileObservations(container,next){
 
 export class Pages {
   constructor(root,{api,propose}) {
-    this.navigation=Navigation(document.querySelector('.navigation'));this.root=root;this.api=api;this.propose=propose;this.state={};this.sequence=0;this.requesting=false;this.snapshot=null;
+    this.navigation=Navigation(document.querySelector('.navigation'));this.root=root;this.api=api;this.propose=propose;this.state={};this.sequence=0;this.requesting=false;this.snapshot=null;this.approvalTimers=new Set();
     document.addEventListener('click',event=>{
       const link=event.target.closest('a[data-route]');if(!link||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
       event.preventDefault();const target=new URL(link.href,location);if(target.href===location.href){this.navigation.select(this.page,this.appName,this.appView);return;}history.pushState(null,'',link.href);this.navigate();
@@ -75,6 +75,7 @@ export class Pages {
   command(args,host) {return commandLine(args,this.connection||{},host);}
   setConnection(state) {this.connection=state;for(const code of this.root.querySelectorAll(".cli-command"))text(code,this.command(JSON.parse(code.dataset.cliArgs),code.dataset.cliHost));}
   domainContext() {const sequence=this.sequence;return {api:this.api,snapshot:()=>this.snapshot,connection:()=>this.connection||{},openConnection:()=>{const panel=document.getElementById('link-panel');if(panel){panel.hidden=false;panel.scrollIntoView?.({behavior:'smooth',block:'start'});document.getElementById('controller-url')?.focus();}},command:(args,host)=>this.command(args,host),current:()=>this.sequence===sequence};}
+  proposalContext() {const sequence=this.sequence;return {api:this.api,connection:()=>this.connection||{},current:()=>this.sequence===sequence,timers:this.approvalTimers,onComplete:()=>{this.refresh();}};}
   reset() {this.sequence++;this.requesting=false;this.data=null;this.snapshot=null;this.navigate();}
   heading(title,description,parent) {
     document.title=`Hostlier · ${title}`;text(document.getElementById('page-title'),title);text(document.getElementById('page-description'),description);
@@ -82,6 +83,8 @@ export class Pages {
     if(parent)crumbs.append(routeLink(`← ${parent.label}`,parent.path));
   }
   navigate() {
+    for(const timer of this.approvalTimers)clearTimeout(timer);
+    this.approvalTimers.clear();
     this.sequence++;this.requesting=false;this.paused=false;this.domain=null;this.data=null;this.detailSignature=null;this.diagnosticError=null;this.component=null;this.actionButtons=null;this.observedFacts=null;this.appOverviewKpis=null;this.memoryGrantsBody=null;this.cronKpis=null;this.cronRunsBody=null;this.readFailures={};this.diagnosticLoaded=false;this.workflowBody=null;this.appName=null;this.appView=null;this.appOperations=null;this.appGridSignature=null;this.tunnels=[];this.historyView=null;this.runtimePanel=null;this.runtimeBusy=false;this.runtimeVersion=0;this.runtimeMetadata=false;this.lastMetricRecords=[];this.metricCategory='all';this.metricScope='all';this.showAdvancedMetrics=false;this.lastStreamGen=this.snapshot?.generation??null;this.lastStreamTelemetry=this.telemetryKey(this.snapshot);this.lastStreamId=this.snapshot?.id??null;this.root.replaceChildren();this.error=element('p','notice');this.error.hidden=true;this.root.append(this.error);
     const parts=location.pathname.split('/').filter(Boolean);this.page=parts[0]||'overview';
     try{this.identity=parts[1]?decodeURIComponent(parts[1]):null;}catch{this.identity=null;this.page='missing';}
@@ -103,15 +106,22 @@ export class Pages {
     else if(this.page==='logs')this.history('logs');
     else if(this.page==='observability')this.observability();
     else if(this.identity&&['deployments','operations','tunnels'].includes(this.page))this.detail();
-    else if(['resources','hosts','recovery','access','settings','workflows'].includes(this.page)){const body=element('div');this.root.append(body);this.domain=new DomainView(body,this.page,this.identity,this.domainContext());}
+    else if(['resources','hosts','recovery','access','settings','workflows','functions'].includes(this.page)){const body=element('div');this.root.append(body);this.domain=new DomainView(body,this.page,this.identity,this.domainContext());}
     else this.root.append(EmptyState('Page not found','Use the navigation to open your dashboard.'));
     this.update(this.snapshot,this.state);this.refresh();document.querySelector('main').focus({preventScroll:true});window.scrollTo(0,0);
   }
   overview() {
     this.overviewSummary=element('div','overview-summary');
+    const bar=element('div','overview-actions');
     this.appSummary=element('p','application-summary','Loading applications…');
+    const quickLinks=element('div','inline-form-actions');
+    quickLinks.append(
+      routeLink('Workflows & run →','/workflows','button'),
+      routeLink('Serverless functions →','/functions','button')
+    );
+    bar.append(this.appSummary,quickLinks);
     this.appGrid=element('div','application-grid');this.tunnelNotice=element('p','inventory-freshness');this.tunnelNotice.hidden=true;this.tunnelNotice.setAttribute('role','status');
-    this.root.append(this.overviewSummary,this.appSummary,this.tunnelNotice,this.appGrid);
+    this.root.append(this.overviewSummary,bar,this.tunnelNotice,this.appGrid);
   }
   renderOverviewSummary(apps,observations) {
     const isMemory=this.snapshot?.runtime==='memory'||(apps.length>0&&apps.every(a=>a.spec?.kind==='memory'));
@@ -138,7 +148,9 @@ export class Pages {
       return;
     }
     const cronCount=apps.filter(a=>a.spec?.kind==='cron').length;
-    const serviceApps=apps.filter(a=>a.spec?.kind!=='cron'&&a.spec?.kind!=='memory');
+    const workflowCount=apps.filter(a=>a.spec?.kind==='workflow').length;
+    const functionCount=apps.filter(a=>a.spec?.kind==='function').length;
+    const serviceApps=apps.filter(a=>!['cron','memory','workflow'].includes(a.spec?.kind));
     const running=serviceApps.filter(a=>{const obs=observations.get(a.name);return obs?.available&&obs.running;}).length;
     const oomCount=serviceApps.filter(a=>observations.get(a.name)?.oomKilled).length;
     let totalCpu=0,hasCpu=false,totalMem=0,hasMem=false;
@@ -148,6 +160,8 @@ export class Pages {
     }
     const telemetry=this.snapshot?.telemetry;
     const detailBits=[];
+    if(functionCount)detailBits.push(`${functionCount} function${functionCount===1?'':'s'}`);
+    if(workflowCount)detailBits.push(`${workflowCount} workflow${workflowCount===1?'':'s'}`);
     if(cronCount)detailBits.push(`${cronCount} cron${cronCount===1?'':'s'}`);
     detailBits.push(`${this.tunnels.length} tunnel${this.tunnels.length===1?'':'s'}`);
     strip.append(
@@ -172,17 +186,19 @@ export class Pages {
       const tunnel=app.kind==='tunnel', key=app.kind+':'+app.name;
       const isMemory=!tunnel&&app.spec?.kind==='memory';
       const isCron=!tunnel&&app.spec?.kind==='cron';
+      const isWorkflow=!tunnel&&app.spec?.kind==='workflow';
+      const isFunction=!tunnel&&app.spec?.kind==='function';
       const observed=observations.get(app.name);const card=existing.get(key)||routeLink('',tunnel?'/tunnels/'+encodeURIComponent(app.name):appPath(app.name),'application-card');card.dataset.name=app.name;card.dataset.key=key;retained.add(key);card.replaceChildren();
       const top=element('div','application-card-top');const badge=StatusBadge();
-      const statusLabel=tunnel?app.status:isCron?(app.status||'scheduled'):isMemory?(app.status||'running'):observed?.available?(observed.oomKilled?'out of memory':observed.status==='sleeping'?'sleeping':observed.running?'running':'stopped'):'unavailable';
-      const statusTone=tunnel?(app.status==='connected'?'active':'default'):isCron?(app.status==='paused'?'default':'active'):isMemory?(app.status==='stopped'?'default':'active'):observed?.oomKilled?'attention':observed?.available&&observed.running?'active':'default';
+      const statusLabel=tunnel?app.status:isCron?(app.status||'scheduled'):(isMemory||isWorkflow)?(app.status||'running'):observed?.available?(observed.oomKilled?'out of memory':observed.status==='sleeping'?'sleeping':observed.running?'running':'stopped'):isFunction?(app.status||'sleeping'):'unavailable';
+      const statusTone=tunnel?(app.status==='connected'?'active':'default'):isCron?(app.status==='paused'?'default':'active'):(isMemory||isWorkflow)?(app.status==='stopped'?'default':'active'):observed?.oomKilled?'attention':observed?.available&&observed.running?'active':'default';
       badge.update(statusLabel,statusTone);
       top.append(element('span','application-symbol',app.name.slice(0,1).toUpperCase()),badge.node);
       const name=element('div','application-name-row');
-      const typeLabel=tunnel?'Tunnel':isMemory?'Memory':isCron?'Cron':'App';
+      const typeLabel=tunnel?'Tunnel':isMemory?'Memory':isCron?'Cron':isWorkflow?'Workflow':isFunction?'Function':'App';
       name.append(element('h2','app-name',app.name),element('span','workload-type',typeLabel));
       if(!tunnel&&app.swarmId&&app.swarmId!=='default')name.append(element('span','workload-type',app.swarmId));
-      const addressText=tunnel?(app.url||'Tunnel'):isMemory?`${Object.keys(app.spec?.exports||{}).length} exported path${Object.keys(app.spec?.exports||{}).length===1?'':'s'}`:isCron?describeCronTarget(app.spec).summary:app.url||app.spec?.route||'Private application';
+      const addressText=tunnel?(app.url||'Tunnel'):isMemory?`${Object.keys(app.spec?.exports||{}).length} exported path${Object.keys(app.spec?.exports||{}).length===1?'':'s'}`:isCron?describeCronTarget(app.spec).summary:isWorkflow?(app.spec?.api?.route||app.spec?.schedule||'Durable workflow'):app.url||app.spec?.route||'Private application';
       card.append(top,name,element('p','application-address',addressText));
       if(!tunnel){
         const stats=element('div','application-stats');
@@ -199,6 +215,14 @@ export class Pages {
           addStat('Schedule',app.spec?.schedule||'—');
           addStat('Time zone',app.spec?.timeZone||'UTC');
           addStat('Driver',target.driver);
+        }else if(isWorkflow){
+          addStat('Package',app.spec?.source?.workflow?.package||'—');
+          addStat('API',app.spec?.api?.route?(app.spec.api.auth?.mode||'controller'):'Off');
+          addStat('Schedule',app.spec?.schedule||'On-demand');
+        }else if(isFunction){
+          addStat('Auth',(app.spec?.auth?.mode||'public').toUpperCase());
+          addStat('Idle sleep',app.spec?.idleTimeout||'5m');
+          addStat('Timeout',`${app.spec?.timeoutSeconds||30}s`);
         }else{
           const replicas=observed?.available?`${observed.readyReplicas??'—'}/${observed.desiredReplicas}`:'—';
           const cpuStr=observed?.usage?.cpuCores!=null?formatCpu(observed.usage.cpuCores):app.spec?.resources?.cpu?`${app.spec.resources.cpu} CPU lim`:'—';
@@ -215,10 +239,10 @@ export class Pages {
         card.append(stats);
       }
       const bottom=element('div','application-card-bottom');
-      const imgInfo=tunnel?{label:'Bridge · '+app.bridgeId,full:''}:isMemory?{label:'Memory controller',full:''}:isCron?{label:describeCronTarget(app.spec).driver+' schedule',full:''}:formatImage(app.spec?.image,{compact:true});
+      const imgInfo=tunnel?{label:'Bridge · '+app.bridgeId,full:''}:isMemory?{label:'Memory controller',full:''}:isCron?{label:describeCronTarget(app.spec).driver+' schedule',full:''}:isWorkflow?{label:'Durable workflow',full:''}:formatImage(app.spec?.image,{compact:true});
       const leftLabel=element('span','',imgInfo.label||'Application');
       if(imgInfo.full)leftLabel.title=imgInfo.full;
-      bottom.append(leftLabel,element('span','',tunnel?'View tunnel →':isMemory?'View exports →':isCron?'View schedule →':'Open dashboard →'));card.append(bottom);if(card!==cursor)this.appGrid.insertBefore(card,cursor);cursor=card.nextElementSibling;
+      bottom.append(leftLabel,element('span','',tunnel?'View tunnel →':isMemory?'View exports →':isCron?'View schedule →':isWorkflow?'Manage workflow →':isFunction?'Invoke & inspect →':'Open dashboard →'));card.append(bottom);if(card!==cursor)this.appGrid.insertBefore(card,cursor);cursor=card.nextElementSibling;
     }
     for(const [name,card] of existing)if(!retained.has(name))card.remove();
   }

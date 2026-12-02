@@ -171,7 +171,7 @@ func scopedProjectOptions(p model.Project, allowed []string, allowVolumes, allow
 	if p.Kind == "memory" || len(p.Exports) > 0 {
 		return false
 	}
-	if !allowCron && (p.Kind == model.CronKind || len(p.Cron) > 0) {
+	if !allowCron && (p.Kind == model.CronKind || len(p.Cron) > 0 || (p.Kind == model.FunctionKind && p.Schedule != "")) {
 		return false
 	}
 	// Workflows, host binds and dependencies may execute external provisioning during preparation.
@@ -183,6 +183,10 @@ func scopedProjectOptions(p model.Project, allowed []string, allowVolumes, allow
 	}
 	// Native Fused bindings are checked before they are lowered to environment references.
 	if p.Fused != nil && !allowFused && !containsName(allowed, p.Fused.TokenSecret) {
+		return false
+	}
+	// Function gateway auth secrets must also be named in the owner's explicit grant.
+	if authSecret := model.FunctionAuthSecretName(p.Auth); authSecret != "" && !containsName(allowed, authSecret) {
 		return false
 	}
 	// Every environment-secret reference must be named in the owner's explicit grant.

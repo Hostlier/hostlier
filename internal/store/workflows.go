@@ -52,7 +52,7 @@ func (s *Store) WorkflowRuns(kind string, active bool, limit int) ([]workflowrun
 	order := " ORDER BY created_at DESC,id"
 	// Drivers select their own leases; management can read every execution kind.
 	if active {
-		query += " AND status IN ('queued','running','cleanup')"
+		query += " AND status IN ('queued','running','cleanup','waiting')"
 		order = " ORDER BY created_at,id"
 	}
 	rows, err := s.db.Query(query+order+" LIMIT ?", kind, kind, limit)

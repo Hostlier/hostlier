@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"hostlier/internal/config"
+	"hostlier/internal/model"
 	"hostlier/internal/store"
 )
 
@@ -26,27 +27,48 @@ func (c *Controller) apiDomains(r *http.Request, p []string, actor string) (any,
 	return endpointNotFound()
 }
 
-// addDomain normalizes and durably adds a domain without duplicate entries.
+// addDomain normalizes and durably adds one or more domains atomically without duplicate entries.
 func (c *Controller) addDomain(r *http.Request, p []string) (any, error) {
 	var b domainRequest
 	// Reject malformed JSON and unrecognized request fields before using caller input.
 	if err := decode(r, &b); err != nil {
 		return nil, err
 	}
-	domain, err := config.NormalizeDomain(b.Domain)
-	// Reject malformed domain input before comparing or persisting it.
-	if err != nil {
-		return nil, err
+	if b.Domain != "" && len(b.Domains) > 0 {
+		return nil, model.Err("INVALID_REQUEST", "Provide either domain or domains, not both")
 	}
-	// Process the full allowlist before committing an authoritative domain update.
-	for _, existing := range c.state.Domains {
-		// Treat duplicate additions as successful reads without changing state.
-		if domain == existing {
-			return map[string]any{"domains": c.state.Domains}, nil
+	inputs := b.Domains
+	if b.Domain != "" {
+		inputs = []string{b.Domain}
+	}
+	if len(inputs) == 0 || len(inputs) > 100 {
+		return nil, model.Err("INVALID_DOMAIN", "Provide between 1 and 100 domains")
+	}
+	existing := map[string]bool{}
+	for _, d := range c.state.Domains {
+		existing[d] = true
+	}
+	next := append([]string{}, c.state.Domains...)
+	added := false
+	// Normalize and validate every requested domain before mutating state.
+	for _, raw := range inputs {
+		domain, err := config.NormalizeDomain(raw)
+		if err != nil {
+			return nil, err
 		}
+		if existing[domain] {
+			continue
+		}
+		existing[domain] = true
+		next = append(next, domain)
+		added = true
 	}
-	// Require the controller to accept this request before advancing the command workflow.
-	if err := c.setDomains(append(append([]string{}, c.state.Domains...), domain)); err != nil {
+	// Treat duplicate-only additions as successful reads without changing state.
+	if !added {
+		return map[string]any{"domains": c.state.Domains}, nil
+	}
+	// Commit all new domains atomically in a single validated config write.
+	if err := c.setDomains(next); err != nil {
 		return nil, err
 	}
 	return map[string]any{"domains": c.state.Domains}, nil
@@ -75,5 +97,6 @@ func (c *Controller) removeDomain(r *http.Request, p []string) (any, error) {
 
 // domainRequest bounds the recognized JSON fields for this API action.
 type domainRequest struct {
-	Domain string `json:"domain"`
+	Domain  string   `json:"domain,omitempty"`
+	Domains []string `json:"domains,omitempty"`
 }

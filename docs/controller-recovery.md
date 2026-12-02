@@ -1,12 +1,41 @@
 # Controller metadata recovery
 
-The controller stores its aggregate state in `state.db` using SQLite transactions with FULL synchronization. Workflow records and the event cursor commit together. On first open, a legacy `state.json` is authenticated and migrated as one snapshot. Keep the original `secret.key`: losing it makes encrypted credentials and workflow results unrecoverable. One controller process exclusively owns a state directory.
+The controller stores its aggregate state in `state.db` using SQLite WAL mode with FULL synchronization. Workflow records and the event cursor commit together. On first open, a legacy `state.json` is authenticated and migrated as one snapshot. Keep the original `secret.key`: losing it makes encrypted credentials and workflow results unrecoverable. One controller process exclusively owns a state directory.
 
-Stop the source controller before backing up. For the Caddy edge, also stop `caddy.service` while collecting its ACME account and certificate state so it cannot renew or rewrite files during the snapshot:
+Controller metadata backups can run **online without stopping `hostlier.service`**: when the controller is running, `hostlier-controller backup` coordinates a consistent SQLite `VACUUM INTO` snapshot over the protected local Unix socket (or reads the WAL database directly if invoked without a socket). Use `--sqlite-only` to write only a standalone `0600` copy of `state.db`. For the Caddy edge, stop `caddy.service` only if you need an offline freeze of ACME renewals during the snapshot:
 
 ```sh
-sudo systemctl stop hostlier
+# Full online metadata bundle (works while hostlier.service stays running)
 sudo hostlier-controller backup --state-dir /var/lib/hostlier --output /secure/controller.tar
+
+# Live standalone SQLite copy only (mode 0600, no service stop required)
+sudo hostlier-controller backup --state-dir /var/lib/hostlier --output /secure/state.db --sqlite-only
+```
+
+### Automated offsite controller backups to S3
+
+You can also schedule encrypted offsite controller metadata backups to any S3-compatible destination configured in `/etc/hostlier/data.yaml` (using the independent 32-byte recovery key and the distinct `HOSTLIER-CTRL-S3-v1` chunked AES-256-GCM envelope under `<prefix>/controller/<id>.hcb`, with S3 multipart upload above 16 MiB and survivor-verified retention pruning):
+
+```sh
+hostlier backup policy ctrl-daily --controller --destination offsite --every 24h --retain 7
+hostlier backup run ctrl-daily --watch
+hostlier backup controller-objects offsite
+```
+
+### Single-command disaster recovery onto a replacement VPS
+
+Use `hostlier-controller recover` to verify an archive (local `--input` or offsite `--from-s3 OBJECT_ID|latest`), restore controller metadata into the absent state directory, optionally reinstall staged `/etc/hostlier` and `/var/lib/caddy` assets (`--install-config`), and emit the complete database, volume, and application recovery inventory with exact next-step commands:
+
+```sh
+# Preview and verify without touching disk
+sudo hostlier-controller recover \
+  --from-s3 latest --data-config /etc/hostlier/data.yaml --destination offsite \
+  --state-dir /var/lib/hostlier --dry-run
+
+# Restore metadata + reinstall staged config and print DB/volume restore commands
+sudo hostlier-controller recover \
+  --from-s3 latest --data-config /etc/hostlier/data.yaml --destination offsite \
+  --state-dir /var/lib/hostlier --source-stopped --install-config
 ```
 
 The owner-only checksummed archive includes a consistent SQLite snapshot, the original encryption key, packages and adapter metadata, installed configuration, Nginx certificate material under `/etc/hostlier`, and Caddy ACME accounts and certificates under `/var/lib/caddy`. Treat it as a secret. It excludes live database contents and application volumes; back those up separately with the engine or storage provider. Public ACME account state and certificates require the same care as other credentials.

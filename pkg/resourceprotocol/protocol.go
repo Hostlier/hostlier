@@ -20,6 +20,7 @@ type Request struct {
 	Fenced                    bool                      `json:"fenced,omitempty"`
 	Purge                     bool                      `json:"purge"`
 	Data                      []byte                    `json:"data,omitempty"`
+	DataFile                  string                    `json:"dataFile,omitempty"`
 }
 
 // Response carries one bounded result without process diagnostics.
@@ -32,5 +33,6 @@ type Response struct {
 	Connection map[string]string      `json:"connection,omitempty"`
 	Logs       string                 `json:"logs,omitempty"`
 	Data       []byte                 `json:"data,omitempty"`
+	DataSize   int64                  `json:"dataSize,omitempty"`
 	Error      *model.Error           `json:"error,omitempty"`
 }

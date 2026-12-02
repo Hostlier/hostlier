@@ -11,6 +11,7 @@ import (
 // recoveryInput contains only nonsecret, independently reviewed recovery intent.
 type recoveryInput struct {
 	Name                   string `json:"name"`
+	TargetKind             string `json:"targetKind,omitempty"`
 	Resource               string `json:"resource"`
 	Target                 string `json:"target"`
 	Destination            string `json:"destination"`
@@ -55,7 +56,7 @@ func (c *Controller) recoveryDestinations(r *http.Request, p []string) (any, err
 		return endpointNotFound()
 	}
 	// Advance only after the required recovery invariant holds.
-	if len(p) == 4 && p[3] == "objects" {
+	if len(p) == 4 && (p[3] == "objects" || p[3] == "controller-objects" || p[3] == "volume-objects") {
 		d := c.opts.RecoveryDestinations[p[2]]
 		// Advance only after the required recovery invariant holds.
 		if d == nil {
@@ -65,7 +66,16 @@ func (c *Controller) recoveryDestinations(r *http.Request, p []string) (any, err
 		defer c.wg.Done()
 		c.mu.Unlock()
 		defer c.mu.Lock()
-		keys, err := d.Objects.List(r.Context())
+		var keys []string
+		var err error
+		switch p[3] {
+		case "controller-objects":
+			keys, err = listTypedRecoveryObjects(r.Context(), d, "controller", ".hcb")
+		case "volume-objects":
+			keys, err = listTypedRecoveryObjects(r.Context(), d, "volumes", ".hvb")
+		default:
+			keys, err = d.Objects.List(r.Context())
+		}
 		// Propagate failure before performing the next recovery side effect.
 		if err != nil {
 			return nil, model.Err("RECOVERY_STORAGE", "S3 inventory unavailable")
@@ -141,6 +151,29 @@ func (c *Controller) createBackupPolicy(r *http.Request, input recoveryInput) (a
 	if c.state.BackupPolicies[input.Name] != nil && input.Name != "" {
 		return nil, model.Err("RECOVERY_POLICY", "Policy names are immutable; disable the old policy and approve a new name")
 	}
+	if input.TargetKind == "controller" || input.Resource == controllerBackupResource {
+		if _, err := c.recoveryDestination(input.Destination, input.DestinationFingerprint); err != nil {
+			return nil, err
+		}
+		policy := &BackupPolicy{
+			TargetKind:             "controller",
+			Name:                   input.Name,
+			Resource:               controllerBackupResource,
+			Destination:            input.Destination,
+			DestinationFingerprint: input.DestinationFingerprint,
+			EverySeconds:           input.EverySeconds,
+			Retain:                 input.Retain,
+			Enabled:                true,
+			NextRun:                c.opts.Now().Add(time.Duration(input.EverySeconds) * time.Second).UnixMilli(),
+		}
+		if approval, ok := r.Context().Value(humanExecutionKey{}).(*HumanApproval); ok {
+			policy.KeyFingerprint = approval.CredentialID
+		}
+		_, policy.FleetScheduled = r.Context().Value(fleetContext{}).(hostAuthority)
+		c.state.BackupPolicies[input.Name] = policy
+		c.state.Generation++
+		return policy, nil
+	}
 	source, err := c.validateRecoverySource(input.Resource)
 	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
@@ -189,6 +222,15 @@ func (c *Controller) validateRecoverySource(name string) (*ResourceRecord, error
 
 // queueBackup reserves a unique verification target and durably accepts one policy-bound job.
 func (c *Controller) queueBackup(policy *BackupPolicy) (any, error) {
+	if policy.TargetKind == "controller" {
+		return c.queueControllerBackup(policy)
+	}
+	if policy.TargetKind == "volume" {
+		return c.queueVolumeBackup(policy)
+	}
+	if policy.LocalOnly {
+		return c.queueLocalBackup(policy)
+	}
 	source, err := c.validateRecoverySource(policy.Resource)
 	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
@@ -201,7 +243,41 @@ func (c *Controller) queueBackup(policy *BackupPolicy) (any, error) {
 	id := random()
 	target := source.Spec
 	target.Name = "restorecheck-" + id[:20]
-	job := &RecoveryJob{ID: id, Kind: "backup", Status: "queued", Phase: "accepted", Source: source.Name, SourceSpec: source.Spec, Target: target, Destination: policy.Destination, DestinationFingerprint: policy.DestinationFingerprint, Policy: policy.Name, CreatedAt: c.opts.Now().UnixMilli()}
+	job := &RecoveryJob{ID: id, Kind: "backup", Status: "queued", Phase: "accepted", Source: source.Name, SourceSpec: source.Spec, Target: target, Destination: policy.Destination, DestinationFingerprint: policy.DestinationFingerprint, Policy: policy.Name, CreatedAt: c.opts.Now().UnixMilli(), OwnerApplication: policy.OwnerApplication, OwnerDependency: policy.OwnerDependency, SwarmID: policy.SwarmID}
+	return c.acceptRecoveryJob(job)
+}
+
+// queueLocalBackup schedules a local encrypted backup for a service-owned DB without requiring S3.
+func (c *Controller) queueLocalBackup(policy *BackupPolicy) (any, error) {
+	source := c.state.Resources[policy.Resource]
+	if source == nil || source.Status != "running" {
+		return nil, model.Err("RECOVERY_SOURCE", "A running managed database is required")
+	}
+	if c.resourceBusy(policy.Resource) {
+		return nil, model.Err("RESOURCE_BUSY", "Database has retained work or a recovery fence")
+	}
+	_, hasStream := c.opts.ResourceManager.(model.StreamingBackupManager)
+	_, hasLegacy := c.opts.ResourceManager.(backupManager)
+	if !hasStream && !hasLegacy {
+		return nil, model.Err("RECOVERY_UNSUPPORTED", "Resource package requires native backup support")
+	}
+	if !c.backupPolicyLive(policy) {
+		return nil, model.Err("RECOVERY_POLICY", "Policy authority expired or source changed")
+	}
+	id := random()
+	job := &RecoveryJob{
+		ID:               id,
+		Kind:             "local-backup",
+		Status:           "queued",
+		Phase:            "accepted",
+		Source:           source.Name,
+		SourceSpec:       source.Spec,
+		Policy:           policy.Name,
+		CreatedAt:        c.opts.Now().UnixMilli(),
+		OwnerApplication: policy.OwnerApplication,
+		OwnerDependency:  policy.OwnerDependency,
+		SwarmID:          policy.SwarmID,
+	}
 	return c.acceptRecoveryJob(job)
 }
 

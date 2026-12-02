@@ -27,6 +27,10 @@ func (s *session) scaffoldInitProject(root, kind string) (model.Project, error) 
 	if kind == "cron" {
 		return s.scaffoldStandaloneCronProject(p)
 	}
+	// Stateless FaaS functions scaffold source.function, idleTimeout and optional auth/schedule.
+	if kind == "function" {
+		return s.scaffoldInitFunction(p)
+	}
 	var err error
 	// Container workloads need an explicit source without source-code discovery.
 	if p.Source, err = s.scaffoldInitSource(); err != nil {

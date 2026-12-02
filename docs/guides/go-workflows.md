@@ -80,6 +80,19 @@ A request ID is scoped to the caller. Repeating the same request returns the
 existing run; changing its input, executable digest or resource limits is
 rejected. Use a new request ID for new work.
 
+## Reusable infrastructure operations
+
+Go workflows can invoke built-in controller infrastructure operations directly
+through `workflowkit` without holding controller credentials inside the pod.
+Each call is authorized against the workflow run owner's exact Hostlier
+permissions, recorded durably in the encrypted workflow journal, and replayed
+deterministically on subsequent attempts without re-executing completed effects:
+
+- `workflowkit.AppStatus(ctx, stepID, app)` / `workflowkit.ResourceStatus(ctx, stepID, resource)`
+- `workflowkit.BackupDatabase(ctx, stepID, resource)` / `workflowkit.BackupAppDatabase(ctx, stepID, app, dep)`
+- `workflowkit.BackupVolume(ctx, stepID, app, volume, destination)` / `workflowkit.RestoreVolume(ctx, stepID, app, volume, backupID)`
+- `workflowkit.AppAction(ctx, stepID, app, "start"|"stop"|"restart")` / `workflowkit.ScaleApp(ctx, stepID, app, replicas)`
+
 ## Run an installed workflow from Go
 
 Export an existing signed controller identity once:
@@ -230,10 +243,62 @@ credentials, Service or Ingress. The controller exchanges messages through
 Network policy denies all ingress and allows outbound DNS and public internet
 egress (while blocking private/RFC1918, loopback and link-local metadata CIDRs),
 so workflows can call external APIs safely. Durable in-workflow timers are
-supported via `workflowkit.Sleep(ctx, "step-id", duration)`, which releases the
-worker pod while sleeping and resumes durably at wake time. Scheduled workflows
-are supported via `kind: cron` (`source.workflow`) and service `cron:` entries
-— see [Run scheduled jobs](cron.md#run-a-go-workflow-on-a-schedule). The cluster
+supported via `workflowkit.Sleep(ctx, "step-id", duration)` and
+`workflowkit.SleepUntil(ctx, "step-id", at)`, which release the worker pod while
+sleeping and resume durably at wake time. Durable external signals are supported
+via `workflowkit.WaitForSignal[T](ctx, "step-id", "signal-name", timeout)`
+(returning `workflowkit.ErrSignalTimeout` if the deadline elapses), releasing
+the pod with status `waiting` until a signal arrives via `hostlier workflow signal RUN_ID SIGNAL_NAME`, `client.Signal`, or the workflow's exposed HTTP API. Scheduled workflows
+are supported via `kind: workflow` (with optional `schedule:` and `api:`) as well as `kind: cron` (`source.workflow`) and service `cron:` entries
+— see [Run scheduled jobs](cron.md#run-a-go-workflow-on-a-schedule).
+
+## Declarative `kind: workflow` with schedule and exposed HTTP API
+
+Deploy a consolidated durable workflow using `.hostlier` with `kind: workflow`
+to combine an installed Go workflow binary, an optional cron schedule, durable
+timers/signals, and an optional user-exposed HTTPS API:
+
+```yaml
+version: 2
+kind: workflow
+name: order-fulfillment
+source:
+  workflow:
+    package: order-fulfillment
+    timeoutSeconds: 3600
+schedule: "0 * * * *"               # optional recurring cron trigger
+timeZone: Europe/London             # optional (default Etc/UTC)
+api:                                # optional user-exposed HTTPS API
+  route: https://api.example.com/workflows/orders
+  auth:
+    mode: bearer                    # public | bearer | hmac | controller
+    secret: secret://orders-token   # required for bearer or hmac
+  syncWaitSeconds: 30               # optional bounded ?wait= cap (0..60)
+  allowSignals: true                # enables POST /{runId}/signal/{name}
+  allowCancel: false                # opt-in POST /{runId}/cancel
+resources:
+  cpu: "0.5"
+  memory: 256Mi
+```
+
+When `api` is configured, Hostlier routes the HTTPS endpoint through Caddy/Nginx
+to the controller's loopback workflow API gateway (`127.0.0.1:7466`), enforces
+`api.auth` before touching durable workflow state, and isolates runs strictly to
+their owning workflow deployment:
+
+- `POST <route>` (or `POST <route>/runs`): starts a run using the JSON body as
+  input and optional `Idempotency-Key` header. Returns `202 Accepted` with
+  `{ runId, status, statusUrl }`, or blocks up to `?wait=<seconds>` (capped by
+  `syncWaitSeconds`) and returns `200 OK` `{ runId, status, output }` if it
+  finishes in time.
+- `GET <route>/runs/{runId}` (or `GET <route>/{runId}`): returns status,
+  `waitingSignal`/`wakeAt`, and `output` once succeeded.
+- `POST <route>/runs/{runId}/signal/{name}` (when `allowSignals: true`):
+  delivers a JSON signal payload to wake a waiting run.
+- `POST <route>/runs/{runId}/cancel` (when `allowCancel: true`): cancels an
+  active or waiting run.
+
+The cluster
 must enforce Kubernetes NetworkPolicy for the network isolation to take effect.
 
 The scheduler uses separate bounded workers, outside the deployment execution
@@ -258,6 +323,14 @@ release succeed. Restart retries unfinished cleanup before creating a replacemen
 pod. Successful and cancelled runs also release their pinned executable; failed
 or blocked runs retain it for recovery. History is retained until an explicit
 retention mechanism is added. Cancelling a failed run releases its recovery pin.
+
+## Reusable infrastructure operations
+
+Application workflows can invoke built-in controller-owned operations through `workflowkit.RunInfraOp` (and typed helpers `AppStatus`, `ResourceStatus`, `BackupDatabase`, `BackupAppDatabase`, `BackupVolume`, `RestoreVolume`, `AppAction`, and `ScaleApp`) without holding controller credentials inside the pod.
+
+Infrastructure operations are **default-deny**: a run can execute an operation only when `Start.Infra` (`--infra-ops`, `--infra-apps`, `--infra-resources`) explicitly declares the exact operation and target, is reviewed and approved at `POST /v1/workflow-runs` (surfaced under `infraScope` in the human approval review), and remains permitted by the run owner's live controller grants. `app-action` and `scale-app` execute through the controller's audited `Operation` pipeline.
+
+Completed infra-op receipts replay deterministically from the encrypted journal on pod restart. Read-only operations (`app-status`, `resource-status`) are automatically retry-safe; interrupted mutating operations transition the run to `blocked` until an operator inspects state and submits an approved reconciliation via `hostlier workflow reconcile-step RUN_ID STEP_ID --decision retry|complete [--file OUTPUT.json]`.
 
 ## History files
 

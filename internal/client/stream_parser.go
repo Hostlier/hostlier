@@ -1,86 +1,21 @@
 package client
 
 import (
-	"bufio"
 	"encoding/json"
-	"io"
 	"strconv"
 	"strings"
 
 	"hostlier/internal/model"
 )
 
-// readOperationFrames parses chunk-independent SSE frames without consuming partial frames at disconnect.
-func (w *operationWatch) readOperationFrames(reader io.Reader) error {
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 4096), MaxOperationFrameBytes+1)
-	frame := operationFrame{}
-	// SSE framing is line based, so arbitrary transport chunk boundaries never change event semantics.
-	for scanner.Scan() {
-		line := scanner.Text()
-		// A blank line commits a complete frame; heartbeat-only frames carry no data.
-		if line == "" {
-			// Consumer failures must prevent both cursor advancement and reconnect replay loss.
-			if err := w.consumeFrame(frame); err != nil {
-				return err
-			}
-			frame = operationFrame{}
-			// Terminal status is authoritative only after its complete frame was consumed.
-			if w.terminal {
-				return nil
-			}
-			continue
-		}
-		// Bound comments, identifiers and data together before appending any field.
-		if err := frame.addLine(line); err != nil {
-			return err
-		}
-	}
-	// Scanner's size failure is a semantic limit violation, not a reconnectable connection drop.
-	if scanner.Err() == bufio.ErrTooLong {
-		return model.Err("EVENT_LIMIT", "Operation event frame exceeds response limit")
-	}
-	return io.EOF
-}
-
-// addLine accepts SSE field syntax while bounding each unfinished frame's memory use.
-func (f *operationFrame) addLine(line string) error {
-	f.size += len(line) + 1
-	// A server cannot evade the frame limit using many short data lines or heartbeat comments.
-	if f.size > MaxOperationFrameBytes {
-		return model.Err("EVENT_LIMIT", "Operation event frame exceeds response limit")
-	}
-	// Comments are heartbeats and never change an operation's resume cursor.
-	if strings.HasPrefix(line, ":") {
-		return nil
-	}
-	field, value, _ := strings.Cut(line, ":")
-	value = strings.TrimPrefix(value, " ")
-	// Unknown SSE fields are ignored for protocol compatibility, but meaningful frames remain strictly validated.
-	switch field {
-	// Event kinds select the bounded wire schema interpreted by the watcher.
-	case "event":
-		f.event = value
-	// Only log frames may carry a single unambiguous durable cursor.
-	case "id":
-		// Multiple identifiers make a frame ambiguous even if their values happen to match.
-		if f.hasID {
-			return model.Err("EVENT_PROTOCOL", "Operation event contains multiple cursors")
-		}
-		f.id = value
-		f.hasID = true
-	// Multiple data lines compose one JSON payload with newline separators.
-	case "data":
-		f.data = append(f.data, value)
-	}
-	return nil
-}
-
 // consumeFrame validates event identity before delivering data and committing its cursor.
 func (w *operationWatch) consumeFrame(frame operationFrame) error {
-	// Empty frames and heartbeat comments convey no application event.
+	// Empty frames and heartbeats convey no application event.
 	if len(frame.data) == 0 {
 		return nil
+	}
+	if len(strings.Join(frame.data, "\n")) > MaxOperationFrameBytes {
+		return model.Err("EVENT_LIMIT", "Operation event frame exceeds response limit")
 	}
 	event := OperationEvent{Event: frame.event, ID: frame.id, Data: json.RawMessage(strings.Join(frame.data, "\n"))}
 	// Logs have durable cursors; status and reset notifications deliberately have none.

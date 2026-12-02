@@ -83,18 +83,8 @@ func (c *Client) currentDeviceEpoch(parent *http.Request, watching bool) (string
 	var status struct {
 		Epoch string `json:"epoch"`
 	}
-	if c.grpc {
-		// This public call is deliberately unsigned to avoid recursive signing.
-		err = c.rpcCommand(request, nil, &status, watching)
-	} else {
-		var response *http.Response
-		response, err = c.HTTP.Do(request)
-		if err != nil {
-			return "", model.Err("CONNECTION", "Cannot obtain controller device session")
-		}
-		defer response.Body.Close()
-		err = decodeResponse(response, "/v1/email/session", &status)
-	}
+	// This public call is deliberately unsigned to avoid recursive signing.
+	err = c.rpcCommand(request, nil, &status, watching)
 	if err != nil {
 		return "", err
 	}

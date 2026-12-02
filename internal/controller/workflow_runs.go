@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"hostlier/internal/config"
 	"hostlier/internal/model"
@@ -12,7 +13,9 @@ import (
 
 // hasWorkflowRunGrant reports whether actor holds a live action grant with workflows.run.
 func (c *Controller) hasWorkflowRunGrant(actor string) bool {
+	// Scan active authorizations for a live local actions grant containing workflows.run.
 	for _, g := range c.state.Authorizations {
+		// Match device identity, local host scope, live status, and workflows.run permission.
 		if g.Device == actor && g.Host == "local" && g.Scope == "actions" && c.authorizationLive(g) && containsName(g.Actions, model.WorkflowsRun) {
 			return true
 		}
@@ -26,6 +29,13 @@ func (c *Controller) startWorkflowRuns() error {
 	if c.opts.Runtime.Name() != "memory" {
 		c.startWorkflowCronScheduler()
 	}
+	// Restore persisted workflow HTTP API routes before accepting management traffic.
+	if err := c.initWorkflowAPIGateway(); err != nil {
+		return err
+	}
+	c.wg.Add(1)
+	// Stop the loopback workflow API listener cleanly when controller shutdown begins.
+	go func() { defer c.wg.Done(); <-c.ctx.Done(); c.closeWorkflowAPIGateway() }()
 	backend, ok := c.opts.Runtime.(model.WorkflowRuntime)
 	// Docker, memory and control-plane-only controllers cannot silently run user code on the host.
 	if !ok {
@@ -46,6 +56,7 @@ func (c *Controller) startWorkflowRuns() error {
 	if err != nil {
 		return err
 	}
+	engine.SetInfraExecutor(&controllerInfraExecutor{c: c})
 	c.workflowRuns = engine
 	c.wg.Add(1)
 	// Controller shutdown joins pod cleanup before closing the shared database.
@@ -78,7 +89,7 @@ func (c *Controller) apiWorkflowRuns(r *http.Request, p []string, actor string) 
 		return c.workflowRunCollection(r, actor)
 	}
 	// Reject unknown path shapes before looking up execution data.
-	if len(p) < 3 || len(p) > 4 {
+	if len(p) < 3 || len(p) > 5 {
 		return endpointNotFound()
 	}
 	run, err := c.store.GetWorkflowRun(p[2])
@@ -94,7 +105,67 @@ func (c *Controller) apiWorkflowRuns(r *http.Request, p []string, actor string) 
 	if r.Method == "GET" {
 		return c.workflowRunRead(r, p, run)
 	}
+	return c.workflowRunMutate(r, p, run)
+}
+
+// workflowRunMutate routes POST mutations on a single workflow run to signal delivery, step reconciliation, or lifecycle changes.
+func (c *Controller) workflowRunMutate(r *http.Request, p []string, run workflowrun.Run) (any, error) {
+	// Support durable signal delivery via POST /v1/workflow-runs/{id}/signal/{name}.
+	if len(p) == 5 && p[3] == "signal" && r.Method == "POST" {
+		return c.workflowRunSignal(r, run, p[4])
+	}
+	// Support explicit inspection reconciliation of an interrupted infra-op step via POST /v1/workflow-runs/{id}/reconcile.
+	if len(p) == 4 && p[3] == "reconcile" && r.Method == "POST" {
+		return c.workflowRunReconcile(r, run)
+	}
 	return c.workflowRunChange(r, p, run)
+}
+
+// workflowRunReconcile records an explicit operator decision for an interrupted infra-op step.
+func (c *Controller) workflowRunReconcile(r *http.Request, run workflowrun.Run) (any, error) {
+	if run.ExecutionKind() != workflowrun.Application {
+		return nil, model.Err("WORKFLOW_RECONCILIATION_REQUIRED", "Use deployment workflow inspect and reconcile")
+	}
+	if c.workflowRuns == nil {
+		return nil, model.Err("UNSUPPORTED_RUNTIME", "Application workflows require the k3s private-pod runtime")
+	}
+	var req workflowrun.ReconcileStepRequest
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	updated, err := c.workflowRuns.ReconcileStep(run.ID, req)
+	if err != nil {
+		return nil, model.Err("WORKFLOW_CONFLICT", err.Error())
+	}
+	return updated.Public(), nil
+}
+
+// workflowRunSignal delivers a bounded JSON payload to an active or waiting workflow run.
+func (c *Controller) workflowRunSignal(r *http.Request, run workflowrun.Run, signalName string) (any, error) {
+	// Deployment workflows follow reviewed reconciliation rather than external signals.
+	if run.ExecutionKind() != workflowrun.Application {
+		return nil, model.Err("WORKFLOW_RECONCILIATION_REQUIRED", "Deployment workflows do not accept external signals")
+	}
+	// Application workflows require the private-pod engine to deliver durable signals.
+	if c.workflowRuns == nil {
+		return nil, model.Err("UNSUPPORTED_RUNTIME", "Application workflows require the k3s private-pod runtime")
+	}
+	body, err := readBoundedBody(r, workflowAPIMaxBodyBytes)
+	// Reject signal bodies larger than 64 KiB before JSON normalization.
+	if err != nil {
+		return nil, model.Err("INVALID_REQUEST", "Signal payload exceeds 64 KiB")
+	}
+	payload, err := normalizeWorkflowJSONPayload(body)
+	// Reject invalid or oversized JSON payloads before touching durable run state.
+	if err != nil {
+		return nil, model.Err("INVALID_REQUEST", "Signal payload must be valid JSON smaller than 64 KiB")
+	}
+	updated, err := c.workflowRuns.Signal(run.ID, signalName, payload)
+	// Report terminal-run, name-validation, or buffer-limit rejections as conflicts.
+	if err != nil {
+		return nil, model.Err("WORKFLOW_CONFLICT", err.Error())
+	}
+	return updated.Public(), nil
 }
 
 // workflowRunChange accepts only empty lifecycle requests after ownership has been checked.
@@ -190,14 +261,24 @@ func (c *Controller) workflowRunRead(r *http.Request, p []string, run workflowru
 	return workflowrun.HistoryPage(c.store, run, after)
 }
 
-// humanWorkflowReview makes the exact code digest and private input binding visible before execution.
+// humanWorkflowReview makes the exact code digest, private input binding, and declared infra scope visible before execution.
 func (c *Controller) humanWorkflowReview(request humanRequest, review map[string]any) (json.RawMessage, error) {
 	var input workflowrun.Start
 	// Invalid requests cannot produce a misleading human approval review.
 	if err := json.Unmarshal(request.Body, &input); err != nil {
 		return nil, model.Err("INVALID_REQUEST", "Invalid workflow request")
 	}
-	review["workflow"] = map[string]any{"package": input.Package, "digest": input.Digest, "requestId": input.RequestID, "cpu": input.CPU, "memory": input.Memory, "timeoutSeconds": input.Timeout, "inputFingerprint": c.store.Authenticate(config.Fingerprint(input.Input))}
-	review["warning"] = "Execute this exact installed Go program inside a private pod. Inputs, checkpoints and results are retained in encrypted workflow history."
+	if err := workflowrun.ValidateInfraScope(input.Infra); err != nil {
+		return nil, model.Err("INVALID_REQUEST", err.Error())
+	}
+	wf := map[string]any{"package": input.Package, "digest": input.Digest, "requestId": input.RequestID, "cpu": input.CPU, "memory": input.Memory, "timeoutSeconds": input.Timeout, "inputFingerprint": c.store.Authenticate(config.Fingerprint(input.Input))}
+	warning := "Execute this exact installed Go program inside a private pod. Inputs, checkpoints and results are retained in encrypted workflow history."
+	if input.Infra != nil {
+		wf["infra"] = input.Infra
+		review["infraScope"] = input.Infra
+		warning = "Execute this exact installed Go program inside a private pod WITH approved controller infrastructure access (" + strings.Join(input.Infra.Operations, ", ") + ") on the declared targets. Inputs, checkpoints and results are retained in encrypted workflow history."
+	}
+	review["workflow"] = wf
+	review["warning"] = warning
 	return json.Marshal(review)
 }

@@ -45,7 +45,7 @@ func TestPurgeWatchResumesAfterProxyReset(t *testing.T) {
 	s.EnableHTTP2 = true
 	s.StartTLS()
 	defer s.Close()
-	api := &Client{URL: s.URL, HTTP: s.Client(), grpc: true}
+	api := &Client{URL: s.URL, HTTP: s.Client()}
 	var events []string
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

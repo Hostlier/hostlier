@@ -80,6 +80,51 @@ hostlier secret set billing-extra-key --swarm billing --from-env EXTRA_KEY
 
 By default, importing into `--swarm billing` converts `DATABASE_URL` → `billing-database-url` so different swarms never collide; override the prefix with `--prefix CUSTOM-` (or `--prefix ""`). Empty values are skipped and reported in `skipped`. Reference the imported secrets in `.hostlier`, `hostlier.toml`, or `hostlier.json` using the printed `bindings` (`secret://billing-database-url`).
 
+## Isolated automatic DB backups per swarm service
+
+A service in a swarm can declare automatic scheduled backups directly on its provisioned database dependency in `.hostlier`:
+
+```yaml
+version: 2
+name: invoicer
+swarm: billing
+dependencies:
+  db:
+    type: postgres
+    source: provision
+    storage: 10Gi
+    backup:
+      every: 24h
+      retain: 7
+      # destination: offsite   # optional; omit for local encrypted controller backups
+bindings:
+  DATABASE_URL: db.url
+```
+
+- When `destination` is omitted, backups are stored as chunk-authenticated encrypted blobs in the controller state directory and automatically pruned to `retain` copies after read-back verification (no S3 configuration required).
+- Backups are strictly bound to the owning service (`ownerApplication`): other services in the same swarm cannot list, export, or restore them, and cannot attach to a named-swarm service's owned or restored database via `source: existing`.
+- Scoped access requires an explicit `apps.backups` grant targeting that exact application (e.g., `--swarm billing --app invoicer --actions apps.backups`); a swarm-wide `swarms.view` or `apps.read` grant does not expose service DB backups.
+
+```sh
+hostlier backup list --app invoicer
+hostlier backup app invoicer
+hostlier backup export BACKUP_ID --app invoicer --output ./invoicer.dump
+hostlier backup restore BACKUP_ID --app invoicer --target invoicer-db-restored
+```
+
+### Isolated application volume backup and recovery
+
+Application volumes follow the same per-service isolation and optional auto-backup syntax (`volumes.<name>.backup` with `every`, `retain`, and optional S3 `destination`):
+
+```sh
+hostlier backup volume invoicer uploads [--destination offsite] [--output ./uploads.tar]
+hostlier backup volume-list --app invoicer
+hostlier backup volume-export BACKUP_ID --app invoicer --output ./uploads.tar
+hostlier backup volume-restore BACKUP_ID --app invoicer --volume uploads
+```
+
+Volume restores require the owning application to be stopped first (`APP_BUSY` while running), and all CLI-to-controller exports stream over native gRPC `Controller.Command` in authenticated 2 MiB chunks.
+
 ## Upgrade and recovery
 
 Backfill is saved before controller workers and listeners start. It preserves existing project specifications and plan fingerprints. Creating the first named swarm writes controller state version 3, which older controllers reject. Deleting all named groups does not remove this downgrade fence.

@@ -4,8 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
-	"io"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,11 +12,15 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	"hostlier/internal/client"
+	pb "hostlier/internal/controlrpc"
+	"hostlier/internal/controlrpc/controlrpcconnect"
 )
 
-// reconnectController simulates temporary observation failures after one durable deployment acceptance.
+// reconnectController simulates temporary gRPC WatchOperation failures after one durable deployment acceptance.
 type reconnectController struct {
+	controlrpcconnect.UnimplementedControllerHandler
 	approvalBody map[string]any
 	plans        atomic.Int32
 	applies      atomic.Int32
@@ -25,83 +28,87 @@ type reconnectController struct {
 	invalid      atomic.Bool
 }
 
-// ServeHTTP exposes plan, acceptance and reconnectable events through a real TLS connection.
-func (c *reconnectController) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// Select the fixture behavior required to exercise this boundary.
-	if r.Method == "POST" && r.URL.Path == "/v1/approvals" {
-		var request struct {
+// Command exposes plan and approval RPCs over native Connect gRPC.
+func (c *reconnectController) Command(_ context.Context, r *connect.Request[pb.CommandRequest]) (*connect.Response[pb.CommandReply], error) {
+	if r.Header().Get("Authorization") != "Bearer fixture-token" {
+		c.invalid.Store(true)
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("unauthorized"))
+	}
+	method, route, body := r.Msg.Method, r.Msg.Route, r.Msg.JsonBody
+	if method == "POST" && route == "/v1/approvals" {
+		var req struct {
 			Body map[string]any `json:"body"`
 		}
-		json.NewDecoder(r.Body).Decode(&request)
-		c.approvalBody = request.Body
-		json.NewEncoder(w).Encode(map[string]string{"id": "fixture", "status": "approved"})
-		return
+		_ = json.Unmarshal(body, &req)
+		c.approvalBody = req.Body
+		out, _ := json.Marshal(map[string]string{"id": "fixture", "status": "approved"})
+		return connect.NewResponse(&pb.CommandReply{JsonBody: out}), nil
 	}
-	// Select the fixture behavior required to exercise this boundary.
-	if r.Method == "POST" && r.URL.Path == "/v1/approvals/fixture/execute" {
-		raw, _ := json.Marshal(c.approvalBody)
-		r.Body = io.NopCloser(bytes.NewReader(raw))
-		r.URL.Path = "/v1/plans/plan/apply"
+	if method == "POST" && route == "/v1/approvals/fixture/execute" {
+		route = "/v1/plans/plan/apply"
 	}
-
-	// Every observation retry must keep its original authentication and operation identity.
-	if r.Header.Get("Authorization") != "Bearer fixture-token" {
-		c.invalid.Store(true)
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-	// Reconnecting can only repeat the event GET, never either deployment mutation.
-	switch r.Method + " " + r.URL.Path {
-	// Planning is performed once before the interactive approval.
+	switch method + " " + route {
 	case "POST /v1/plans":
 		c.plans.Add(1)
-		fmt.Fprint(w, `{"id":"plan","fingerprint":"approved"}`)
-	// Applying returns the durable identity before any connection failure.
+		return connect.NewResponse(&pb.CommandReply{JsonBody: []byte(`{"id":"plan","fingerprint":"approved"}`)}), nil
 	case "POST /v1/plans/plan/apply":
 		c.applies.Add(1)
-		fmt.Fprint(w, `{"operationId":"job"}`)
-	// Only progress observation is affected by this fixture's failures.
-	case "GET /v1/operations/job/events":
-		c.events(w, r)
-	// Unexpected polling or mutations fail rather than concealing a broken default path.
+		return connect.NewResponse(&pb.CommandReply{JsonBody: []byte(`{"operationId":"job"}`)}), nil
 	default:
 		c.invalid.Store(true)
-		http.NotFound(w, r)
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("not found"))
 	}
 }
 
-// events rotates a stream, returns a transient gateway failure, then replays progress and completion.
-func (c *reconnectController) events(w http.ResponseWriter, r *http.Request) {
+// WatchOperation drops the first stream after one log event, fails the second transiently, then completes cleanly.
+func (c *reconnectController) WatchOperation(_ context.Context, r *connect.Request[pb.EventRequest], stream *connect.ServerStream[pb.Event]) error {
+	if r.Header().Get("Authorization") != "Bearer fixture-token" || r.Msg.OperationId != "job" {
+		c.invalid.Store(true)
+		return connect.NewError(connect.CodeUnauthenticated, errors.New("unauthorized"))
+	}
 	attempt := c.streams.Add(1)
 	cursor := "job:7"
-	// The first stream begins without requiring a user-provided resume cursor.
 	if attempt == 1 {
 		cursor = ""
 	}
-	// Later requests must resume from the last complete delivered event, never the partial frame.
-	if r.Header.Get("Last-Event-ID") != cursor {
+	if r.Msg.Cursor != cursor {
 		c.invalid.Store(true)
 	}
-	// A temporary gateway outage must remain inside the same CLI observation loop.
 	if attempt == 2 {
-		http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
-		return
+		return connect.NewError(connect.CodeUnavailable, errors.New("temporarily unavailable"))
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	fmt.Fprint(w, "event: log\nid: job:7\ndata: {\"operationId\":\"job\",\"sequence\":7,\"message\":\"Provisioning\"}\n\n")
-	// Disconnect midway through the next frame to exercise safe automatic replay.
+	if err := stream.Send(&pb.Event{
+		Kind:     "log",
+		Cursor:   "job:7",
+		JsonData: []byte(`{"operationId":"job","sequence":7,"message":"Provisioning"}`),
+	}); err != nil {
+		return err
+	}
 	if attempt == 1 {
-		fmt.Fprint(w, "event: log\nid: job:8\ndata: {\"operationId\":")
-		return
+		return connect.NewError(connect.CodeUnavailable, errors.New("stream disconnected mid-operation"))
 	}
-	fmt.Fprint(w, "event: log\nid: job:8\ndata: {\"operationId\":\"job\",\"sequence\":8,\"message\":\"Ready\"}\n\n")
-	fmt.Fprint(w, "event: operation\ndata: {\"id\":\"job\",\"status\":\"succeeded\"}\n\n")
+	if err := stream.Send(&pb.Event{
+		Kind:     "log",
+		Cursor:   "job:8",
+		JsonData: []byte(`{"operationId":"job","sequence":8,"message":"Ready"}`),
+	}); err != nil {
+		return err
+	}
+	return stream.Send(&pb.Event{
+		Kind:     "operation",
+		JsonData: []byte(`{"id":"job","status":"succeeded"}`),
+	})
 }
 
-// TestDeployAutomaticallyReconnects verifies ordinary deploy needs no manual watch command after interruptions.
+// TestDeployAutomaticallyReconnects verifies ordinary deploy needs no manual watch command after gRPC stream interruptions.
 func TestDeployAutomaticallyReconnects(t *testing.T) {
 	fixture := &reconnectController{}
-	server := httptest.NewTLSServer(fixture)
+	path, handler := controlrpcconnect.NewControllerHandler(fixture)
+	mux := http.NewServeMux()
+	mux.Handle(path, handler)
+	server := httptest.NewUnstartedServer(mux)
+	server.EnableHTTP2 = true
+	server.StartTLS()
 	defer server.Close()
 	remote := &client.Client{URL: server.URL, HTTP: server.Client(), Token: "fixture-token"}
 	var stdout, stderr bytes.Buffer

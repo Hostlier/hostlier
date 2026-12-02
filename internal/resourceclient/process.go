@@ -46,7 +46,11 @@ func run(ctx context.Context, path string, r resourceprotocol.Request) (resource
 	if err != nil || len(r.Data) > resourceprotocol.MaxBackupBytes || len(data) > resourceprotocol.MaxWireBytes {
 		return resourceprotocol.Response{}, model.Err("BACKUP_LIMIT", "Resource request exceeds protocol limit")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	timeout := 15 * time.Minute
+	if r.DataFile != "" {
+		timeout = 2 * time.Hour
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	return command(ctx, path, data)
 }

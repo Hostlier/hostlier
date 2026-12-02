@@ -94,10 +94,51 @@ hostlier resource abort-upgrade JOB_ID --watch
 
 This command also cleans up failed backup verification jobs. Once a cutover attempt starts, abort is blocked because the target might have accepted writes. An uncertain cutover can be retried with a fresh `resource cutover JOB_ID` approval only while the original evidence still matches. If writes changed it, operator inspection is required; restarting the old source is not a data-compatible rollback.
 
+## Automated offsite controller backups & replacement-VPS recovery
+
+The controller can take zero-downtime live snapshots using SQLite WAL mode and `VACUUM INTO` without stopping `hostlier.service`:
+
+```sh
+# Local online controller backup (full tar archive or standalone SQLite copy)
+hostlier-controller backup --output /secure/path/controller.tar
+hostlier-controller backup --output /secure/path/state.db --sqlite-only
+
+# Scheduled encrypted offsite controller backups (HOSTLIER-CTRL-S3-v1 under <prefix>/controller/)
+hostlier backup policy nightly-ctrl --controller --destination primary-s3 --every 24h --retain 7
+hostlier backup controller-objects primary-s3
+```
+
+To recover onto a replacement VPS, preview with `--dry-run` first (authenticating the archive and selecting `--from-s3 latest` by S3 `LastModified` and envelope `CreatedAt`), then restore with `--source-stopped` and optional `--install-config` (which confines staged symlinks and restores `caddy:caddy` ownership when running as root):
+
+```sh
+hostlier-controller recover --from-s3 latest --destination primary-s3 --data-config /etc/hostlier/data.yaml --state-dir /var/lib/hostlier --dry-run
+hostlier-controller recover --from-s3 latest --destination primary-s3 --data-config /etc/hostlier/data.yaml --state-dir /var/lib/hostlier --source-stopped --install-config
+```
+
+## Service-isolated database backups & application volume backups
+
+Services in a swarm can declare `dependencies.<key>.backup` and `volumes.<name>.backup` in `.hostlier`. Their backups are strictly bound to `OwnerApplication` (accessible only to the owner or an exact-app `apps.backups` grant):
+
+```sh
+# Service-isolated database backups
+hostlier backup list --app invoicer
+hostlier backup app invoicer --dependency db
+hostlier backup export BACKUP_ID --app invoicer --output /secure/path/invoicer.sql
+hostlier backup restore BACKUP_ID --app invoicer --target invoicer-restored
+
+# Application volume backups (pass --stop to quiesce the running app for a cold snapshot)
+hostlier backup volumes --app invoicer
+hostlier backup volume invoicer uploads --destination primary-s3 --stop
+hostlier backup volume-export BACKUP_ID --app invoicer --output /secure/path/uploads.tar
+hostlier backup volume-restore BACKUP_ID --app invoicer --volume uploads
+```
+
+All CLI-to-controller backup exports require an approved single-use export session (`POST .../export-sessions`) and stream 2 MiB chunks over native gRPC `Controller.Command`. Online volume snapshots without `--stop` are crash-consistent; volume restores require the application to be stopped and use stage-and-swap extraction so corrupt or interrupted archives never wipe existing volume data.
+
 ## Failure and coverage limits
 
 - Restarted queued/running jobs become `uncertain` and retain reservations. They are never blindly replayed. Inspect the retained job phase before approving abort or cutover reconciliation.
-- Native snapshot transport is bounded to 64 MiB; the complete encoded encrypted bundle is also bounded. Streaming multipart snapshots are not implemented. S3 discovery scans at most ten pages of 1,000 entries under the prefix.
+- Native snapshots stream through private `0600` spool files (`STATE_DIR/.tmp-backups`) into chunk-authenticated AES-256-GCM local blobs (`HOSTLIER-BLOB-v2`) and S3 objects (`HOSTLIER-S3-v2`, using S3 multipart uploads with `If-None-Match: *` above 16 MiB), lifting the legacy 64 MiB transport cap while remaining compatible with legacy `HOSTLIER-S3-v1` objects. Ensure adequate free disk space for temporary spooling and restore-rehearsal copies. S3 discovery scans at most ten pages of 1,000 entries under the prefix.
 - PostgreSQL covers the managed application database, with table content, column metadata and sequence-state comparison. It does not back up cluster-wide roles or other databases, and it is not point-in-time recovery. Custom extensions must be available in the pinned target or restore fails.
 - Redis verification covers databases 0–15 and string, list, set, sorted-set and hash values, including absolute key expiration. Streams and module-defined types fail verification. Expired keys may disappear; unexpired keys or changed values may not.
 - Neo4j Community snapshots require offline maintenance and detached application dependencies. Recovery covers the `neo4j` graph, relationships and constraints, not system users or other databases.
