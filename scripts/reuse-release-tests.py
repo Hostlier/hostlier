@@ -13,10 +13,24 @@ TEST_JOB = "Controller and CLI regression tests"
 DISCOVERY_SECONDS = 30
 WAIT_SECONDS = 25 * 60
 POLL_SECONDS = 10
+API_ATTEMPTS = 5
+API_BACKOFF_SECONDS = 2
 
 
 def github_api(path):
-    return json.loads(subprocess.check_output(["gh", "api", path], timeout=30))
+    for attempt in range(1, API_ATTEMPTS + 1):
+        try:
+            raw = subprocess.check_output(["gh", "api", path], timeout=30)
+            return json.loads(raw)
+        except (subprocess.SubprocessError, json.JSONDecodeError) as error:
+            if attempt == API_ATTEMPTS:
+                raise
+            delay = API_BACKOFF_SECONDS * (2 ** (attempt - 1))
+            print(
+                f"Transient GitHub API failure on attempt {attempt}/{API_ATTEMPTS} ({error}); retrying in {delay}s.",
+                file=sys.stderr,
+            )
+            time.sleep(delay)
 
 
 def test_job(actions, run, commit):
@@ -70,5 +84,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (RuntimeError, subprocess.SubprocessError) as error:
+    except (RuntimeError, subprocess.SubprocessError, json.JSONDecodeError) as error:
         sys.exit(str(error))
