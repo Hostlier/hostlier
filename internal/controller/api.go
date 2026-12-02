@@ -80,8 +80,8 @@ func (c *Controller) dispatchResponse(r *http.Request, local bool) ([]byte, erro
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	out, err := c.dispatch(r, local)
-	// Read-only requests never write the aggregate or incur SQLite synchronization.
-	if err == nil && r.Method != http.MethodGet && r.Method != http.MethodHead {
+	// Read-only requests and stateless function invokes never write the aggregate or incur SQLite synchronization.
+	if err == nil && r.Method != http.MethodGet && r.Method != http.MethodHead && !nonMutatingPost(r) {
 		err = c.store.Save(c.state)
 		c.signalJobChange()
 		c.observations.notify()
@@ -91,6 +91,16 @@ func (c *Controller) dispatchResponse(r *http.Request, local bool) ([]byte, erro
 		return nil, err
 	}
 	return json.Marshal(out)
+}
+
+// nonMutatingPost identifies stateless data-plane POST endpoints that do not alter controller state.
+func nonMutatingPost(r *http.Request) bool {
+	// Only POST requests can enter the stateless invoke fast path.
+	if r.Method != http.MethodPost {
+		return false
+	}
+	p := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	return len(p) == 4 && p[0] == "v1" && p[1] == "functions" && p[3] == "invoke"
 }
 
 // endpointNotFound returns a consistent typed error for unsupported API routes.
@@ -232,10 +242,12 @@ func (c *Controller) dispatch(r *http.Request, local bool) (any, error) {
 // routeAPI is reachable only after authentication/preparation checks or durable human approval consumption.
 func (c *Controller) routeAPI(r *http.Request, p []string, actor string) (any, error) {
 	result, err := c.routeAPIAction(r, p, actor)
-	if err == nil && r.Method != "GET" && r.Method != "HEAD" {
+	// Audit mutating management requests without appending state events for stateless function invokes.
+	if err == nil && r.Method != "GET" && r.Method != "HEAD" && !nonMutatingPost(r) {
 		c.log("Request completed: "+r.Method+" "+r.URL.Path, "", "info")
 		entry := &c.state.Events[len(c.state.Events)-1]
 		entry.Actor = actor
+		// Tag application-scoped audit events with the target application name.
 		if len(p) > 2 && p[1] == "apps" {
 			entry.Application = p[2]
 		}

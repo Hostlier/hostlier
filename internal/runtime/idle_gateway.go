@@ -474,7 +474,7 @@ func (w *idleWake) wait(ctx context.Context) error {
 }
 
 // No environment proxy may receive requests bound for a private workload.
-var idleTransport = &http.Transport{MaxIdleConnsPerHost: 16, IdleConnTimeout: 30 * time.Second}
+var idleTransport = &http.Transport{MaxIdleConns: 256, MaxIdleConnsPerHost: 128, IdleConnTimeout: 60 * time.Second}
 
 // Wake the committed revision once, then release its waiters.
 func (g *idleGateway) wake(entry *idleRoute, wake *idleWake) {

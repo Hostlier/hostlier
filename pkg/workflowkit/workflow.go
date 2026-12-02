@@ -12,6 +12,7 @@ import (
 
 var portableName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_.-]{0,99}$`)
 var errWorkflowYielded = errors.New("workflow yielded for durable timer")
+var helloRetryInterval = 250 * time.Millisecond
 
 // ErrSignalTimeout reports that a durable WaitForSignal step reached its deadline without a signal.
 var ErrSignalTimeout = errors.New("workflow signal timed out")
@@ -81,11 +82,67 @@ func (p *Program) Serve(ctx context.Context, input io.Reader, output io.Writer) 
 	}
 	w := &Context{Context: ctx, RunID: start.RunID, wire: wire, activities: p.definition.Activities}
 	// Bind the recorded history to the executable's authored identity before user work.
-	if _, err := w.exchange(Message{Kind: "hello", Name: p.definition.Name, Version: p.definition.Version}); err != nil {
+	if err := p.handshake(w); err != nil {
 		return err
 	}
 	result, err := p.definition.Run(w, start.Data)
 	return p.finishServe(w, result, err)
+}
+
+// handshakeReply carries the single ready acknowledgement read during startup.
+type handshakeReply struct {
+	reply Reply
+	err   error
+}
+
+// handshake binds authored workflow identity and retries hello if CRI attach dropped the initial stdout frame.
+func (p *Program) handshake(w *Context) error {
+	hello := Message{Kind: "hello", Name: p.definition.Name, Version: p.definition.Version}
+	// Send the initial hello immediately so healthy attaches complete without waiting for a retry tick.
+	if err := w.wire.Write(hello); err != nil {
+		w.failure = err
+		return err
+	}
+	replies := make(chan handshakeReply, 1)
+	// Read the controller's ready reply concurrently so hello can be re-emitted if stdout attach raced stdin.
+	go func() {
+		var reply Reply
+		err := w.wire.Read(&reply)
+		replies <- handshakeReply{reply: reply, err: err}
+	}()
+	ticker := time.NewTicker(helloRetryInterval)
+	defer ticker.Stop()
+	// Re-emit hello on a short interval until the controller acknowledges ready or the transport closes.
+	for {
+		// Wait for controller readiness, caller cancellation, or the next handshake retry tick.
+		select {
+		case result := <-replies: // Process the controller's handshake response or EOF.
+			return validateHandshakeReply(w, result.reply, result.err)
+		case <-w.Done(): // Stop retrying immediately when the workflow context is cancelled.
+			w.failure = w.Err()
+			return w.failure
+		case <-ticker.C: // Re-emit hello in case the container runtime dropped an early stdout frame.
+			// Stop immediately if the stdout protocol stream is no longer writable.
+			if err := w.wire.Write(hello); err != nil {
+				w.failure = err
+				return err
+			}
+		}
+	}
+}
+
+// validateHandshakeReply verifies the controller's ready acknowledgement and records any fatal handshake error.
+func validateHandshakeReply(w *Context, reply Reply, err error) error {
+	// Reject controller protocol errors even when the underlying pipe read succeeded.
+	if err == nil && reply.Error != "" {
+		err = errors.New(reply.Error)
+	}
+	// Require an explicit ready action before entering deterministic workflow orchestration.
+	if err == nil && reply.Action != "ready" {
+		err = errors.New("unexpected workflow handshake reply")
+	}
+	w.failure = err
+	return err
 }
 
 // finishServe publishes the workflow's terminal result or exits cleanly after a durable sleep yield.

@@ -3,15 +3,22 @@ package runtime
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"hostlier/internal/config"
 	"hostlier/internal/model"
 )
+
+// workflowAttachHandshakeTimeout bounds how long an attached container may remain completely silent on stdout.
+var workflowAttachHandshakeTimeout = 20 * time.Second
 
 // workflowNamespace separates transient runs from application and cron namespaces.
 func (k *K3s) workflowNamespace(id string) string {
@@ -76,8 +83,154 @@ func (k *K3s) ExecuteWorkflow(ctx context.Context, run model.WorkflowExecution, 
 			return err
 		}
 	}
-	args := []string{"kubectl", "--kubeconfig=" + k.options.Kubeconfig, "--context=default", "--request-timeout=0", "attach", "job/workflow", "-n", k.workflowNamespace(run.ID), "-c", "workflow", "--stdin", "--quiet", "--pod-running-timeout=60s"}
-	return k.workflowCommand(ctx, args, input, output)
+	ns := k.workflowNamespace(run.ID)
+	podName, err := k.waitWorkflowPodRunning(ctx, ns)
+	// Attach only after kubelet reports the workflow container running so kubectl attach cannot race ContainerCreating.
+	if err != nil {
+		return err
+	}
+	return k.attachWorkflowPod(ctx, ns, podName, input, output)
+}
+
+// firstByteWriter invokes onFirst once when the attached worker writes its first protocol byte.
+type firstByteWriter struct {
+	dst     io.Writer
+	once    sync.Once
+	onFirst func()
+}
+
+// Write forwards worker stdout bytes and disarms the pre-handshake attach watchdog on first output.
+func (w *firstByteWriter) Write(p []byte) (int, error) {
+	// Any non-empty output proves the CRI attach stdout stream is wired to the workflow container.
+	if len(p) > 0 {
+		w.once.Do(w.onFirst)
+	}
+	return w.dst.Write(p)
+}
+
+// attachWorkflowPod connects private stdin/stdout pipes and aborts stalled pre-handshake attaches promptly.
+func (k *K3s) attachWorkflowPod(ctx context.Context, ns, podName string, input io.Reader, output io.Writer) error {
+	attachCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var seen atomic.Bool
+	// Guard legacy workers whose single hello frame may be dropped by a CRI attach stdout race.
+	timer := time.AfterFunc(workflowAttachHandshakeTimeout, func() {
+		// Cancel only when the attached workflow process has emitted zero protocol bytes.
+		if !seen.Load() {
+			cancel()
+		}
+	})
+	defer timer.Stop()
+	// Disarm the attach watchdog as soon as the worker emits its first protocol byte.
+	watched := &firstByteWriter{dst: output, onFirst: func() {
+		seen.Store(true)
+		timer.Stop()
+	}}
+	args := []string{"kubectl", "--kubeconfig=" + k.options.Kubeconfig, "--context=default", "--request-timeout=0", "attach", "pod/" + podName, "-n", ns, "-c", "workflow", "--stdin", "--quiet", "--pod-running-timeout=60s"}
+	return k.workflowCommand(attachCtx, args, input, watched)
+}
+
+// workflowPodList models the minimal pod status fields needed before attaching stdin/stdout.
+type workflowPodList struct {
+	Items []workflowPodItem `json:"items"`
+}
+
+// workflowPodItem captures a single workflow Job pod name and container states.
+type workflowPodItem struct {
+	Metadata struct {
+		Name string `json:"name"`
+	} `json:"metadata"`
+	Status struct {
+		ContainerStatuses []workflowContainerStatus `json:"containerStatuses"`
+	} `json:"status"`
+}
+
+// workflowContainerStatus captures Kubernetes CRI state transitions for the workflow container.
+type workflowContainerStatus struct {
+	Name  string `json:"name"`
+	State struct {
+		Waiting *struct {
+			Reason string `json:"reason"`
+		} `json:"waiting"`
+		Running    any `json:"running"`
+		Terminated any `json:"terminated"`
+	} `json:"state"`
+}
+
+// waitWorkflowPodRunning polls the Job's pod until its workflow container is running in CRI.
+func (k *K3s) waitWorkflowPodRunning(ctx context.Context, ns string) (string, error) {
+	waitCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	// Poll immediately and then on a short interval until the container starts or fails permanently.
+	for {
+		name, done, err := k.probeWorkflowPod(waitCtx, ns)
+		// Return immediately once the container is running or has failed fatally.
+		if done {
+			return name, err
+		}
+		// Respect parent cancellation and the 60-second startup ceiling between polls.
+		select {
+		// Propagate context expiration or cancellation without retrying.
+		case <-waitCtx.Done():
+			return "", waitCtx.Err()
+		// Re-check pod container status on the next poll tick.
+		case <-ticker.C:
+		}
+	}
+}
+
+// probeWorkflowPod inspects the current workflow Job pod and reports whether startup resolved.
+func (k *K3s) probeWorkflowPod(ctx context.Context, ns string) (string, bool, error) {
+	out, err := k.run(ctx, []string{"get", "pods", "-n", ns, "-l", "job-name=workflow", "-o", "json"}, nil)
+	// Retry transient list failures until the wait deadline expires.
+	if err != nil {
+		return "", false, nil
+	}
+	var list workflowPodList
+	// Ignore empty or malformed snapshots while the Job controller creates the pod.
+	if json.Unmarshal(out, &list) != nil || len(list.Items) == 0 {
+		return "", false, nil
+	}
+	return inspectWorkflowPod(list.Items[0])
+}
+
+// inspectWorkflowPod checks whether the pod's workflow container is running or fatally failed.
+func inspectWorkflowPod(pod workflowPodItem) (string, bool, error) {
+	// Scan container statuses to locate the single pinned workflow container.
+	for _, cs := range pod.Status.ContainerStatuses {
+		// Skip unrelated containers if any are ever reported by Kubernetes.
+		if cs.Name != "workflow" {
+			continue
+		}
+		// Attach as soon as containerd reports the workflow process running.
+		if cs.State.Running != nil {
+			return pod.Metadata.Name, true, nil
+		}
+		// Abort promptly if the container exited or hit an unrecoverable startup error.
+		if cs.State.Terminated != nil || fatalWorkflowWaitReason(cs.State.Waiting) {
+			return "", true, model.Err("WORKFLOW_TRANSPORT", "Workflow container failed before attach")
+		}
+	}
+	return "", false, nil
+}
+
+// fatalWorkflowWaitReason identifies permanent container startup errors that cannot self-heal.
+func fatalWorkflowWaitReason(waiting *struct {
+	Reason string `json:"reason"`
+}) bool {
+	// Containers not in a waiting state have no waiting failure reason.
+	if waiting == nil {
+		return false
+	}
+	// Fail fast on image, config or runtime errors instead of waiting the full startup timeout.
+	switch waiting.Reason {
+	// Known permanent kubelet startup error reasons.
+	case "ErrImagePull", "ImagePullBackOff", "CreateContainerConfigError", "InvalidImageName", "RunContainerError":
+		return true
+	}
+	return false
 }
 
 // workflowManifests denies all ingress, permits outbound internet/DNS egress, and grants no host mounts or Kubernetes credentials.

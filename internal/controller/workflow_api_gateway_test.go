@@ -192,3 +192,33 @@ func TestWorkflowAPIGatewayHMACAuth(t *testing.T) {
 		t.Fatal("expected rejection for tampered body")
 	}
 }
+
+// TestWorkflowAPIPublicRoutingAndSharedRootCoexistence checks workflow route visibility and shared-host rules.
+func TestWorkflowAPIPublicRoutingAndSharedRootCoexistence(t *testing.T) {
+	rootSvc := model.Project{Version: 2, Name: "root-web", Route: "https://api.example.com", Endpoint: &model.Endpoint{Exposure: "public", Port: 8080, Route: "https://api.example.com"}}
+	fnSpec := model.Project{Version: 2, Kind: model.FunctionKind, Name: "fn-resize", Route: "https://api.example.com/fn/resize", Endpoint: &model.Endpoint{Exposure: "public", Protocol: "http", Port: 8080, Route: "https://api.example.com/fn/resize"}}
+	wfSpec := model.Project{Version: 2, Kind: model.WorkflowKind, Name: "wf-orders", API: &model.WorkflowAPI{Route: "https://api.example.com/workflows/orders", Auth: &model.WorkflowAPIAuth{Mode: "public"}}}
+	// Workflow APIs must be treated as public path-preserving routes even when mirrored Route is empty.
+	if !model.Public(wfSpec) || !model.EndpointPreservesPath(wfSpec) || model.EndpointProjects(wfSpec)[""].Route != "https://api.example.com/workflows/orders" {
+		t.Fatalf("workflow API route contract broken: public=%v preserve=%v projects=%+v", model.Public(wfSpec), model.EndpointPreservesPath(wfSpec), model.EndpointProjects(wfSpec))
+	}
+	c := &Controller{state: State{
+		Domains:      []string{"example.com"},
+		Hostname:     "controller.example.com",
+		Applications: map[string]*Application{"root-web": {Name: "root-web", Status: "running", Spec: rootSvc}},
+	}}
+	// Functions and workflow APIs on non-root paths may coexist with a plain root HTTP service.
+	if _, err := c.routeFree(fnSpec); err != nil {
+		t.Fatalf("expected function subpath to coexist with root service: %v", err)
+	}
+	// Workflow APIs on non-root paths must also resolve their canonical route cleanly alongside root.
+	if route, err := c.routeFree(wfSpec); err != nil || route.URL != "https://api.example.com/workflows/orders" {
+		t.Fatalf("expected workflow subpath to coexist with root service: route=%+v err=%v", route, err)
+	}
+	// An ordinary non-function service must still be rejected from carving out a root service's subpath.
+	plainSub := model.Project{Version: 2, Name: "other-svc", Route: "https://api.example.com/sub", Endpoint: &model.Endpoint{Exposure: "public", Port: 8080, Route: "https://api.example.com/sub"}}
+	// Reject ordinary service subpaths that overlap a root HTTP service.
+	if _, err := c.routeFree(plainSub); err == nil {
+		t.Fatal("ordinary service subpath unexpectedly bypassed root route ownership")
+	}
+}

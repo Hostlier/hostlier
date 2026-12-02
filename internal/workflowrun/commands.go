@@ -35,6 +35,10 @@ func (e *Engine) commands(run Run, wire *workflowkit.Wire) error {
 		if err != nil {
 			reply = workflowkit.Reply{Error: "Workflow command rejected; inspect retained history"}
 		}
+		// Skip writing a second ready reply when absorbing a duplicate pre-activity hello retry.
+		if err == nil && reply.Action == "" {
+			continue
+		}
 		writeErr := wire.Write(reply)
 		// A missing acknowledgement cannot authorize another activity in this process.
 		if err != nil || writeErr != nil {
@@ -67,14 +71,27 @@ func (e *Engine) command(s *session, message workflowkit.Message) (workflowkit.R
 	return e.dispatchCommand(s, &run, message)
 }
 
+// sameWorkflowIdentity reports whether a hello frame matches the run's recorded authored identity.
+func sameWorkflowIdentity(run *Run, message workflowkit.Message) bool {
+	return run.Name == message.Name && run.Version == message.Version
+}
+
 // hello detects accidental or incompatible binaries before activity admission.
 func (e *Engine) hello(s *session, run *Run, message workflowkit.Message) (workflowkit.Reply, bool, error) {
-	// Authored identity is immutable for all pod attempts of the same run.
-	if s.hello || !idPattern.MatchString(message.Name) || !idPattern.MatchString(message.Version) {
+	// Reject invalid authored identity before inspecting or mutating session state.
+	if !idPattern.MatchString(message.Name) || !idPattern.MatchString(message.Version) {
 		return workflowkit.Reply{}, false, ErrConflict
 	}
+	// Absorb duplicate pre-activity hello frames from worker handshake retries without emitting a second ready reply.
+	if s.hello {
+		// Reject mismatched identities or hello frames emitted after workflow activity began.
+		if s.position != 0 || s.step != nil || !sameWorkflowIdentity(run, message) {
+			return workflowkit.Reply{}, false, ErrConflict
+		}
+		return workflowkit.Reply{}, false, nil
+	}
 	// An existing history cannot adopt another authored workflow identity.
-	if run.Name != "" && (run.Name != message.Name || run.Version != message.Version) {
+	if run.Name != "" && !sameWorkflowIdentity(run, message) {
 		return workflowkit.Reply{}, false, ErrConflict
 	}
 	run.Name, run.Version = message.Name, message.Version

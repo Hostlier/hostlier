@@ -48,8 +48,12 @@ func EndpointProjects(p Project) map[string]Project {
 	out := map[string]Project{}
 	// Legacy projects continue to render exactly one primary route.
 	if len(p.Endpoints) == 0 {
-		// Only publicly exposed legacy workloads produce an edge route.
+		// Only publicly exposed legacy workloads and workflow APIs produce an edge route.
 		if Public(p) {
+			// Restore workflow API routes when persisted records omitted the mirrored Route field.
+			if p.Route == "" && HasWorkflowAPI(p) {
+				p.Route = p.API.Route
+			}
 			out[""] = p
 		}
 		return out
@@ -89,5 +93,7 @@ func EndpointScheme(e *Endpoint) string {
 	return "http"
 }
 
-// EndpointPreservesPath avoids redirecting exact RPC and Streamable HTTP addresses to a different resource.
-func EndpointPreservesPath(p Project) bool { return p.Endpoint != nil && p.Endpoint.Protocol != "" }
+// EndpointPreservesPath avoids redirecting exact RPC, function and workflow API addresses to a different resource.
+func EndpointPreservesPath(p Project) bool {
+	return (p.Endpoint != nil && p.Endpoint.Protocol != "") || HasWorkflowAPI(p)
+}

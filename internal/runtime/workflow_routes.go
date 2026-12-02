@@ -19,6 +19,10 @@ func (r *Runtime) PublishRoute(ctx context.Context, spec model.Project, upstream
 	if s.Apps == nil {
 		s.Apps = map[string]appRecord{}
 	}
+	// Ensure the mirrored primary Route carries the workflow API route for edge renderers.
+	if spec.Route == "" && spec.API != nil {
+		spec.Route = spec.API.Route
+	}
 	s.Apps[spec.Name] = appRecord{Name: spec.Name, Status: "running", Upstream: upstream, Spec: spec}
 	// Publish to Caddy or Nginx before committing runtime edge state.
 	if err := r.caddy(ctx, s); err != nil {

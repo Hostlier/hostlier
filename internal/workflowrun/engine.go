@@ -28,6 +28,7 @@ type Engine struct {
 	cancel   context.CancelFunc
 	wg       sync.WaitGroup
 	active   map[string]context.CancelFunc
+	cleaning map[string]bool
 	waiters  map[string][]chan Run
 	limit    int
 	wake     chan struct{}
@@ -40,7 +41,7 @@ func New(ctx context.Context, journal Journal, executor Executor, concurrency in
 		return nil, errors.New("workflow concurrency must be between 1 and 32")
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	e := &Engine{journal: journal, executor: executor, ctx: ctx, cancel: cancel, active: map[string]context.CancelFunc{}, waiters: map[string][]chan Run{}, limit: concurrency, wake: make(chan struct{}, 1)}
+	e := &Engine{journal: journal, executor: executor, ctx: ctx, cancel: cancel, active: map[string]context.CancelFunc{}, cleaning: map[string]bool{}, waiters: map[string][]chan Run{}, limit: concurrency, wake: make(chan struct{}, 1)}
 	// Recovery persists cleanup intent before an old pod can be replaced.
 	if err := e.recover(); err != nil {
 		cancel()

@@ -116,7 +116,7 @@ func TestTunnelReservationRestartAndBoundaries(t *testing.T) {
 		t.Fatal(status)
 	}
 	// Fail the test if the expected transport, ownership or credential boundary is violated.
-	if err := c.checkRouteReservation("app", model.Route{Hostname: "else.tunnels.example.com"}); err == nil {
+	if err := c.checkRouteReservation(model.Project{Name: "app"}, model.Route{Hostname: "else.tunnels.example.com"}); err == nil {
 		t.Fatal("namespace was not reserved")
 	}
 	checkTunnelHostIsolation(t, c)

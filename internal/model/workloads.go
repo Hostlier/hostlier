@@ -48,7 +48,7 @@ func Public(p Project) bool {
 			return true
 		}
 	}
-	return p.Version == 1 || p.Endpoint != nil && p.Endpoint.Exposure == "public"
+	return p.Version == 1 || (p.Endpoint != nil && p.Endpoint.Exposure == "public") || HasWorkflowAPI(p)
 }
 
 // GraceSeconds gives all lifecycle paths the same termination window.

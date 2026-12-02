@@ -167,7 +167,7 @@ func (r *Runtime) validateEndpointRoutes(ctx context.Context, s state, p model.P
 			return err
 		}
 		// Existing applications and administrator routes retain their reservations.
-		if err := r.validateOwnedRoute(ctx, s, p.Name, route); err != nil {
+		if err := r.validateOwnedRoute(ctx, s, endpoint, route); err != nil {
 			return err
 		}
 	}

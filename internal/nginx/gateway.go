@@ -55,7 +55,7 @@ func gatewayPort(number int, err error) bool {
 
 // gatewayPreamble does not expose port 80 or configure a second certificate authority.
 func gatewayPreamble(o Options) string {
-	return fmt.Sprintf("worker_processes auto;\npid %s/nginx.pid;\nerror_log stderr warn;\nevents { worker_connections 1024; }\nhttp {\n access_log off;\n map $http_upgrade $connection_upgrade { default upgrade; '' close; }\n", o.Directory)
+	return fmt.Sprintf("worker_processes auto;\npid %s/nginx.pid;\nerror_log stderr warn;\nevents { worker_connections 4096; }\nhttp {\n access_log off;\n map $http_upgrade $connection_upgrade { default upgrade; '' ''; }\n", o.Directory)
 }
 
 // gatewayHost routes both private backend protocols under the original hostname.

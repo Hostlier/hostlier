@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"hostlier/internal/model"
 )
@@ -169,5 +171,78 @@ func assertScratchImage(t *testing.T, run model.WorkflowExecution) {
 	// The image must retain its executable layer and use no base image layers.
 	if err != nil || len(layers) != 1 {
 		t.Fatal("unexpected base image layers", err)
+	}
+}
+
+// TestWaitWorkflowPodRunningHandlesContainerCreatingAndFailures guards against premature kubectl attach races.
+func TestWaitWorkflowPodRunningHandlesContainerCreatingAndFailures(t *testing.T) {
+	k := workflowBackend(t)
+	polls := 0
+	// Simulate ContainerCreating on the first poll and Running on the second poll.
+	k.options.KubeRun = func(_ context.Context, args []string, _ []byte) ([]byte, error) {
+		polls++
+		// Return ContainerCreating first to confirm polling waits until CRI reports Running.
+		if polls == 1 {
+			return []byte(`{"items":[{"metadata":{"name":"workflow-abc"},"status":{"containerStatuses":[{"name":"workflow","state":{"waiting":{"reason":"ContainerCreating"}}}]}}]}`), nil
+		}
+		return []byte(`{"items":[{"metadata":{"name":"workflow-abc"},"status":{"containerStatuses":[{"name":"workflow","state":{"running":{"startedAt":"2026-12-02T00:00:00Z"}}}]}}]}`), nil
+	}
+	podName, err := k.waitWorkflowPodRunning(context.Background(), "hostlier-workflow-ns")
+	// Polling must return the exact pod name once container status transitions to running.
+	if err != nil || podName != "workflow-abc" || polls != 2 {
+		t.Fatalf("got pod=%q err=%v polls=%d", podName, err, polls)
+	}
+	// Permanent kubelet startup failures must fail immediately instead of waiting for timeout.
+	k.options.KubeRun = func(_ context.Context, _ []string, _ []byte) ([]byte, error) {
+		return []byte(`{"items":[{"metadata":{"name":"workflow-bad"},"status":{"containerStatuses":[{"name":"workflow","state":{"waiting":{"reason":"ErrImagePull"}}}]}}]}`), nil
+	}
+	// ErrImagePull must surface an error on the very first probe.
+	if _, err := k.waitWorkflowPodRunning(context.Background(), "hostlier-workflow-ns"); err == nil {
+		t.Fatal("expected fatal startup failure for ErrImagePull")
+	}
+}
+
+// TestAttachWorkflowPodWatchdogCancelsSilentAttachAndDisarmsOnOutput verifies stalled legacy attaches abort while active runs continue.
+func TestAttachWorkflowPodWatchdogCancelsSilentAttachAndDisarmsOnOutput(t *testing.T) {
+	original := workflowAttachHandshakeTimeout
+	workflowAttachHandshakeTimeout = 40 * time.Millisecond
+	// Restore the default handshake watchdog timeout after this test completes.
+	t.Cleanup(func() { workflowAttachHandshakeTimeout = original })
+
+	k := workflowBackend(t)
+	// Simulate a stalled attach that never emits a single stdout byte.
+	k.options.WorkflowCommand = func(ctx context.Context, _ []string, _ io.Reader, _ io.Writer) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	start := time.Now()
+	err := k.attachWorkflowPod(context.Background(), "hostlier-workflow-ns", "workflow-silent", strings.NewReader(""), io.Discard)
+	// Silent attaches must cancel promptly when the pre-handshake watchdog fires.
+	if err == nil || time.Since(start) > time.Second {
+		t.Fatalf("expected prompt watchdog cancellation, got err=%v elapsed=%v", err, time.Since(start))
+	}
+
+	// Simulate an active attach that writes hello immediately and then executes longer than the watchdog window.
+	k.options.WorkflowCommand = func(ctx context.Context, _ []string, _ io.Reader, output io.Writer) error {
+		// Emit the initial protocol frame to disarm the pre-handshake watchdog.
+		if _, err := output.Write([]byte("{\"kind\":\"hello\"}\n")); err != nil {
+			return err
+		}
+		// Remain active past the handshake deadline to prove long-running workflows are not interrupted.
+		select {
+		case <-ctx.Done(): // Unexpected watchdog cancellation after stdout became active.
+			return ctx.Err()
+		case <-time.After(120 * time.Millisecond): // Normal activity execution past the handshake window.
+			return nil
+		}
+	}
+	var buf bytes.Buffer
+	// Active output must disarm the watchdog and preserve all stdout bytes verbatim.
+	if err := k.attachWorkflowPod(context.Background(), "hostlier-workflow-ns", "workflow-active", strings.NewReader(""), &buf); err != nil {
+		t.Fatalf("active attach cancelled unexpectedly: %v", err)
+	}
+	// Forwarded protocol output must remain intact.
+	if buf.String() != "{\"kind\":\"hello\"}\n" {
+		t.Fatalf("unexpected forwarded stdout: %q", buf.String())
 	}
 }

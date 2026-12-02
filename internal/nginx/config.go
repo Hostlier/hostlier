@@ -95,6 +95,21 @@ func Render(o Options, controller, upstream string, routes []Route) ([]byte, err
 		return nil, err
 	}
 
+	upstreams, err := collectHTTPUpstreams(routes)
+	// Reject invalid HTTP backend addresses before rendering upstream pools.
+	if err != nil {
+		return nil, err
+	}
+	servers, err := renderHostServers(o, controller, upstream, groups, upstreams)
+	// Stop activation when any host server fails validation.
+	if err != nil {
+		return nil, err
+	}
+	return []byte(httpPreamble(o) + renderUpstreamBlocks(upstreams) + servers + "}\n"), nil
+}
+
+// renderHostServers renders all validated host TLS servers in deterministic hostname order.
+func renderHostServers(o Options, controller, upstream string, groups map[string][]Route, upstreams []string) (string, error) {
 	hosts := make([]string, 0, len(groups))
 	// Stable host order makes reviewed configuration reproducible.
 	for host := range groups {
@@ -102,18 +117,20 @@ func Render(o Options, controller, upstream string, routes []Route) ([]byte, err
 	}
 	sort.Strings(hosts)
 	var body strings.Builder
-	body.WriteString(httpPreamble(o))
 	// Each host receives its own complete TLS server and owned locations.
 	for _, host := range hosts {
 		text, err := hostServer(o, host, controller, upstream, groups[host])
 		// Stop activation when the required local operation fails.
 		if err != nil {
-			return nil, err
+			return "", err
+		}
+		// Route application HTTP traffic through keepalive upstream pools while leaving controller locations direct.
+		if host != controller {
+			text = rewriteUpstreamProxyPass(text, upstreams)
 		}
 		body.WriteString(text)
 	}
-	body.WriteString("}\n")
-	return []byte(body.String()), nil
+	return body.String(), nil
 }
 
 // httpPreamble renders process settings and a shared ACME challenge/HTTPS redirect listener.
@@ -122,7 +139,7 @@ func httpPreamble(o Options) string {
 	if o.Gateway {
 		return gatewayPreamble(o)
 	}
-	return fmt.Sprintf("worker_processes auto;\npid %s/nginx.pid;\nerror_log stderr warn;\nevents { worker_connections 1024; }\nhttp {\n access_log off;\n map $http_upgrade $connection_upgrade { default upgrade; '' close; }\n server { listen %s; server_name _; location ^~ /.well-known/acme-challenge/ { root %s; } location / { return 308 https://$host$request_uri; } }\n", o.Directory, o.HTTPAddress, o.ChallengeDirectory)
+	return fmt.Sprintf("worker_processes auto;\npid %s/nginx.pid;\nerror_log stderr warn;\nevents { worker_connections 4096; }\nhttp {\n access_log off;\n map $http_upgrade $connection_upgrade { default upgrade; '' ''; }\n server { listen %s; server_name _; location ^~ /.well-known/acme-challenge/ { root %s; } location / { return 308 https://$host$request_uri; } }\n", o.Directory, o.HTTPAddress, o.ChallengeDirectory)
 }
 
 // Bootstrap creates the HTTP-only challenge server before the first certificate is available.

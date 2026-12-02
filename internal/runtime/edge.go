@@ -229,7 +229,7 @@ func externalRoutes(server map[string]any) []any {
 }
 
 // validateRouteOwnership rejects overlapping paths already assigned to other applications.
-func validateRouteOwnership(s state, name string, route model.Route) error {
+func validateRouteOwnership(s state, proposed model.Project, route model.Route) error {
 	// Private workloads do not compete for an empty public route.
 	if route.Hostname == "" {
 		return nil
@@ -237,14 +237,14 @@ func validateRouteOwnership(s state, name string, route model.Route) error {
 	// Compare every named public route while preserving same-app replacement.
 	for _, app := range s.Apps {
 		// The replacing application already owns its previous declarations.
-		if app.Name == name {
+		if app.Name == proposed.Name {
 			continue
 		}
 		// A secondary listener cannot be claimed through a legacy route.
 		for endpoint, project := range model.EndpointProjects(app.Spec) {
 			other, err := config.ParseRoute(project.Route, nil, "")
 			// Invalid state or overlapping host/path ownership must be inspected before deployment.
-			if err != nil || routesOverlap(other, route) {
+			if err != nil || config.ProjectRoutesOverlap(project, other, proposed, route) {
 				return model.Err("ROUTE_OWNED", config.RouteConflictMessage(app.Name, endpoint, other, route))
 			}
 		}

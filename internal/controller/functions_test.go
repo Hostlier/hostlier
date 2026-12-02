@@ -2,7 +2,9 @@ package controller
 
 import (
 	"context"
+	"maps"
 	"net/http"
+	"sync"
 	"testing"
 
 	"hostlier/internal/model"
@@ -11,6 +13,7 @@ import (
 // functionTestRuntime extends recordingRuntime with direct function invocation recording.
 type functionTestRuntime struct {
 	recordingRuntime
+	mu          sync.Mutex
 	invokedName string
 	invokedReq  model.FunctionInvokeRequest
 	invokeResp  model.FunctionInvokeResponse
@@ -19,13 +22,17 @@ type functionTestRuntime struct {
 
 // InvokeFunction records the invocation arguments and returns the configured test response.
 func (r *functionTestRuntime) InvokeFunction(_ context.Context, name string, input model.FunctionInvokeRequest) (model.FunctionInvokeResponse, error) {
+	r.mu.Lock()
 	r.invokedName = name
 	r.invokedReq = input
+	resp, err := r.invokeResp, r.invokeErr
+	resp.Headers = maps.Clone(resp.Headers)
+	r.mu.Unlock()
 	// Return any injected wake or transport failure.
-	if r.invokeErr != nil {
-		return model.FunctionInvokeResponse{}, r.invokeErr
+	if err != nil {
+		return model.FunctionInvokeResponse{}, err
 	}
-	return r.invokeResp, nil
+	return resp, nil
 }
 
 // TestFunctionDeployListInvokeAndSchedule exercises full kind: function controller lifecycle.
@@ -143,5 +150,31 @@ func verifyFunctionInvokeEndpoint(t *testing.T, c *Controller, rt *functionTestR
 	// Unsupported HTTP verbs must be rejected before touching the runtime.
 	if status != 400 {
 		t.Fatalf("expected 400 for invalid invoke method, got %d", status)
+	}
+	verifyConcurrentStatelessInvokes(t, c, name)
+}
+
+// verifyConcurrentStatelessInvokes confirms concurrent function invokes redact secrets without mutating state events.
+func verifyConcurrentStatelessInvokes(t *testing.T, c *Controller, name string) {
+	t.Helper()
+	eventsBefore := len(c.state.Events)
+	var wg sync.WaitGroup
+	// Issue concurrent invocations to exercise out-of-lock redaction and stateless POST dispatch.
+	for range 8 {
+		wg.Add(1)
+		// Run each concurrent invocation in its own goroutine under the race detector.
+		go func() {
+			defer wg.Done()
+			st, out := call(t, c, true, "POST", "/v1/functions/"+name+"/invoke", map[string]any{"method": "POST", "body": `{}`}, "")
+			// Every concurrent invocation must succeed and redact secrets cleanly.
+			if st != 200 || out["body"] != `{"ok":true,"echo":"[REDACTED]"}` {
+				t.Errorf("concurrent invoke failed: status=%d out=%v", st, out)
+			}
+		}()
+	}
+	wg.Wait()
+	// Stateless invokes must not append audit events to persisted aggregate state.
+	if len(c.state.Events) != eventsBefore {
+		t.Fatalf("stateless invokes mutated controller events: before=%d after=%d", eventsBefore, len(c.state.Events))
 	}
 }

@@ -124,16 +124,21 @@ func (c *Controller) invokeFunction(r *http.Request, name, actor string) (any, e
 	}
 	timeout := functionInvokeTimeout(app.Spec)
 	appName := app.Name
+	secretBlobs, workflowRecords := c.snapshotRedactionSources()
 	c.mu.Unlock()
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	resp, invokeErr := invoker.InvokeFunction(ctx, appName, input)
 	cancel()
+	// Redact leaked secrets outside c.mu so concurrent invocations do not serialize on decryption.
+	if invokeErr == nil {
+		resp = c.redactFunctionResponseUnlocked(resp, secretBlobs, workflowRecords)
+	}
 	c.mu.Lock()
 	// Propagate structured wake or transport errors.
 	if invokeErr != nil {
 		return nil, invokeErr
 	}
-	return c.redactFunctionResponse(resp), nil
+	return resp, nil
 }
 
 // decodeFunctionInvokeRequest parses an optional bounded JSON body for POST /v1/functions/{name}/invoke.
@@ -208,12 +213,74 @@ func functionInvokeTimeout(spec model.Project) time.Duration {
 	return time.Duration(model.DefaultFunctionTimeoutSeconds) * time.Second
 }
 
-// redactFunctionResponse scrubs stored controller secrets from function responses.
-func (c *Controller) redactFunctionResponse(resp model.FunctionInvokeResponse) model.FunctionInvokeResponse {
-	resp.Body = c.redact(resp.Body)
-	// Redact every response header value before returning over the management API.
-	for k, v := range resp.Headers {
-		resp.Headers[k] = c.redact(v)
+// snapshotRedactionSources copies encrypted secret revisions and workflow records under c.mu.
+func (c *Controller) snapshotRedactionSources() ([]string, []*WorkflowRecord) {
+	blobs := make([]string, 0, len(c.state.Secrets))
+	// Copy every retained secret ciphertext so rollback revisions remain protected during redaction.
+	for _, secret := range c.state.Secrets {
+		// Retain each stored revision ciphertext for out-of-lock decryption.
+		for _, encrypted := range secret.Revisions {
+			blobs = append(blobs, encrypted)
+		}
+	}
+	records := make([]*WorkflowRecord, 0, len(c.state.WorkflowRecords))
+	// Copy workflow record pointers whose encrypted outputs must also be scrubbed.
+	for _, record := range c.state.WorkflowRecords {
+		records = append(records, record)
+	}
+	return blobs, records
+}
+
+// redactFunctionResponseUnlocked decrypts each secret once outside c.mu and scrubs body and headers.
+func (c *Controller) redactFunctionResponseUnlocked(resp model.FunctionInvokeResponse, blobs []string, records []*WorkflowRecord) model.FunctionInvokeResponse {
+	resp.Headers = maps.Clone(resp.Headers)
+	replacer := c.buildFunctionRedactor(blobs)
+	// Scrub direct secret matches from body and headers in one pass when secrets exist.
+	if replacer != nil {
+		resp.Body = replacer.Replace(resp.Body)
+		// Apply the shared replacer to every response header value.
+		for k, v := range resp.Headers {
+			resp.Headers[k] = replacer.Replace(v)
+		}
+	}
+	return c.redactFunctionWorkflowOutputs(resp, records)
+}
+
+// buildFunctionRedactor decrypts each secret ciphertext once into a reusable strings.Replacer.
+func (c *Controller) buildFunctionRedactor(blobs []string) *strings.Replacer {
+	pairs := make([]string, 0, len(blobs)*2)
+	// Decrypt each retained secret revision once per invocation rather than once per header.
+	for _, encrypted := range blobs {
+		plain, err := c.store.Decrypt(encrypted)
+		// Include only successfully decrypted non-empty secrets in the replacer.
+		if err == nil && plain != "" {
+			pairs = append(pairs, plain, "[REDACTED]")
+		}
+	}
+	// Skip replacer allocation when no secrets are configured.
+	if len(pairs) == 0 {
+		return nil
+	}
+	return strings.NewReplacer(pairs...)
+}
+
+// redactFunctionWorkflowOutputs scrubs private workflow step outputs from function responses outside c.mu.
+func (c *Controller) redactFunctionWorkflowOutputs(resp model.FunctionInvokeResponse, records []*WorkflowRecord) model.FunctionInvokeResponse {
+	// Decrypt each retained workflow record once and scrub all output values across body and headers.
+	for _, record := range records {
+		result, err := c.workflowResult(record)
+		// Skip unreadable workflow records without altering response fields.
+		if err != nil {
+			continue
+		}
+		// Scrub each workflow step output and any embedded URL credentials.
+		for _, private := range result.StepOutputs() {
+			resp.Body = redactConnection(resp.Body, private)
+			// Apply the same output scrubber to every response header.
+			for k, v := range resp.Headers {
+				resp.Headers[k] = redactConnection(v, private)
+			}
+		}
 	}
 	return resp
 }

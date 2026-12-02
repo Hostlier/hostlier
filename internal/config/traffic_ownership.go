@@ -80,3 +80,45 @@ func RouteConflictMessage(owner, endpoint string, existing, proposed model.Route
 func RouteScopesOverlap(a, b model.Route) bool {
 	return a.Hostname == b.Hostname && (a.Path == "/" || b.Path == "/" || a.Path == b.Path || strings.HasPrefix(a.Path, b.Path+"/") || strings.HasPrefix(b.Path, a.Path+"/"))
 }
+
+// ProjectRoutesOverlap allows non-root functions and workflow APIs to coexist with a plain root HTTP service.
+func ProjectRoutesOverlap(existing model.Project, existingRoute model.Route, proposed model.Project, proposedRoute model.Route) bool {
+	// Distinct hostnames or disjoint path prefixes never collide.
+	if !RouteScopesOverlap(existingRoute, proposedRoute) {
+		return false
+	}
+	// Permit a non-root function or workflow API prefix alongside an ordinary root HTTP service.
+	if canCoexistWithRoot(existing, existingRoute, proposed, proposedRoute) || canCoexistWithRoot(proposed, proposedRoute, existing, existingRoute) {
+		return false
+	}
+	return true
+}
+
+// canCoexistWithRoot reports whether rootSpec owns a plain HTTP root while subSpec mounts a non-root function or workflow API.
+func canCoexistWithRoot(rootSpec model.Project, rootRoute model.Route, subSpec model.Project, subRoute model.Route) bool {
+	// Only an exact root route paired with a non-root descendant can share one hostname.
+	if rootRoute.Path != "/" || subRoute.Path == "/" {
+		return false
+	}
+	// Restrict root sharing to plain HTTP services without gRPC or explicit traffic policies.
+	if !isPlainRootHTTPService(rootSpec) {
+		return false
+	}
+	return subSpec.Kind == model.FunctionKind || model.HasWorkflowAPI(subSpec)
+}
+
+// isPlainRootHTTPService checks whether spec is a non-gRPC root HTTP service without explicit traffic policy ownership.
+func isPlainRootHTTPService(spec model.Project) bool {
+	// Functions and workflow APIs do not act as a shared catch-all root service.
+	if spec.Kind == model.FunctionKind || spec.Kind == model.WorkflowKind || spec.Kind == model.CronKind {
+		return false
+	}
+	// Endpoints with gRPC transport or explicit traffic policies reserve the entire hostname exclusively.
+	if spec.Endpoint != nil {
+		// Reject gRPC or policy-governed root endpoints from sharing subpaths.
+		if spec.Endpoint.Protocol == "grpc" || spec.Endpoint.Protocol == "grpcs" || model.HasTrafficPolicy(spec.Endpoint) {
+			return false
+		}
+	}
+	return true
+}

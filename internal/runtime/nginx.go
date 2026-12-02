@@ -92,9 +92,9 @@ func (r *Runtime) inspectExternalRoute(ctx context.Context, route model.Route) e
 }
 
 // validateOwnedRoute checks both Hostlier applications and external hostname ownership before mutation.
-func (r *Runtime) validateOwnedRoute(ctx context.Context, s state, name string, route model.Route) error {
+func (r *Runtime) validateOwnedRoute(ctx context.Context, s state, proposed model.Project, route model.Route) error {
 	// Internal overlap remains an error independently of whether an external edge is selected.
-	if err := validateRouteOwnership(s, name, route); err != nil {
+	if err := validateRouteOwnership(s, proposed, route); err != nil {
 		return err
 	}
 	return r.inspectExternalRoute(ctx, route)

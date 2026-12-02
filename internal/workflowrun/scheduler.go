@@ -27,6 +27,15 @@ func (e *Engine) schedule() {
 	}
 }
 
+// cleanupLimit bounds concurrent post-attempt resource deletions independently of active pod slots.
+func (e *Engine) cleanupLimit() int {
+	// Allow multiple finished namespaces to reap in parallel without starving pod execution slots.
+	if n := e.limit * 4; n > 16 {
+		return n
+	}
+	return 16
+}
+
 // dispatch claims queue entries while holding only the workflow scheduler mutex.
 func (e *Engine) dispatch() {
 	e.mu.Lock()
@@ -40,14 +49,10 @@ func (e *Engine) dispatch() {
 	if err != nil {
 		return
 	}
-	// Cleanup and execution use the same bounded worker capacity.
+	// Admit active executions and background cleanups under separate bounded capacities.
 	for _, run := range runs {
-		// Keep memory and pod usage bounded independently of queue length.
-		if len(e.active) >= e.limit {
-			return
-		}
-		// An existing worker owns this run until all its resources have been reconciled.
-		if e.active[run.ID] != nil {
+		// An existing execution or cleanup worker already owns this run.
+		if e.active[run.ID] != nil || e.cleaning[run.ID] {
 			continue
 		}
 		prepared, runnable := e.prepareRunForDispatch(run)
@@ -55,11 +60,45 @@ func (e *Engine) dispatch() {
 		if !runnable {
 			continue
 		}
-		ctx, cancel := context.WithCancel(e.ctx)
-		e.active[prepared.ID] = cancel
-		e.wg.Add(1)
-		go e.work(ctx, prepared, cancel)
+		e.dispatchPreparedLocked(prepared)
 	}
+}
+
+// dispatchPreparedLocked routes one ready run to either bounded cleanup or bounded pod execution.
+func (e *Engine) dispatchPreparedLocked(run Run) {
+	// Finished attempts reap their namespace and image without occupying an execution pod slot.
+	if run.Status == "cleanup" {
+		// Enforce the bounded background cleanup ceiling.
+		if len(e.cleaning) < e.cleanupLimit() {
+			e.startCleanupLocked(run)
+		}
+		return
+	}
+	// Keep running pod usage bounded independently of queue length and pending cleanups.
+	if len(e.active) >= e.limit {
+		return
+	}
+	ctx, cancel := context.WithCancel(e.ctx)
+	e.active[run.ID] = cancel
+	e.wg.Add(1)
+	go e.work(ctx, run, cancel)
+}
+
+// startCleanupLocked launches one tracked background cleanup worker for run (caller holds e.mu).
+func (e *Engine) startCleanupLocked(run Run) {
+	e.cleaning[run.ID] = true
+	e.wg.Add(1)
+	go e.runCleanup(run)
+}
+
+// runCleanup reconciles transient run resources, releases its cleanup slot and wakes the scheduler.
+func (e *Engine) runCleanup(run Run) {
+	defer e.wg.Done()
+	e.cleanup(run)
+	e.mu.Lock()
+	delete(e.cleaning, run.ID)
+	e.mu.Unlock()
+	e.notify()
 }
 
 // prepareRunForDispatch recovers stale leases, wakes ready waiting runs, and enforces backoff delays.
@@ -84,7 +123,7 @@ func (e *Engine) prepareRunForDispatch(run Run) (Run, bool) {
 	return run, true
 }
 
-// work owns one pod attempt and always reconciles its resources before releasing the slot.
+// work owns one pod attempt, then releases its execution slot immediately into bounded cleanup.
 func (e *Engine) work(ctx context.Context, run Run, cancel context.CancelFunc) {
 	defer e.wg.Done()
 	defer cancel()
@@ -92,10 +131,19 @@ func (e *Engine) work(ctx context.Context, run Run, cancel context.CancelFunc) {
 	if run.Status == "queued" {
 		e.execute(ctx, run.ID)
 	}
-	e.cleanup(run)
+	e.handoffToCleanup(run)
+}
+
+// handoffToCleanup frees the active execution slot and starts tracked resource reclamation.
+func (e *Engine) handoffToCleanup(run Run) {
 	e.mu.Lock()
 	delete(e.active, run.ID)
+	// Always attach cleanup immediately when capacity allows or shutdown is already in progress.
+	if !e.cleaning[run.ID] && (len(e.cleaning) < e.cleanupLimit() || e.ctx.Err() != nil) {
+		e.startCleanupLocked(run)
+	}
 	e.mu.Unlock()
+	e.notify()
 }
 
 // execute persists the pod attempt before constructing its private transport.

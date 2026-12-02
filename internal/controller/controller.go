@@ -463,7 +463,12 @@ func (c *Controller) routeFree(spec model.Project) (model.Route, error) {
 	if !model.Public(spec) {
 		return model.Route{}, nil
 	}
-	primary, err := config.ParseRoute(spec.Route, c.state.Domains, c.state.Hostname)
+	primaryRoute := spec.Route
+	// Fall back to api.route for kind: workflow specs whose mirrored Route field is unset.
+	if primaryRoute == "" && model.HasWorkflowAPI(spec) {
+		primaryRoute = spec.API.Route
+	}
+	primary, err := config.ParseRoute(primaryRoute, c.state.Domains, c.state.Hostname)
 	// The primary still supplies the backward-compatible deployment URL.
 	if err != nil {
 		return primary, err
@@ -476,7 +481,7 @@ func (c *Controller) routeFree(spec model.Project) (model.Route, error) {
 			return primary, err
 		}
 		// Active and accepted deployments retain all their named reservations.
-		if err := c.checkRouteReservation(spec.Name, route); err != nil {
+		if err := c.checkRouteReservation(spec, route); err != nil {
 			return primary, err
 		}
 	}
@@ -484,7 +489,7 @@ func (c *Controller) routeFree(spec model.Project) (model.Route, error) {
 }
 
 // checkRouteReservation compares one proposed endpoint with every retained named route.
-func (c *Controller) checkRouteReservation(name string, route model.Route) error {
+func (c *Controller) checkRouteReservation(spec model.Project, route model.Route) error {
 	// The wildcard tunnel namespace never overlaps ordinary deployment ingress.
 	if c.tunnelHost(route.Hostname) {
 		return model.Err("ROUTE_CONFLICT", "Hostname belongs to the tunnel namespace")
@@ -492,7 +497,7 @@ func (c *Controller) checkRouteReservation(name string, route model.Route) error
 	// Same-app replacements preserve the established ownership exception.
 	for _, other := range c.reservedProjects() {
 		// Private providers do not compete for public DNS.
-		if other.Name == name {
+		if other.Name == spec.Name {
 			continue
 		}
 		// Secondary endpoints are as authoritative as the legacy primary route.
@@ -502,8 +507,8 @@ func (c *Controller) checkRouteReservation(name string, route model.Route) error
 			if err != nil {
 				return err
 			}
-			// Route identity remains segment-aware across protocols.
-			if routesOverlap(r, route) {
+			// Route identity remains segment-aware while allowing non-root functions/workflows under a plain root HTTP service.
+			if config.ProjectRoutesOverlap(project, r, spec, route) {
 				return model.Err("ROUTE_CONFLICT", config.RouteConflictMessage(other.Name, endpoint, r, route))
 			}
 		}

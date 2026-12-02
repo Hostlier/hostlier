@@ -20,12 +20,41 @@ func TestRenderSegmentRouting(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(data)
-	// These directives jointly preserve prefix boundaries, TLS, streaming and WebSocket upgrades.
-	for _, expected := range []string{"location = /api", "location ^~ /api/", "proxy_pass http://127.0.0.1:3000/;", "proxy_buffering off", "proxy_set_header Upgrade", "ssl_certificate", "$is_args$args"} {
+	pool := upstreamPoolName("127.0.0.1:3000")
+	// These directives jointly preserve prefix boundaries, keepalive pooling, TLS, streaming and WebSocket upgrades.
+	for _, expected := range []string{"location = /api", "location ^~ /api/", "upstream " + pool + " { server 127.0.0.1:3000; keepalive 64; }", "proxy_pass http://" + pool + "/;", "map $http_upgrade $connection_upgrade { default upgrade; '' ''; }", "proxy_buffering off", "proxy_set_header Upgrade", "ssl_certificate", "$is_args$args"} {
 		// Failure identifies the missing behavior rather than comparing irrelevant whitespace.
 		if !strings.Contains(text, expected) {
 			t.Fatal(expected, text)
 		}
+	}
+}
+
+// TestRenderWorkflowAPIAndSharedRootWithFunction checks workflow path preservation and shared-host ordering.
+func TestRenderWorkflowAPIAndSharedRootWithFunction(t *testing.T) {
+	rootSvc := model.Project{Version: 2, Name: "web", Route: "https://api.example.com", Endpoint: &model.Endpoint{Exposure: "public", Port: 8080, Route: "https://api.example.com"}}
+	fnSpec := model.Project{Version: 2, Kind: model.FunctionKind, Name: "resize", Route: "https://api.example.com/fn/resize", Endpoint: &model.Endpoint{Exposure: "public", Protocol: "http", Port: 8080, Route: "https://api.example.com/fn/resize"}}
+	wfSpec := model.Project{Version: 2, Kind: model.WorkflowKind, Name: "orders", Route: "https://api.example.com/workflows/orders", API: &model.WorkflowAPI{Route: "https://api.example.com/workflows/orders", Auth: &model.WorkflowAPIAuth{Mode: "public"}}}
+	data, err := Render(Options{}, "controller.example.com", "127.0.0.1:7463", []Route{
+		{Project: rootSvc, Upstreams: []string{"10.43.0.10:8080"}},
+		{Project: fnSpec, Upstreams: []string{"127.0.0.1:7465"}},
+		{Project: wfSpec, Upstreams: []string{"127.0.0.1:7466"}},
+	})
+	// Rendering mixed services, functions and workflows on one hostname must succeed.
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	// Workflow API and function paths must proxy exact POST paths without 308 slash redirects.
+	for _, want := range []string{"location = /workflows/orders { proxy_pass http://" + upstreamPoolName("127.0.0.1:7466") + ";", "location = /fn/resize { proxy_pass http://" + upstreamPoolName("127.0.0.1:7465") + ";", "location ^~ / { proxy_pass http://" + upstreamPoolName("10.43.0.10:8080") + ";"} {
+		// Verify each expected location and keepalive pool reference was emitted.
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in:\n%s", want, text)
+		}
+	}
+	// Bare workflow paths must not redirect POST triggers to a trailing slash.
+	if strings.Contains(text, "return 308 /workflows/orders/") {
+		t.Fatalf("unexpected 308 redirect for workflow API:\n%s", text)
 	}
 }
 
