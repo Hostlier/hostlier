@@ -49,7 +49,42 @@ func TestRemotePackageUsesServerArchitectureAndApproval(t *testing.T) {
 	if !bytes.Equal(uploaded.Bytes(), data) || remote.approval.pending.path != "/v1/packages" {
 		t.Fatal("incorrect transfer or approval")
 	}
+	checkRemoteGitHubDefaultLatest(t, root, data)
 	checkRemotePlatformRejection(t, root, binary)
+}
+
+// checkRemoteGitHubDefaultLatest verifies omitting --version with --github resolves latest and pins its concrete tag.
+func checkRemoteGitHubDefaultLatest(t *testing.T, home string, data []byte) {
+	t.Helper()
+	github := githubpackages.New("private-test-token")
+	// Serve the latest release metadata and exact asset bytes without opening a network socket.
+	github.HTTP.Transport = packageTransport(func(r *http.Request) (*http.Response, error) {
+		var raw []byte
+		// Route only the expected latest-release and asset API paths.
+		switch r.URL.Path {
+		// Omitting --version must query the latest published release endpoint.
+		case "/repos/Hostlier/hostlier-packages/releases/latest":
+			raw, _ = json.Marshal(map[string]any{"tag_name": "v0.2.0", "assets": []any{map[string]any{"id": 2, "name": "hostlier-postgres-linux-arm64", "size": len(data), "digest": "sha256:" + packageexec.Digest(data)}}})
+		// Asset download must use the release's exact API asset identifier.
+		case "/repos/Hostlier/hostlier-packages/releases/assets/2":
+			raw = data
+		// Unexpected paths indicate incorrect release selection.
+		default:
+			t.Fatalf("unexpected GitHub path %s", r.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(raw))}, nil
+	})
+	remote, uploaded := packageRemoteFixture(t, data)
+	output, err := invoke([]string{"package", "install", "postgres", "--github", "Hostlier/hostlier-packages", "--server", "production"}, "", Options{Home: home, Client: remote, GitHub: github})
+	// The CLI must transfer verified bytes and print the installed digest.
+	if err != nil || !bytes.Equal(uploaded.Bytes(), data) || !strings.Contains(output, packageexec.Digest(data)) {
+		t.Fatal(err, output)
+	}
+	request := remote.approval.pending.body.(packageexec.InstallRequest)
+	// Approval provenance must record the resolved release tag instead of latest or empty.
+	if request.Source.Version != "v0.2.0" {
+		t.Fatalf("expected resolved release tag v0.2.0, got %+v", request.Source)
+	}
 }
 
 // packageGitHubFixture verifies release selection uses the reported Linux arm64 platform.

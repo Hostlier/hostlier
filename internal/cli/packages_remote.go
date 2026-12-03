@@ -104,9 +104,9 @@ func (s *session) uploadPackage(download githubpackages.Download) error {
 
 // validateRemotePackages rejects conflicting targets and invalid installation intent.
 func (s *session) validateRemotePackages() error {
-	// Local state paths must not silently redirect a remote package request.
-	if s.flags["state-dir"] != "" || (s.flags["server"] != "" && s.flags["socket"] != "") {
-		return model.Err("ARGUMENTS", "Select one remote --server or --socket; --state-dir is for local installation only")
+	// Local state paths and --local must not silently redirect a remote package request.
+	if s.flags["state-dir"] != "" || s.flags["local"] != "" || (s.flags["server"] != "" && s.flags["socket"] != "") {
+		return model.Err("ARGUMENTS", "Select one remote --server or --socket; --local and --state-dir are for local installation only")
 	}
 	// Invalid installation options are rejected before opening a connection.
 	if s.sub == "install" {

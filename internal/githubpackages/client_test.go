@@ -56,6 +56,55 @@ func TestReleaseSelectionIntegrityAndPlatform(t *testing.T) {
 	}
 }
 
+// TestPackageEmptyVersionResolvesLatestPublishedRelease pins provenance to the resolved tag and rejects prereleases.
+func TestPackageEmptyVersionResolvesLatestPublishedRelease(t *testing.T) {
+	path, err := os.Executable()
+	// The running test binary supplies a genuine native executable header.
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	// Fixture read failures must abort before testing release resolution.
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := packageexec.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH}
+	filename := "hostlier-postgres-" + target.OS + "-" + target.Arch
+	metadata := release{Tag: "v1.2.3", Assets: []asset{{ID: 7, Name: filename, Size: int64(len(data)), Digest: "sha256:" + packageexec.Digest(data)}}}
+	raw, _ := json.Marshal(metadata)
+	client := New("private-test-token")
+	// Serve only the latest release endpoint and its declared asset ID.
+	client.HTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		// Reject unexpected API paths during latest-release installation.
+		switch r.URL.Path {
+		// Empty version must query the latest published release route.
+		case "/repos/Hostlier/hostlier-packages/releases/latest":
+			return response(raw), nil
+		// Binary download must match the exact asset identifier from metadata.
+		case "/repos/Hostlier/hostlier-packages/releases/assets/7":
+			return response(data), nil
+		// Any other route indicates unintended API access.
+		default:
+			t.Fatalf("unexpected API path %s", r.URL.Path)
+			return nil, nil
+		}
+	})
+	downloaded, err := client.Package(context.Background(), DefaultRepository, "", "postgres", target)
+	// Verified bytes and concrete resolved tag provenance must be returned.
+	if err != nil || downloaded.Request.Source.Version != "v1.2.3" || !bytes.Equal(downloaded.Data, data) {
+		t.Fatalf("latest release install failed: err=%v source=%+v", err, downloaded.Request.Source)
+	}
+	prerelease, _ := json.Marshal(release{Tag: "v2.0.0-rc1", Prerelease: true, Assets: metadata.Assets})
+	// Return a prerelease response to confirm implicit latest rejects prereleases.
+	client.HTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return response(prerelease), nil
+	})
+	// Implicit latest selection must reject prereleases.
+	if _, err := client.Package(context.Background(), DefaultRepository, "", "postgres", target); err == nil {
+		t.Fatal("prerelease accepted for implicit latest install")
+	}
+}
+
 // TestRedirectNeverForwardsCredentials exercises net/http redirects, including same-host redirects.
 func TestRedirectNeverForwardsCredentials(t *testing.T) {
 	// Both API-origin and cross-origin redirects must drop the bearer token.

@@ -24,17 +24,13 @@ func (s *session) packageRepository() string {
 }
 
 // validatePackageRepository validates the selected transport without discovering credentials.
-func (s *session) validatePackageRepository(requireVersion bool) error {
+func (s *session) validatePackageRepository() error {
 	// A request cannot claim both a provider release and a different Git source.
 	if s.flags["repository"] != "" && s.flags["github"] != "" {
 		return model.Err("ARGUMENTS", "Select either --repository GIT_URL or --github OWNER/REPO")
 	}
 	version := s.flags["version"]
-	// Installation must be reproducible even when catalog browsing follows a moving default.
-	if requireVersion && version == "" {
-		return model.Err("ARGUMENTS", "Package installation requires --version TAG_OR_COMMIT")
-	}
-	// Generic Git catalogs support HEAD discovery without assuming release APIs exist.
+	// Generic Git catalogs default to HEAD without assuming release APIs exist.
 	if repository := s.packageRepository(); repository != "" {
 		return gitpackages.ValidateSelection(repository, version)
 	}

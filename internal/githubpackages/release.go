@@ -29,9 +29,15 @@ type release struct {
 type Download = packageexec.Download
 
 // Package selects the receiver's exact platform and verifies a release checksum before returning bytes.
+// An empty version selects the latest published non-prerelease release and binds provenance to its resolved tag.
 func (c *Client) Package(ctx context.Context, repository, version, name string, target packageexec.Platform) (Download, error) {
+	selection := version
+	// Omitting a release tag selects the latest published non-prerelease release.
+	if selection == "" {
+		selection = "latest"
+	}
 	// Invalid source coordinates must fail before contacting a repository.
-	if err := ValidateSelection(repository, version); err != nil {
+	if err := ValidateSelection(repository, selection); err != nil {
 		return Download{}, err
 	}
 	// Names and target identities form a single exact release asset name.

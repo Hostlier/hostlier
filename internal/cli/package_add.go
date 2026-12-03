@@ -156,7 +156,7 @@ func (s *session) validatePackageAdd() error {
 	// Enrollment is local even when a default remote profile exists.
 	for flag := range s.flags {
 		// Remote, install and build flags would imply actions outside enrollment.
-		if flag != "json" && flag != "toon" && flag != "state-dir" {
+		if flag != "json" && flag != "toon" && flag != "state-dir" && flag != "local" {
 			return fmt.Errorf("package add edits the current .hostlier; unsupported --%s", flag)
 		}
 	}

@@ -89,6 +89,7 @@ func (s *session) remoteCommand() error {
 
 // dispatch selects an authenticated command handler without mixing command behavior.
 func (s *session) dispatch() error {
+	// Cron commands manage scheduled jobs through their dedicated handler.
 	if s.command == "cron" {
 		return s.cronCommand()
 	}
@@ -159,18 +160,40 @@ func parseInvocation(args []string) (arguments, error) {
 	if err != nil {
 		return parsed, err
 	}
+	return parsed, validateInvocationFlags(parsed)
+}
+
+// validateInvocationFlags enforces command-scoped flags after grouped command normalization.
+func validateInvocationFlags(parsed arguments) error {
+	// Swarm selectors only apply to commands supporting swarm filtering.
 	if err := validateSwarmSelectionFlags(parsed); err != nil {
-		return parsed, err
+		return err
 	}
+	// Deploy-time variable flags are limited to supported commands and valid syntax.
 	if err := validateVarFlags(parsed); err != nil {
-		return parsed, err
+		return err
 	}
+	// Deleted-item expansion belongs only to list commands that support it.
 	if parsed.flags["all"] != "" && !supportsAllFlag(parsed.args) {
-		return parsed, model.Err("ARGUMENTS", "--all requires hostlier list, hostlier app list or hostlier function list")
+		return model.Err("ARGUMENTS", "--all requires hostlier list, hostlier app list or hostlier function list")
+	}
+	// Limit --local overrides to package administration commands.
+	if parsed.flags["local"] != "" && !supportsLocalFlag(parsed.args) {
+		return model.Err("ARGUMENTS", "--local requires hostlier package")
 	}
 	// Only local project lifecycle commands can claim a package selection.
-	if _, ok := parsed.flags["package"]; ok && (len(parsed.args) == 0 || (parsed.args[0] != "init" && !projectHookCommand(parsed.args[0]))) {
-		return parsed, model.Err("ARGUMENTS", "--package is supported by init, plan, deploy and update")
+	if _, ok := parsed.flags["package"]; ok && !supportsPackageFlag(parsed.args) {
+		return model.Err("ARGUMENTS", "--package is supported by init, plan, deploy and update")
 	}
-	return parsed, nil
+	return nil
+}
+
+// supportsLocalFlag restricts --local to package administration invocations.
+func supportsLocalFlag(args []string) bool {
+	return len(args) > 0 && args[0] == "package"
+}
+
+// supportsPackageFlag restricts --package to local project lifecycle commands.
+func supportsPackageFlag(args []string) bool {
+	return len(args) > 0 && (args[0] == "init" || projectHookCommand(args[0]))
 }

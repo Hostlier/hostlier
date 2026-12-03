@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"hostlier/internal/client"
 	"hostlier/internal/gitpackages"
 	"hostlier/internal/packageexec"
 )
@@ -121,8 +122,12 @@ func TestRepositoryArtifactAuthenticationIsScoped(t *testing.T) {
 func TestGitSourceFlagsRejectAmbiguousInstallIntent(t *testing.T) {
 	cases := [][]string{
 		{"package", "available", "--repository", "https://git.example.test/repo.git", "--github", "owner/repo"},
-		{"package", "install", "postgres", "--repository", "https://git.example.test/repo.git"},
+		{"package", "available", "--local"},
 		{"package", "install", "postgres", "--repository", "https://git.example.test/repo.git", "--file", "binary", "--version", "v1"},
+		{"package", "install", "postgres", "--file", "binary", "--version", "v1"},
+		{"package", "install", "postgres", "--server", "production", "--local"},
+		{"package", "install", "postgres", "--server", "production", "--state-dir", "/tmp/state"},
+		{"status", "--local"},
 	}
 	// Invalid intent must fail before invoking Git, downloading or contacting a controller.
 	for _, args := range cases {
@@ -131,5 +136,116 @@ func TestGitSourceFlagsRejectAmbiguousInstallIntent(t *testing.T) {
 		if err == nil {
 			t.Fatal("ambiguous flags accepted", args)
 		}
+	}
+}
+
+// TestPackageInstallDefaultsVersionToHEADAndRoutesToCurrentServer verifies zero-flag catalog and default-profile routing.
+func TestPackageInstallDefaultsVersionToHEADAndRoutesToCurrentServer(t *testing.T) {
+	source, data := cliGitFixture(t)
+	home := t.TempDir()
+	// Save one connected profile so omitting --server selects it automatically.
+	if err := client.NewStore(home).Save("production", "https://controller.example.com", "client-1", "token"); err != nil {
+		t.Fatal(err)
+	}
+	commit := resolvedCatalogCommit(t, home, source)
+	// Omitting both --version and --server resolves HEAD to the exact commit and installs on profiles.Current.
+	remote, uploaded := packageRemoteFixture(t, data)
+	output, err := invoke([]string{"package", "install", "postgres", "--repository", source}, "", Options{Home: home, Client: remote})
+	// The default install path must transfer the verified bytes and print the digest.
+	if err != nil || uploaded.Len() != len(data) || !strings.Contains(output, packageexec.Digest(data)) {
+		t.Fatal(err, output)
+	}
+	request := remote.approval.pending.body.(packageexec.InstallRequest)
+	// Approval provenance must bind to the resolved HEAD commit rather than an empty version.
+	if request.Source.Repository != source || request.Source.Version != commit {
+		t.Fatal("expected resolved HEAD commit provenance", request.Source)
+	}
+	checkDefaultServerInventoryAndLocalOverride(t, home, data)
+}
+
+// resolvedCatalogCommit queries discovery once to obtain the expected HEAD commit SHA.
+func resolvedCatalogCommit(t *testing.T, home, source string) string {
+	t.Helper()
+	output, err := invoke([]string{"package", "available", "--repository", source}, "", Options{Home: home})
+	// Discovery must succeed before verifying pinned installation provenance.
+	if err != nil {
+		t.Fatal(err)
+	}
+	var catalog packageexec.Catalog
+	// Discovery must resolve HEAD to a 40-character commit SHA.
+	if json.Unmarshal([]byte(output), &catalog) != nil || len(catalog.Version) != 40 {
+		t.Fatal(output)
+	}
+	return catalog.Version
+}
+
+// checkDefaultServerInventoryAndLocalOverride checks list/describe default routing, --local override, and worker host rejection.
+func checkDefaultServerInventoryAndLocalOverride(t *testing.T, home string, data []byte) {
+	t.Helper()
+	inventoryRemote := &fakeClient{}
+	// Serve only installed inventory and description endpoints for the connected default profile.
+	inventoryRemote.reply = func(c call) (any, error) {
+		// Dispatch only the expected read-only package administration paths.
+		switch c.path {
+		// Installed package list uses the controller inventory route.
+		case "/v1/packages":
+			return []packageexec.Installation{{Name: "postgres", Digest: packageexec.Digest(data)}}, nil
+		// Installed package describe queries the named remote package.
+		case "/v1/packages/postgres/describe":
+			return map[string]any{"name": "postgres", "version": 1}, nil
+		// Any other route indicates unexpected remote activity.
+		default:
+			t.Fatalf("unexpected remote path %s", c.path)
+			return nil, nil
+		}
+	}
+	listOut, err := invoke([]string{"package", "list"}, "", Options{Home: home, Client: inventoryRemote})
+	// Unqualified list should query the connected default controller.
+	if err != nil || !strings.Contains(listOut, "postgres") {
+		t.Fatal(err, listOut)
+	}
+	descOut, err := invoke([]string{"package", "describe", "postgres"}, "", Options{Home: home, Client: inventoryRemote})
+	// Unqualified describe should query the connected default controller.
+	if err != nil || !strings.Contains(descOut, "postgres") {
+		t.Fatal(err, descOut)
+	}
+	checkLocalOverrideAndEnrolledHostRejection(t, home)
+}
+
+// checkLocalOverrideAndEnrolledHostRejection verifies --local stays offline and fleet host selections fail closed.
+func checkLocalOverrideAndEnrolledHostRejection(t *testing.T, home string) {
+	t.Helper()
+	state := filepath.Join(t.TempDir(), "state")
+	untouched := &fakeClient{}
+	localList, err := invoke([]string{"package", "list", "--local", "--state-dir", state}, "", Options{Home: home, Client: untouched})
+	// --local must read local storage without issuing any controller requests.
+	if err != nil || strings.TrimSpace(localList) != "[]" || len(untouched.calls) != 0 {
+		t.Fatalf("expected local inventory without remote calls: err=%v out=%q calls=%d", err, localList, len(untouched.calls))
+	}
+	// Select an enrolled worker host on the current profile to verify fleet proxy rejection.
+	if err := client.NewStore(home).UseHost("production", "worker-1"); err != nil {
+		t.Fatal(err)
+	}
+	// Enrolled worker selections must not silently install onto or list the master controller.
+	if _, err := invoke([]string{"package", "list"}, "", Options{Home: home, Client: untouched}); err == nil || len(untouched.calls) != 0 {
+		t.Fatalf("expected enrolled host rejection before connecting: err=%v calls=%d", err, len(untouched.calls))
+	}
+}
+
+// TestBarePackageInstallSelectsOfficialCatalog verifies bare `package install NAME` validates and targets Hostlier/hostlier-packages.
+func TestBarePackageInstallSelectsOfficialCatalog(t *testing.T) {
+	parsed, err := parseInvocation([]string{"package", "install", "postgres"})
+	// Bare install arguments must parse without requiring source or version flags.
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newSession(context.Background(), parsed, strings.NewReader(""), io.Discard, io.Discard, Options{Home: t.TempDir()})
+	// Validation must accept bare install and default to the official Git catalog.
+	if err := s.validatePackageInstall(); err != nil {
+		t.Fatalf("bare package install rejected: %v", err)
+	}
+	// The default catalog URL must remain bound to Hostlier/hostlier-packages.
+	if got := s.packageRepository(); got != officialPackageCatalog {
+		t.Fatalf("expected default catalog %q, got %q", officialPackageCatalog, got)
 	}
 }

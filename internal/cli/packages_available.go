@@ -41,15 +41,15 @@ func (s *session) availablePackages() error {
 
 // validateAvailablePackages rejects ambiguous source or destination flags before network access.
 func (s *session) validateAvailablePackages() error {
-	// Catalog discovery accepts no package name, file, state directory or approval bypass.
-	if len(s.parsed.args) != 2 || s.flags["file"] != "" || s.flags["state-dir"] != "" || s.flags["yes"] != "" {
+	// Catalog discovery accepts no package name, file, local flag, state directory or approval bypass.
+	if len(s.parsed.args) != 2 || s.flags["file"] != "" || s.flags["local"] != "" || s.flags["state-dir"] != "" || s.flags["yes"] != "" {
 		return model.Err("ARGUMENTS", packageUsage)
 	}
 	// A server and socket cannot both define the filter platform.
 	if s.flags["server"] != "" && s.flags["socket"] != "" {
 		return model.Err("ARGUMENTS", "Select one --server or --socket")
 	}
-	return s.validatePackageRepository(false)
+	return s.validatePackageRepository()
 }
 
 // availablePackagePlatform queries only the selected controller's execution target.

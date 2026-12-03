@@ -9,9 +9,9 @@ import (
 	"hostlier/internal/packageexec"
 )
 
-const packageUsage = "Usage: hostlier package add NAME; package install NAME (--file BINARY | --repository GIT_URL --version TAG_OR_COMMIT) [--server NAME | --state-dir DIR]; package list [--server NAME]; package describe NAME [--server NAME]; package available [--repository GIT_URL | --github OWNER/REPO] [--version TAG] [--server NAME]"
+const packageUsage = "Usage: hostlier package add NAME; package install NAME [--file BINARY | [--repository GIT_URL | --github OWNER/REPO] [--version TAG_OR_COMMIT]] [--server NAME | --local | --state-dir DIR]; package list [--server NAME | --local | --state-dir DIR]; package describe NAME [--server NAME | --local | --state-dir DIR]; package available [--repository GIT_URL | --github OWNER/REPO] [--version TAG] [--server NAME]"
 
-// packages selects explicit connected-server management or the original local administrator commands.
+// packages selects remote controller management (explicit or via default connected profile) or local administration.
 func (s *session) packages() error {
 	// Enrollment edits project metadata before any package inventory or remote selection.
 	if s.sub == "add" {
@@ -25,11 +25,85 @@ func (s *session) packages() error {
 	if s.availablePackageCommand() {
 		return s.availablePackages()
 	}
-	// Explicit remote targets must never silently write to this machine's local package directory.
-	if s.flags["server"] != "" || s.flags["socket"] != "" {
+	// Validate command shape and source options before reading profiles or opening connections.
+	if err := s.validatePackageSubcommand(); err != nil {
+		return err
+	}
+	remote, err := s.useRemotePackageTarget()
+	// Abort before mutating state when target selection is conflicting or unreadable.
+	if err != nil {
+		return err
+	}
+	// Explicit remote targets and connected default profiles never silently write to this machine's local package directory.
+	if remote {
 		return s.remotePackages()
 	}
 	return s.localPackages()
+}
+
+// validatePackageSubcommand rejects unknown subcommands and malformed arguments before profile or network lookup.
+func (s *session) validatePackageSubcommand() error {
+	// Dispatch validation only for supported inventory, description, and installation actions.
+	switch s.sub {
+	// Package list accepts no positional package name.
+	case "list":
+		// Reject trailing positionals before contacting a controller.
+		if len(s.parsed.args) != 2 {
+			return model.Err("ARGUMENTS", packageUsage)
+		}
+		return nil
+	// Package describe requires one valid installed package name.
+	case "describe":
+		// Reject missing or malformed names before executing or querying a package.
+		if len(s.parsed.args) != 3 || !packageexec.ValidName(s.target) {
+			return model.Err("ARGUMENTS", packageUsage)
+		}
+		return nil
+	// Package install enforces source and approval rules before profile or network lookup.
+	case "install":
+		return s.validatePackageInstall()
+	// Any other subcommand fails with the supported usage summary.
+	default:
+		return model.Err("ARGUMENTS", packageUsage)
+	}
+}
+
+// useRemotePackageTarget chooses remote management for explicit targets or a connected default server profile, unless --local or --state-dir is set.
+func (s *session) useRemotePackageTarget() (bool, error) {
+	explicitRemote := s.flags["server"] != "" || s.flags["socket"] != ""
+	explicitLocal := s.flags["local"] != "" || s.flags["state-dir"] != ""
+	// Local filesystem administration and remote controller targets are mutually exclusive.
+	if explicitRemote && explicitLocal {
+		return false, model.Err("ARGUMENTS", "Select either --server/--socket or --local/--state-dir")
+	}
+	// Explicit server or socket selections always route to remote management.
+	if explicitRemote {
+		return true, nil
+	}
+	// Explicit local overrides never consult saved remote profiles.
+	if explicitLocal {
+		return false, nil
+	}
+	return s.defaultProfilePackageTarget()
+}
+
+// defaultProfilePackageTarget binds unqualified package commands to profiles.Current when a direct controller profile is selected.
+func (s *session) defaultProfilePackageTarget() (bool, error) {
+	profiles, err := s.store.List()
+	// Unreadable profile stores must fail rather than silently falling back to local storage.
+	if err != nil {
+		return false, err
+	}
+	// Unconnected workstations continue using local filesystem package management.
+	if profiles.Current == "" {
+		return false, nil
+	}
+	// Enrolled worker selections cannot proxy package administration; require a direct controller target or --local.
+	if profiles.CurrentHost != "" && profiles.CurrentHost != "local" {
+		return false, model.Err("ARGUMENTS", "Current target is enrolled host "+profiles.Current+"/"+profiles.CurrentHost+"; connect directly to the package host with --server NAME, or pass --local")
+	}
+	s.flags["server"] = profiles.Current
+	return true, nil
 }
 
 // localPackages preserves offline installation and inventory for administrator-owned files.
@@ -47,6 +121,7 @@ func (s *session) localPackages() error {
 	// Explicit local discovery executes only a previously installed package.
 	if s.sub == "describe" && len(s.parsed.args) == 3 {
 		selected, err := s.localPackageRunner(s.target)
+		// Missing or unsafe local binaries must abort before executing describe.
 		if err != nil {
 			return err
 		}
@@ -60,7 +135,7 @@ func (s *session) localPackages() error {
 	return s.installPackage(runner)
 }
 
-// validatePackageInstall requires exactly one explicit package source and rejects broad approval bypasses.
+// validatePackageInstall validates package identity, rejects broad approval bypasses, and separates file and catalog sources.
 func (s *session) validatePackageInstall() error {
 	// Remote executable authority must remain bound to one package identity.
 	if s.sub != "install" || len(s.parsed.args) != 3 || !packageexec.ValidName(s.target) {
@@ -71,16 +146,17 @@ func (s *session) validatePackageInstall() error {
 		return model.Err("APPROVAL_REQUIRED", "--yes is not supported for package installation")
 	}
 	fromFile := s.flags["file"] != ""
-	fromGitHub := s.flags["github"] != "" || s.flags["repository"] != "" || s.flags["version"] != ""
-	// A caller cannot mix local content with release provenance or omit the source.
-	if fromFile == fromGitHub {
+	fromCatalog := s.flags["github"] != "" || s.flags["repository"] != "" || s.flags["version"] != ""
+	// A caller cannot mix local binary content with catalog source or version options.
+	if fromFile && fromCatalog {
 		return model.Err("ARGUMENTS", packageUsage)
 	}
-	// Repository transports are mutually exclusive and require an explicit installation revision.
-	if fromGitHub {
-		return s.validatePackageRepository(true)
+	// Local binary installation bypasses catalog transport checks.
+	if fromFile {
+		return nil
 	}
-	return nil
+	// Omitting --file defaults to the official Git catalog at HEAD (or --github at latest) and pins the resolved revision.
+	return s.validatePackageRepository()
 }
 
 // installPackage preserves offline file installation and adds verified GitHub release artifacts.
@@ -134,12 +210,13 @@ func (s *session) githubClient() *githubpackages.Client {
 func (s *session) packageDownload(target packageexec.Platform) (githubpackages.Download, error) {
 	// Generic Git repositories carry a catalog independent of hosting-provider release APIs.
 	if repository := s.packageRepository(); repository != "" {
-		return s.gitClient().Package(s.ctx, repository, s.flags["version"], s.target, target)
+		return s.gitClient().Package(s.ctx, repository, defaultValue(s.flags["version"], "HEAD"), s.target, target)
 	}
 	repository := s.flags["github"]
+	version := s.flags["version"]
 	// Invalid coordinates should not trigger local credential discovery.
-	if err := githubpackages.ValidateSelection(repository, s.flags["version"]); err != nil {
+	if err := githubpackages.ValidateSelection(repository, defaultValue(version, "latest")); err != nil {
 		return githubpackages.Download{}, err
 	}
-	return s.githubClient().Package(s.ctx, repository, s.flags["version"], s.target, target)
+	return s.githubClient().Package(s.ctx, repository, version, s.target, target)
 }
