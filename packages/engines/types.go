@@ -18,8 +18,9 @@ type Package struct{ Engine string }
 
 // payload binds generated credentials to the reviewed request.
 type payload struct {
-	Fingerprint string
-	Credentials model.ResourceCredentials
+	Fingerprint        string
+	InspectFingerprint string `json:"InspectFingerprint,omitempty"`
+	Credentials        model.ResourceCredentials
 }
 
 // nativeVerifier is the read-only authenticated verification capability of native managers.

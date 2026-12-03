@@ -18,14 +18,14 @@ import (
 func postgresApply(ctx context.Context, req workflow.Request, c Config, p payload) (workflow.Result, error) {
 	u, err := connection("postgres", req)
 	if err != nil { // Require successful completion before using the returned engine state.
-		return workflow.Result{}, err
+		return workflow.Result{}, notStartedErr(err)
 	}
 	db, err := connectPostgres(ctx, u.String(), req)
 	if err != nil { // Reject the operation: postgres administrative connection failed.
-		return workflow.Result{}, errors.New("postgres administrative connection failed")
+		return workflow.Result{}, notStartedErr(errors.New("postgres administrative connection failed"))
 	}
 	defer db.Close(ctx)
-	if err = ensurePostgres(ctx, db, req, c, p); err != nil { // Require successful completion before using the returned engine state.
+	if err = ensurePostgres(ctx, db, req, c, p, u.Query().Get("sslmode") != "require"); err != nil { // Require successful completion before using the returned engine state.
 		return workflow.Result{}, err
 	}
 	appURL := scopedPostgresURL(u, c, p)
@@ -87,7 +87,7 @@ func createPostgres(ctx context.Context, db postgresExecutor, c Config, p payloa
 	database := pgx.Identifier{c.Database}.Sanitize()
 	// Generated passwords contain only hexadecimal characters and cannot terminate a SQL literal.
 	if _, err := db.Exec(ctx, "CREATE ROLE "+role+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '"+p.Credentials.Password+"'"); err != nil {
-		return errors.New("postgres role creation failed")
+		return postgresCreateRoleError(err)
 	}
 	// PostgreSQL 16+ requires SET membership to create a database owned by another role.
 	// Older releases use plain membership for the same ownership check.
@@ -119,15 +119,26 @@ func createPostgres(ctx context.Context, db postgresExecutor, c Config, p payloa
 	return nil
 }
 
+// postgresCreateRoleError marks server-rejected role creation as not-started while keeping transport failures uncertain.
+func postgresCreateRoleError(err error) error {
+	var pgErr *pgconn.PgError
+	// A PostgreSQL protocol error proves the server rejected CREATE ROLE without creating the role.
+	if errors.As(err, &pgErr) {
+		return notStartedErr(errors.New("postgres role creation failed"))
+	}
+	return errors.New("postgres role creation failed")
+}
+
 // rollbackCreatedPostgresRole removes only the role created by this attempt. DROP ROLE
 // fails if the database was created despite a lost response, leaving it for inspection.
 func rollbackCreatedPostgresRole(db postgresExecutor, role, cause string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	// Failed rollback leaves the role or database in an uncertain state for inspection.
 	if _, err := db.Exec(ctx, "DROP ROLE "+role); err != nil {
 		return errors.New(cause + "; inspect uncertain operation")
 	}
-	return errors.New(cause)
+	return notStartedErr(errors.New(cause))
 }
 
 // verifyPostgresScope refuses changed server privileges or database ownership before publication.
@@ -152,23 +163,25 @@ func verifyPostgresIsolation(ctx context.Context, app *pgx.Conn) error {
 }
 
 // ensurePostgres checks transport and tracked ownership before any schema mutation.
-func ensurePostgres(ctx context.Context, db *pgx.Conn, req workflow.Request, c Config, p payload) error {
-	if db.Config().TLSConfig == nil || db.Config().TLSConfig.InsecureSkipVerify || len(db.Config().Fallbacks) > 0 { // Reject the operation: postgres requires exclusively verified TLS.
-		return errors.New("postgres requires exclusively verified TLS")
+func ensurePostgres(ctx context.Context, db *pgx.Conn, req workflow.Request, c Config, p payload, requireVerifiedTLS bool) error {
+	// Plaintext and fallback connections are always forbidden; verify-full also requires certificate verification.
+	if db.Config().TLSConfig == nil || len(db.Config().Fallbacks) > 0 || (requireVerifiedTLS && db.Config().TLSConfig.InsecureSkipVerify) {
+		return notStartedErr(errors.New("postgres requires encrypted TLS"))
 	}
 	var exists bool
 	if err := db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM pg_roles WHERE rolname=$1) OR EXISTS (SELECT FROM pg_database WHERE datname=$2)", p.Credentials.Username, c.Database).Scan(&exists); err != nil { // Reject the operation: postgres ownership lookup failed.
-		return errors.New("postgres ownership lookup failed")
+		return notStartedErr(errors.New("postgres ownership lookup failed"))
 	}
 	if exists && len(req.Previous) == 0 { // Reject the operation: refusing existing untracked postgres role or database.
-		return errors.New("refusing existing untracked postgres role or database")
+		return notStartedErr(errors.New("refusing existing untracked postgres role or database"))
 	}
 	if exists { // Reuse only a resource already tracked by this dependency.
 		return nil
 	}
 	var serverVersion int
+	// Querying the server version is read-only and causes no external effects on failure.
 	if err := db.QueryRow(ctx, "SELECT current_setting('server_version_num')::int").Scan(&serverVersion); err != nil {
-		return errors.New("postgres server version lookup failed")
+		return notStartedErr(errors.New("postgres server version lookup failed"))
 	}
 	return createPostgres(ctx, db, c, p, serverVersion)
 }
@@ -244,8 +257,13 @@ func postgresCertificateFailure(err error) bool {
 	return errors.As(err, &verification) || errors.As(err, &authority) || errors.As(err, &hostname) || errors.As(err, &invalid)
 }
 
-// postgresConnectionConfig installs a protected provider CA before any socket is opened.
+// postgresConnectionConfig enforces TLS 1.2+ (and verified CA trust unless sslmode=require is explicit) before any socket is opened.
 func postgresConnectionConfig(uri string, req workflow.Request) (*pgx.ConnConfig, error) {
+	u, err := url.Parse(uri)
+	// Reject malformed URIs before inspecting TLS options.
+	if err != nil {
+		return nil, errors.New("invalid postgres connection")
+	}
 	config, err := pgx.ParseConfig(uri)
 	if err != nil { // Reject the operation: invalid postgres connection.
 		return nil, errors.New("invalid postgres connection")
@@ -253,7 +271,7 @@ func postgresConnectionConfig(uri string, req workflow.Request) (*pgx.ConnConfig
 	if len(config.Fallbacks) > 0 { // Reject the operation: postgres TLS fallbacks forbidden.
 		return nil, errors.New("postgres TLS fallbacks forbidden")
 	}
-	config.TLSConfig, err = trustedTLS(config.TLSConfig, req)
+	config.TLSConfig, err = postgresTLS(config.TLSConfig, u.Query().Get("sslmode") == "require", req)
 	if err != nil { // Require successful completion before using the returned engine state.
 		return nil, err
 	}

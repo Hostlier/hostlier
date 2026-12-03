@@ -157,6 +157,31 @@ func TestWorkflowRecoveryCLIRejectsChangedObservation(t *testing.T) {
 	}
 }
 
+// TestWorkflowRecoveryCLIDecisionRetry exercises explicit human-approved retry resets and safety rejections.
+func TestWorkflowRecoveryCLIDecisionRetry(t *testing.T) {
+	options, pkg := newRecoveryCLI(t)
+	// Reject unsupported decisions before prompting or mutating state.
+	if _, err := invoke([]string{"workflow", "reconcile", "sample", "database", "--decision", "complete"}, "", options); err == nil {
+		t.Fatal("accepted unsupported --decision value")
+	}
+	// --yes must never bypass interactive review for a retry reset.
+	if _, err := invoke([]string{"workflow", "reconcile", "sample", "database", "--decision", "retry", "--yes"}, "", options); err == nil {
+		t.Fatal("accepted --yes with --decision retry")
+	}
+	pkg.status = workflow.Completed
+	// Completed steps cannot be reset with --decision retry.
+	if _, err := invoke([]string{"workflow", "reconcile", "sample", "database", "--decision", "retry"}, "", options); err == nil {
+		t.Fatal("reset verified completed step with --decision retry")
+	}
+	pkg.status = workflow.Uncertain
+	output, err := invoke([]string{"workflow", "reconcile", "sample", "database", "--decision", "retry"}, "", options)
+	// Explicitly approving --decision retry on an uncertain step clears the lock for the next deploy.
+	if err != nil || !strings.Contains(output, `"decision":"retry"`) {
+		t.Fatalf("expected retry reset success, got %s %v", output, err)
+	}
+	assertRecoveryPrivate(t, output)
+}
+
 // assertRecoveryPrivate ensures public recovery review never reveals protected payloads or output classes.
 func assertRecoveryPrivate(t *testing.T, output string) {
 	t.Helper()

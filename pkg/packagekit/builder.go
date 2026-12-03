@@ -136,7 +136,7 @@ func (d *Definition[C, P, S, O]) Handle(ctx context.Context, r workflow.Request)
 	}
 	var envelope preparedEnvelope
 	// Keep private preparation within its bounded validated contract.
-	if json.Unmarshal(r.Prepared, &envelope) != nil || envelope.Identity != requestIdentity(r, envelope.DeferredInputs) {
+	if json.Unmarshal(r.Prepared, &envelope) != nil || !matchesEnvelopeIdentity(r, envelope) {
 		return workflow.Response{}, errors.New("prepared identity changed")
 	}
 	p, err := d.Prepared.Decode(envelope.Payload)
@@ -220,7 +220,7 @@ func (d *Definition[C, P, S, O]) plan(ctx context.Context, c Call[C, S]) (workfl
 	if d.KnownInputs && len(deferred) > 0 {
 		return workflow.Response{}, errors.New("project deploy hook requires known input values during planning")
 	}
-	envelope, err := json.Marshal(preparedEnvelope{Identity: requestIdentity(c.Request, deferred), Payload: raw, DeferredInputs: deferred})
+	envelope, err := json.Marshal(preparedEnvelope{Identity: requestIdentity(c.Request, deferred), InspectIdentity: inspectRequestIdentity(c.Request, deferred), Payload: raw, DeferredInputs: deferred})
 	// Stop before publishing an incomplete or invalid preparation.
 	if err != nil {
 		return workflow.Response{}, err
@@ -314,9 +314,29 @@ func contains(values []string, value string) bool {
 
 // preparedEnvelope prevents replay under changed private or public operation inputs.
 type preparedEnvelope struct {
-	DeferredInputs []string        `json:"deferredInputs,omitempty"`
-	Identity       string          `json:"identity"`
-	Payload        json.RawMessage `json:"payload"`
+	DeferredInputs  []string        `json:"deferredInputs,omitempty"`
+	Identity        string          `json:"identity"`
+	InspectIdentity string          `json:"inspectIdentity,omitempty"`
+	Payload         json.RawMessage `json:"payload"`
+}
+
+// matchesEnvelopeIdentity pins apply to exact secrets while allowing rotated secrets on read-only inspect.
+func matchesEnvelopeIdentity(r workflow.Request, envelope preparedEnvelope) bool {
+	// Exact identity covers apply and unchanged-secret inspection.
+	if envelope.Identity == requestIdentity(r, envelope.DeferredInputs) {
+		return true
+	}
+	// Only read-only observation may proceed when a referenced secret revision rotated after planning.
+	if r.Action != "inspect" && r.Action != "reconcile" {
+		return false
+	}
+	return envelope.InspectIdentity != "" && envelope.InspectIdentity == inspectRequestIdentity(r, envelope.DeferredInputs)
+}
+
+// inspectRequestIdentity binds stable step and secret-name identity without pinning rotated secret values.
+func inspectRequestIdentity(r workflow.Request, deferred []string) string {
+	r.Secrets = nil
+	return requestIdentity(r, deferred)
 }
 
 // requestIdentity hashes stable intent without exposing private values in diagnostics.

@@ -2,6 +2,7 @@ package engines
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -111,28 +112,47 @@ func TestRejectUnsafeConnectionsAndInlineCredentials(t *testing.T) {
 	}
 }
 
-// TestPostgresDefaultsOmittedSSLModeAndTrimsWhitespace ensures omitted or require sslmode and trailing newlines enforce verify-full.
-func TestPostgresDefaultsOmittedSSLModeAndTrimsWhitespace(t *testing.T) {
-	for _, raw := range []string{
-		"  postgresql://admin:secret@example.com/admin?application_name=threadify&channel_binding=require\n",
-		"postgresql://admin:secret@example.com/admin?sslmode=require&application_name=threadify&channel_binding=require",
-	} {
+// TestPostgresDefaultsOmittedSSLModeAndPreservesRequire verifies omitted sslmode defaults to verify-full while explicit sslmode=require is preserved end-to-end.
+func TestPostgresDefaultsOmittedSSLModeAndPreservesRequire(t *testing.T) {
+	cases := []struct {
+		raw            string
+		wantSSLMode    string
+		wantSkipVerify bool
+	}{
+		{
+			raw:            "  postgresql://admin:secret@example.com/admin?application_name=threadify&channel_binding=require\n",
+			wantSSLMode:    "verify-full",
+			wantSkipVerify: false,
+		},
+		{
+			raw:            "postgresql://admin:secret@example.com/admin?sslmode=require&application_name=threadify&channel_binding=require",
+			wantSSLMode:    "require",
+			wantSkipVerify: true,
+		},
+	}
+	// Verify planning, admin connection config, and emitted scoped URLs for both modes.
+	for _, tc := range cases {
 		req := remoteRequest("postgres")
-		req.Secrets["connection"] = raw
+		req.Secrets["connection"] = tc.raw
 		// Planning must accept trailing whitespace, application_name, and omitted or require sslmode.
 		if _, err := (Package{Engine: "postgres"}).Handle(context.Background(), req); err != nil {
-			t.Fatalf("expected connection %q to succeed: %v", raw, err)
+			t.Fatalf("expected connection %q to succeed: %v", tc.raw, err)
 		}
 		admin, err := connection("postgres", req)
-		// Normalized connection must enforce sslmode=verify-full while preserving allowed options.
-		if err != nil || admin.Query().Get("sslmode") != "verify-full" || admin.Query().Get("application_name") != "threadify" || admin.Query().Get("channel_binding") != "require" {
+		// Normalized connection must preserve allowed options and the expected sslmode.
+		if err != nil || admin.Query().Get("sslmode") != tc.wantSSLMode || admin.Query().Get("application_name") != "threadify" || admin.Query().Get("channel_binding") != "require" {
 			t.Fatalf("unexpected normalized connection: err=%v url=%v", err, admin)
 		}
+		adminCfg, err := postgresConnectionConfig(admin.String(), req)
+		// postgresConnectionConfig must enforce TLS 1.2+ without plaintext fallbacks and match the expected verification mode.
+		if err != nil || adminCfg.TLSConfig == nil || adminCfg.TLSConfig.MinVersion != tls.VersionTLS12 || adminCfg.TLSConfig.InsecureSkipVerify != tc.wantSkipVerify || len(adminCfg.Fallbacks) > 0 {
+			t.Fatalf("unexpected admin pgx TLS config for %q: err=%v cfg=%+v", tc.raw, err, adminCfg)
+		}
 		app := scopedPostgresURL(admin, Config{Database: "workspace_acme"}, payload{Credentials: model.ResourceCredentials{Username: "scoped_user", Password: "scoped_password"}})
-		// Emitted scoped URL must carry sslmode=verify-full and verify via pgx without plaintext fallback.
-		parsed, err := pgx.ParseConfig(app.String())
-		if err != nil || parsed.TLSConfig == nil || parsed.TLSConfig.InsecureSkipVerify || len(parsed.Fallbacks) > 0 || parsed.RuntimeParams["application_name"] != "threadify" {
-			t.Fatalf("scoped pgx config did not enforce verified TLS: err=%v", err)
+		parsed, err := postgresConnectionConfig(app.String(), req)
+		// Emitted scoped URL must preserve sslmode and parse cleanly without plaintext fallback.
+		if err != nil || app.Query().Get("sslmode") != tc.wantSSLMode || parsed.TLSConfig == nil || parsed.TLSConfig.InsecureSkipVerify != tc.wantSkipVerify || len(parsed.Fallbacks) > 0 || parsed.RuntimeParams["application_name"] != "threadify" {
+			t.Fatalf("unexpected scoped pgx config for %q: err=%v url=%v", tc.raw, err, app)
 		}
 	}
 }

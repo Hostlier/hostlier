@@ -17,26 +17,26 @@ import (
 func redisApply(ctx context.Context, req workflow.Request, c Config, p payload) (workflow.Result, error) {
 	u, err := connection("redis", req)
 	if err != nil { // Require successful completion before using the returned engine state.
-		return workflow.Result{}, err
+		return workflow.Result{}, notStartedErr(err)
 	}
 	options, err := redisOptions(u.String(), req)
 	if err != nil { // Require successful completion before using the returned engine state.
-		return workflow.Result{}, err
+		return workflow.Result{}, notStartedErr(err)
 	}
 	admin := redis.NewClient(options)
 	defer admin.Close()
 	prior, err := admin.Do(ctx, "ACL", "GETUSER", p.Credentials.Username).Result()
 	if err != nil && !errors.Is(err, redis.Nil) { // Reject the operation: redis ownership lookup failed.
-		return workflow.Result{}, errors.New("redis ownership lookup failed")
+		return workflow.Result{}, notStartedErr(errors.New("redis ownership lookup failed"))
 	}
 	if prior != nil && len(req.Previous) == 0 { // Reject the operation: refusing existing untracked redis user.
-		return workflow.Result{}, errors.New("refusing existing untracked redis user")
+		return workflow.Result{}, notStartedErr(errors.New("refusing existing untracked redis user"))
 	}
 	keyPrefix := redisPrefix(req, c)
 	args := redisACLArguments(p, keyPrefix)
 
 	if err = admin.Do(ctx, args...).Err(); err != nil { // Reject the operation: redis scoped ACL creation failed.
-		return workflow.Result{}, errors.New("redis scoped ACL creation failed")
+		return workflow.Result{}, redisCreateUserError(err)
 	}
 	u.User = url.UserPassword(p.Credentials.Username, p.Credentials.Password)
 	scoped, err := redisOptions(u.String(), req)
@@ -54,6 +54,16 @@ func redisApply(ctx context.Context, req workflow.Request, c Config, p payload) 
 	exportTrust(outputs, req)
 	delete(outputs, "database")
 	return workflow.Result{State: state, Outputs: outputs}, nil
+}
+
+// redisCreateUserError marks server-rejected ACL writes as not-started while keeping transport failures uncertain.
+func redisCreateUserError(err error) error {
+	var redisErr redis.Error
+	// A Redis protocol error proves the server rejected ACL SETUSER without mutating the user.
+	if errors.As(err, &redisErr) {
+		return notStartedErr(errors.New("redis scoped ACL creation failed"))
+	}
+	return errors.New("redis scoped ACL creation failed")
 }
 
 // redisPrefix always includes dependency identity so configured labels cannot overlap other applications.

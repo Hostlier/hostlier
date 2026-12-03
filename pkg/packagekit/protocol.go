@@ -56,9 +56,13 @@ func validPlanResponse(response workflow.Response) bool {
 	return response.Prepared != nil && response.Result == nil && response.Inspection == nil
 }
 
-// validApplyResponse accepts complete private state without mixing lifecycle response kinds.
+// validApplyResponse accepts complete private state or a proven not-started rollback marker.
 func validApplyResponse(response workflow.Response) bool {
-	return response.Result != nil && response.Prepared == nil && response.Inspection == nil && workflow.ValidResult(*response.Result)
+	// Clean pre-mutation failures carry only a not-started observation without outputs.
+	if response.Inspection != nil {
+		return response.Result == nil && response.Prepared == nil && response.Inspection.Status == workflow.NotStarted && response.Inspection.Result == nil
+	}
+	return response.Result != nil && response.Prepared == nil && workflow.ValidResult(*response.Result)
 }
 
 // validInspectResponse enforces authoritative status and private result validation together.

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/url"
 	"os"
@@ -45,7 +46,7 @@ func (p Package) Handle(ctx context.Context, req workflow.Request) (workflow.Res
 		return response, err
 	}
 	var prepared payload
-	if json.Unmarshal(req.Prepared, &prepared) != nil || prepared.Fingerprint != fingerprint(p.Engine, req) { // Reject the operation: engine approval does not match request.
+	if json.Unmarshal(req.Prepared, &prepared) != nil || !matchesEngineFingerprint(p.Engine, req, prepared) { // Reject the operation: engine approval does not match request.
 		return response, errors.New("engine approval does not match request")
 	}
 	if err := validatePrepared(req, c, prepared); err != nil { // Require successful completion before using the returned engine state.
@@ -130,6 +131,30 @@ func fingerprint(engine string, req workflow.Request) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// inspectFingerprint binds stable step and secret-name identity without pinning rotated secret values.
+func inspectFingerprint(engine string, req workflow.Request) string {
+	req.Secrets = nil
+	return fingerprint(engine, req)
+}
+
+// matchesEngineFingerprint pins apply to exact secrets while allowing rotated secrets on read-only inspect.
+func matchesEngineFingerprint(engine string, req workflow.Request, prepared payload) bool {
+	// Exact identity covers apply and unchanged-secret inspection.
+	if prepared.Fingerprint == fingerprint(engine, req) {
+		return true
+	}
+	// Only read-only observation may proceed when a referenced secret revision rotated after planning.
+	if req.Action != "inspect" && req.Action != "reconcile" {
+		return false
+	}
+	return prepared.InspectFingerprint != "" && prepared.InspectFingerprint == inspectFingerprint(engine, req)
+}
+
+// notStartedErr marks an apply failure that happened before any external mutation or after confirmed rollback.
+func notStartedErr(err error) error {
+	return fmt.Errorf("%w: %w", workflow.ErrNotStarted, err)
+}
+
 // identity derives a portable stable resource and role identity.
 func identity(req workflow.Request) string {
 	sum := sha256.Sum256([]byte(req.Key))
@@ -172,7 +197,7 @@ func (p Package) plan(ctx context.Context, req workflow.Request, c Config) (work
 		}
 		creds.Database = c.Database
 	}
-	value := payload{Fingerprint: fingerprint(p.Engine, req), Credentials: creds}
+	value := payload{Fingerprint: fingerprint(p.Engine, req), InspectFingerprint: inspectFingerprint(p.Engine, req), Credentials: creds}
 	raw, _ := json.Marshal(value)
 	summary := "Provision owned " + p.Engine + " access; retain data on app deletion"
 	if p.Engine == "postgres" && c.Mode == "new-database" {
@@ -220,13 +245,13 @@ func (p Package) apply(ctx context.Context, req workflow.Request, c Config, prep
 func (p Package) localApply(ctx context.Context, req workflow.Request, c Config, prepared payload) (workflow.Result, error) {
 	lock, err := resourceLock(req.Host.StateDir)
 	if err != nil { // Require successful completion before using the returned engine state.
-		return workflow.Result{}, err
+		return workflow.Result{}, notStartedErr(err)
 	}
 	defer lock.Close()
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 	m, err := manager(req)
 	if err != nil { // Require successful completion before using the returned engine state.
-		return workflow.Result{}, err
+		return workflow.Result{}, notStartedErr(err)
 	}
 	resource, err := m.Provision(ctx, spec(p.Engine, req, c), model.ResourceContext{Credentials: prepared.Credentials, OperationID: req.Key})
 	if err != nil { // Require successful completion before using the returned engine state.
@@ -369,7 +394,7 @@ func validateConnectionTLS(engine string, u *url.URL) error {
 	return nil
 }
 
-// validatePostgresQuery enforces verified TLS (upgrading omitted or require sslmode to verify-full) and permits only safe query options.
+// validatePostgresQuery enforces TLS (defaulting omitted sslmode to verify-full while preserving explicit require) and permits only safe query options.
 func validatePostgresQuery(u *url.URL) error {
 	query, err := url.ParseQuery(u.RawQuery)
 	// Malformed query strings cannot be safely normalized or passed to pgx.
@@ -383,25 +408,25 @@ func validatePostgresQuery(u *url.URL) error {
 			return err
 		}
 	}
-	// Default omitted sslmode and upgrade sslmode=require to verify-full so verified TLS is always enforced.
-	if query.Get("sslmode") != "verify-full" {
+	// Default omitted sslmode to verify-full while preserving explicit sslmode=require.
+	if query.Get("sslmode") == "" {
 		query.Set("sslmode", "verify-full")
 		u.RawQuery = query.Encode()
 	}
 	return nil
 }
 
-// validatePostgresQueryParam allows only verified TLS, required channel binding, connection timeout, and application_name.
+// validatePostgresQueryParam allows only encrypted TLS modes, required channel binding, connection timeout, and application_name.
 func validatePostgresQueryParam(key string, values []string) error {
 	// Duplicate options can make the provider and Hostlier choose different values.
 	if len(values) != 1 {
 		return errors.New("postgres URL contains duplicate connection options")
 	}
-	// Permit only verified TLS and harmless non-authoritative connection metadata.
+	// Permit only encrypted TLS modes and harmless non-authoritative connection metadata.
 	switch key {
-	// Accept verify-full directly and require (upgraded to verify-full) for managed PostgreSQL URLs.
+	// Accept verify-full and require (both enforce TLS encryption without plaintext fallback).
 	case "sslmode":
-		// Reject disable, allow, prefer, and verify-ca to prevent downgrade or unverified transport.
+		// Reject disable, allow, prefer, and verify-ca to prevent downgrade or plaintext transport.
 		if values[0] != "verify-full" && values[0] != "require" {
 			return errors.New("postgres connection requires sslmode=verify-full or sslmode=require")
 		}

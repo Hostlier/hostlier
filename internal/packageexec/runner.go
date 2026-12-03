@@ -56,6 +56,10 @@ func (r Runner) Plan(ctx context.Context, req workflow.Request) (workflow.Prepar
 func (r Runner) Apply(ctx context.Context, req workflow.Request, digest string) (workflow.Result, error) {
 	req.Action = "apply"
 	response, _, err := r.invoke(ctx, req, digest, 15*time.Minute)
+	// Clean pre-mutation failures allow the controller to release its uncertain reservation.
+	if err == nil && isNotStartedApply(response) {
+		return workflow.Result{}, workflow.ErrNotStarted
+	}
 	// Ignore all private diagnostics and reject malformed package results.
 	if err != nil || response.Result == nil || response.Prepared != nil || response.Inspection != nil {
 		return workflow.Result{}, errors.New("package execution failed; reconcile before retry")
@@ -66,6 +70,11 @@ func (r Runner) Apply(ctx context.Context, req workflow.Request, digest string) 
 		return workflow.Result{}, errors.New("invalid package result")
 	}
 	return result, nil
+}
+
+// isNotStartedApply recognizes the bounded wire marker for an apply that caused no external effects.
+func isNotStartedApply(response workflow.Response) bool {
+	return response.Prepared == nil && response.Result == nil && response.Inspection != nil && response.Inspection.Status == workflow.NotStarted && response.Inspection.Result == nil
 }
 
 // invoke snapshots verified executable bytes to avoid changing binaries between approval and execution.

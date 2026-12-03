@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"hostlier/pkg/packagekit"
 	"hostlier/pkg/packagekit/protected"
 	"hostlier/pkg/workflow"
@@ -94,12 +95,12 @@ func (p *Package) apply(ctx context.Context, c packagekit.Call[Config, State], p
 	}
 	// Reject an identity or visibility mismatch before publishing the operation result.
 	if binding != prepared.Binding {
-		return packagekit.Result[State, Outputs]{}, errors.New("approved engine identity changed; replan required")
+		return packagekit.Result[State, Outputs]{}, fmt.Errorf("%w: approved engine identity changed; replan required", workflow.ErrNotStarted)
 	}
 	saved, err := store.Load(prepared.Artifact, binding)
 	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
-		return packagekit.Result[State, Outputs]{}, err
+		return packagekit.Result[State, Outputs]{}, fmt.Errorf("%w: %w", workflow.ErrNotStarted, err)
 	}
 	// Stop this phase when private storage or native execution cannot be verified.
 	if err = persist(journalPath(e), []byte(`{"Complete":false}`)); err != nil {

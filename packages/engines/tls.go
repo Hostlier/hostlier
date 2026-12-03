@@ -51,6 +51,29 @@ func trustedTLS(base *tls.Config, req workflow.Request) (*tls.Config, error) {
 	return config, nil
 }
 
+// postgresTLS enforces TLS 1.2+ for PostgreSQL, allowing sslmode=require without CA verification when explicitly configured.
+func postgresTLS(base *tls.Config, requireMode bool, req workflow.Request) (*tls.Config, error) {
+	// Plaintext connections are never permitted in any PostgreSQL TLS mode.
+	if base == nil {
+		return nil, errors.New("encrypted engine TLS required")
+	}
+	// Explicit sslmode=require enforces TLS 1.2+ encryption without requiring a trusted CA when no custom CA is supplied.
+	if requireMode {
+		ca, err := privateAlias(req, "caCertificatePEM")
+		// Competing CA sources remain invalid even when sslmode=require is selected.
+		if err != nil {
+			return nil, err
+		}
+		// Without a custom CA, preserve sslmode=require while enforcing TLS 1.2+.
+		if ca == "" {
+			config := base.Clone()
+			config.MinVersion = tls.VersionTLS12
+			return config, nil
+		}
+	}
+	return trustedTLS(base, req)
+}
+
 // exportTrust returns the same private trust representation applications need for their connection.
 func exportTrust(outputs map[string]string, req workflow.Request) {
 	ca, _ := privateAlias(req, "caCertificatePEM")

@@ -24,6 +24,7 @@ type managedRunner struct {
 	definition *packagekit.Definition[managedConfig, string, managedState, string]
 	calls      atomic.Int32
 	fail       atomic.Bool
+	notStarted atomic.Bool
 }
 
 // newManagedRunner supplies a deterministic external receipt model for controller contract tests.
@@ -62,6 +63,10 @@ func newManagedRunner(t *testing.T) *managedRunner {
 
 // apply verifies the owner was not replaced and simulates an observable external change.
 func (r *managedRunner) apply(_ context.Context, call packagekit.Call[managedConfig, managedState], value string) (packagekit.Result[managedState, string], error) {
+	// Return ErrNotStarted when exercising automatic prior-owner restoration.
+	if r.notStarted.Load() {
+		return packagekit.Result[managedState, string]{}, workflow.ErrNotStarted
+	}
 	// Fail before mutation so the fixture can prove not-started reconciliation restores ownership.
 	if r.fail.Load() {
 		return packagekit.Result[managedState, string]{}, errors.New("unavailable")
@@ -202,3 +207,43 @@ func TestWorkflowRetainsPriorSecretReference(t *testing.T) {
 
 // managedTestJSON encodes public API evidence without revealing private fixture state.
 func managedTestJSON(value any) string { raw, _ := json.Marshal(value); return string(raw) }
+
+// TestManagedWorkflowAutoRestoresPriorOnNotStarted restores the prior receipt immediately on ErrNotStarted.
+func TestManagedWorkflowAutoRestoresPriorOnNotStarted(t *testing.T) {
+	c := newTestController(t, t.TempDir(), &recordingRuntime{}, nil)
+	defer closeController(t, c)
+	r := newManagedRunner(t)
+	c.opts.Packages = r
+	spec := project()
+	spec.Workflow = &workflow.Spec{
+		Steps:    []workflow.Step{{ID: "infra", Package: "managed", Lifecycle: "managed", Config: map[string]any{"value": "first"}}},
+		Bindings: map[string]string{"VALUE": "infra.value"},
+	}
+	status, plan := call(t, c, true, "POST", "/v1/plans", map[string]any{"spec": spec}, "")
+	// First managed apply must succeed and establish the owned receipt.
+	if status != 200 || resourceApply(t, c, plan, "initial")["status"] != "succeeded" {
+		t.Fatal(status, plan)
+	}
+	key := c.state.WorkflowNamespace + "/sample/infra"
+	c.mu.Lock()
+	first := c.state.WorkflowRecords[key]
+	c.mu.Unlock()
+	spec.Workflow.Steps[0].Config["value"] = "second"
+	status, plan = call(t, c, true, "POST", "/v1/plans", map[string]any{"spec": spec}, "")
+	// Planning a managed update must succeed against the retained owner.
+	if status != 200 {
+		t.Fatal(status, plan)
+	}
+	r.notStarted.Store(true)
+	// Clean pre-mutation failure on update must fail the operation while restoring the prior owner.
+	if op := resourceApply(t, c, plan, "clean-fail"); op["status"] != "failed" {
+		t.Fatal(op)
+	}
+	c.mu.Lock()
+	restored := c.state.WorkflowRecords[key]
+	c.mu.Unlock()
+	// Prior succeeded record must be restored automatically instead of remaining uncertain.
+	if restored != first || restored.Status != "succeeded" {
+		t.Fatalf("expected restored prior record, got %+v", restored)
+	}
+}

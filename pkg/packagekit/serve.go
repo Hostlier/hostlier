@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"hostlier/pkg/workflow"
 	"io"
 )
 
@@ -24,6 +25,11 @@ func Serve(ctx context.Context, handler Handler, in io.Reader, out io.Writer) er
 		return err
 	}
 	response, err := handler.Handle(ctx, req)
+	// Clean pre-mutation apply failures emit a bounded NotStarted marker without diagnostics.
+	if req.Action == "apply" && errors.Is(err, workflow.ErrNotStarted) {
+		response = workflow.Response{Version: 1, Inspection: &workflow.Inspection{Status: workflow.NotStarted}}
+		err = nil
+	}
 	// Package errors never publish partial success state.
 	if err != nil {
 		return err

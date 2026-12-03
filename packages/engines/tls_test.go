@@ -26,3 +26,21 @@ func TestProviderTrustBoundary(t *testing.T) {
 		t.Fatal("ambiguous CA accepted")
 	}
 }
+
+// TestPostgresTLSRequireMode enforces TLS 1.2+ without CA verification when sslmode=require is explicitly configured.
+func TestPostgresTLSRequireMode(t *testing.T) {
+	req := workflow.Request{}
+	// Plaintext connections remain rejected even in require mode.
+	if _, err := postgresTLS(nil, true, req); err == nil {
+		t.Fatal("plaintext accepted in require mode")
+	}
+	cfg, err := postgresTLS(&tls.Config{InsecureSkipVerify: true}, true, req)
+	// Require mode preserves InsecureSkipVerify while enforcing TLS 1.2+.
+	if err != nil || !cfg.InsecureSkipVerify || cfg.MinVersion != tls.VersionTLS12 {
+		t.Fatalf("unexpected require mode TLS config: %+v %v", cfg, err)
+	}
+	// Non-require mode still rejects unverified TLS configurations.
+	if _, err = postgresTLS(&tls.Config{InsecureSkipVerify: true}, false, req); err == nil {
+		t.Fatal("unverified TLS accepted outside require mode")
+	}
+}

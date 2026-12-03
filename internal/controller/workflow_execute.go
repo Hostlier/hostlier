@@ -2,6 +2,7 @@ package controller
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"hostlier/internal/config"
@@ -83,11 +84,38 @@ func (c *Controller) executeWorkflowStep(plan WorkflowPlan, inputs map[string]st
 	result, err := c.opts.Packages.Apply(c.ctx, req, plan.Digest)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// Clean pre-mutation failures release the uncertain reservation without hiding the error.
+	if errors.Is(err, workflow.ErrNotStarted) {
+		c.releaseUncertainStep(plan, operationID)
+		return workflow.Result{}, model.Err("PACKAGE_APPLY_FAILED", "Package execution failed before changing external resources; fix configuration and retry")
+	}
 	// Failure leaves the durable uncertain marker intact for operator reconciliation.
 	if err != nil {
 		return workflow.Result{}, model.Err("PACKAGE_APPLY_FAILED", "Package execution failed; reconcile before retry")
 	}
 	return c.completeWorkflowStep(plan, result, operationID)
+}
+
+// releaseUncertainStep clears or restores a reservation when Apply proves zero external effects.
+func (c *Controller) releaseUncertainStep(plan WorkflowPlan, operationID string) {
+	current := c.state.WorkflowRecords[plan.Key]
+	// Release only the exact uncertain reservation created for this execution attempt.
+	if current == nil || current.Status != "uncertain" || current.PlanID != plan.ID {
+		return
+	}
+	// Restore prior managed ownership or remove an initial reservation.
+	if current.Prior != nil {
+		c.state.WorkflowRecords[plan.Key] = current.Prior
+	} else {
+		delete(c.state.WorkflowRecords, plan.Key)
+	}
+	c.state.Generation++
+	c.log("Package step failed before external changes; released lock: "+plan.Step.ID, operationID, "info")
+	// Keep the conservative uncertain marker if durable persistence fails.
+	if err := c.absentDeploymentActivity(plan); err != nil {
+		c.state.WorkflowRecords[plan.Key] = current
+		c.state.Generation--
+	}
 }
 
 // beginWorkflowStep snapshots approved secrets and durably reserves the resource before execution.

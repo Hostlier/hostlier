@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"hostlier/internal/config"
 	"hostlier/internal/model"
 	"hostlier/internal/store"
@@ -23,6 +24,15 @@ type workflowReview struct {
 	Step        string                 `json:"step"`
 	Status      workflow.InspectStatus `json:"status"`
 	Fingerprint string                 `json:"fingerprint"`
+	Note        string                 `json:"note,omitempty"`
+	Decision    string                 `json:"decision,omitempty"`
+}
+
+// workflowReconcileRequest carries explicit human approval and an optional retry reset decision.
+type workflowReconcileRequest struct {
+	Fingerprint string `json:"fingerprint"`
+	Approved    bool   `json:"approved"`
+	Decision    string `json:"decision,omitempty"`
 }
 
 // apiWorkflows inspects uncertain steps and accepts only freshly reviewed reconciliation.
@@ -40,13 +50,13 @@ func (c *Controller) apiWorkflows(r *http.Request, p []string, actor string) (an
 	if err != nil {
 		return nil, err
 	}
-	inspected, err := c.inspectWorkflow(r.Context(), plan)
+	inspected, note, err := c.inspectWorkflow(r.Context(), plan)
 	// Failed observations leave the uncertain marker intact.
 	if err != nil {
 		return nil, err
 	}
-	review := workflowReview{App: p[2], Step: p[3], Status: inspected.Status}
-	review.Fingerprint = config.Fingerprint([]any{actor, c.state.Generation, plan, inspected})
+	review := workflowReview{App: p[2], Step: p[3], Status: inspected.Status, Note: note}
+	review.Fingerprint = config.Fingerprint([]any{actor, c.state.Generation, plan, inspected, note})
 	// Inspection does not authorize changing retained workflow state.
 	if r.Method == "GET" {
 		return review, nil
@@ -59,11 +69,14 @@ func (c *Controller) workflowInventory(r *http.Request, app string) ([]map[strin
 	rows := []map[string]string{}
 	prefix := c.state.WorkflowNamespace + "/" + app + "/"
 	items, err := c.store.Collection(r.Context(), "workflowRecords", store.CollectionQuery{KeyPrefix: prefix})
+	// Surface storage failures rather than presenting an incomplete step list.
 	if err != nil {
 		return nil, err
 	}
+	// Extract only public step identifiers and lifecycle status for each retained record.
 	for _, item := range items {
 		var record WorkflowRecord
+		// Reject corrupted retained records rather than omitting uncertain steps.
 		if err := json.Unmarshal(item.Payload, &record); err != nil {
 			return nil, err
 		}
@@ -113,26 +126,95 @@ func matchesRecoveryPlan(plan WorkflowPlan, key string, record *WorkflowRecord) 
 	return plan.Key == key && config.Fingerprint(plan.Step) == record.SpecHash && (record.PlanID == "" || record.PlanID == plan.ID)
 }
 
-// inspectWorkflow releases the state lock during read-only package observation and checks for drift.
-func (c *Controller) inspectWorkflow(ctx context.Context, plan WorkflowPlan) (workflow.Inspection, error) {
-	req, err := c.recoveryRequest(plan)
+// inspectWorkflow observes retained effects, retrying read-only inspection with rotated secrets when needed.
+func (c *Controller) inspectWorkflow(ctx context.Context, plan WorkflowPlan) (workflow.Inspection, string, error) {
+	req, err := c.recoveryRequest(plan, plan.SecretRefs)
 	// Lost protected inputs must not become empty credentials during recovery.
 	if err != nil {
-		return workflow.Inspection{}, err
+		return workflow.Inspection{}, "", err
 	}
+	inspection, err := c.runWorkflowInspector(ctx, req, plan.Digest)
+	// Concurrent state drift always requires a fresh inspection and review.
+	if isStalePlanError(err) {
+		return workflow.Inspection{}, "", err
+	}
+	// When the pinned secret yields an inconclusive or failed observation, retry with rotated current secrets.
+	if err != nil || !inspection.Valid() || inspection.Status == workflow.Uncertain {
+		inspection, err = c.retryInspectWithCurrentSecrets(ctx, plan, inspection, err)
+		// Concurrent state drift during fallback inspection invalidates the review.
+		if isStalePlanError(err) {
+			return workflow.Inspection{}, "", err
+		}
+	}
+	// Unavailable or errored package inspection degrades safely to uncertain so operators can review and reset.
+	if err != nil || !inspection.Valid() {
+		return workflow.Inspection{Status: workflow.Uncertain}, "Package inspection unavailable; verify external resources manually before retrying", nil
+	}
+	return inspection, "", nil
+}
+
+// runWorkflowInspector releases the controller lock during read-only observation and detects state drift.
+func (c *Controller) runWorkflowInspector(ctx context.Context, req workflow.Request, digest string) (workflow.Inspection, error) {
 	generation := c.state.Generation
 	c.mu.Unlock()
-	inspection, err := c.callWorkflowInspector(ctx, req, plan.Digest)
+	inspection, err := c.callWorkflowInspector(ctx, req, digest)
 	c.mu.Lock()
 	// Concurrent changes require a fresh inspection and approval.
 	if c.closed || generation != c.state.Generation {
 		return workflow.Inspection{}, model.Err("STALE_PLAN", "Server changed during workflow inspection")
 	}
-	// Provider diagnostics and private outputs must never leak through errors.
-	if err != nil || !inspection.Valid() {
-		return workflow.Inspection{}, model.Err("WORKFLOW_INSPECTION", "Package cannot verify the retained workflow outcome")
+	return inspection, err
+}
+
+// retryInspectWithCurrentSecrets retries read-only inspection when a referenced secret rotated after planning.
+func (c *Controller) retryInspectWithCurrentSecrets(ctx context.Context, plan WorkflowPlan, prior workflow.Inspection, priorErr error) (workflow.Inspection, error) {
+	updatedRefs, changed := c.currentWorkflowSecretRefs(plan)
+	// Without newer secret revisions there is no alternate credential set to verify.
+	if !changed {
+		return prior, priorErr
 	}
-	return inspection, nil
+	req, err := c.recoveryRequest(plan, updatedRefs)
+	// Keep the original observation if updated secret context cannot be prepared.
+	if err != nil {
+		return prior, priorErr
+	}
+	inspection, err := c.runWorkflowInspector(ctx, req, plan.Digest)
+	// Propagate state drift rather than returning a stale observation.
+	if isStalePlanError(err) {
+		return workflow.Inspection{}, err
+	}
+	// Adopt the updated observation only when it succeeds and satisfies the protocol contract.
+	if err == nil && inspection.Valid() {
+		return inspection, nil
+	}
+	return prior, priorErr
+}
+
+// currentWorkflowSecretRefs builds a current-revision map when any referenced secret rotated since planning.
+func (c *Controller) currentWorkflowSecretRefs(plan WorkflowPlan) (map[string]SecretRef, bool) {
+	updated := make(map[string]SecretRef, len(plan.SecretRefs))
+	changed := false
+	// Check each originally approved secret binding against its latest stored revision.
+	for alias, ref := range plan.SecretRefs {
+		secret := c.state.Secrets[ref.Name]
+		// Only substitute a newer revision that exists in encrypted controller storage.
+		if secret != nil && secret.Current != "" && secret.Current != ref.Revision {
+			// Verify the target revision payload exists before selecting it.
+			if _, ok := secret.Revisions[secret.Current]; ok {
+				updated[alias] = SecretRef{Name: ref.Name, Revision: secret.Current}
+				changed = true
+				continue
+			}
+		}
+		updated[alias] = ref
+	}
+	return updated, changed
+}
+
+// isStalePlanError distinguishes concurrent state drift from package observation failures.
+func isStalePlanError(err error) bool {
+	var apiErr *model.Error
+	return errors.As(err, &apiErr) && apiErr.Code == "STALE_PLAN"
 }
 
 // callWorkflowInspector prefers digest-verified process observation and supports injected SDK runners.
@@ -149,7 +231,7 @@ func (c *Controller) callWorkflowInspector(ctx context.Context, req workflow.Req
 }
 
 // recoveryRequest restores the approved encrypted payload and predecessor outputs for inspection.
-func (c *Controller) recoveryRequest(plan WorkflowPlan) (workflow.Request, error) {
+func (c *Controller) recoveryRequest(plan WorkflowPlan, secretRefs map[string]SecretRef) (workflow.Request, error) {
 	req := workflow.Request{Version: 1, Action: "inspect", Key: plan.Key, Step: plan.Step, Host: c.workflowHost()}
 	// Reconciliation uses the original deployment, even after a controller restart.
 	if plan.Step.Hook == workflow.ProjectDeployHook {
@@ -163,8 +245,8 @@ func (c *Controller) recoveryRequest(plan WorkflowPlan) (workflow.Request, error
 			return req, err
 		}
 	}
-	secrets, err := c.operationSecrets(plan.SecretRefs)
-	// Original secret revisions must remain available.
+	secrets, err := c.operationSecrets(secretRefs)
+	// Referenced secret revisions must remain available.
 	if err != nil {
 		return req, err
 	}
@@ -210,28 +292,55 @@ func (c *Controller) recoveryPredecessors(plan WorkflowPlan) (map[string]map[str
 	return outputs, nil
 }
 
-// reconcileWorkflow applies only verified metadata recovery after an explicit matching approval.
+// reconcileWorkflow applies verified metadata recovery or a human-approved retry reset.
 func (c *Controller) reconcileWorkflow(r *http.Request, plan WorkflowPlan, review workflowReview, inspection workflow.Inspection) (any, error) {
-	var approval approvalRequest
+	var approval workflowReconcileRequest
 	// Fresh inspection evidence must match the exact user's reviewed fingerprint.
 	if err := decode(r, &approval); err != nil {
 		return nil, err
+	}
+	// Only an omitted decision or explicit retry reset is supported on deployment steps.
+	if approval.Decision != "" && approval.Decision != "retry" {
+		return nil, model.Err("INVALID_REQUEST", "Workflow reconcile decision must be retry when specified")
 	}
 	// Never infer permission from inspection or a previous deployment approval.
 	if !approval.Approved || approval.Fingerprint != review.Fingerprint {
 		return nil, model.Err("APPROVAL_REQUIRED", "Review and approve the current recovery observation")
 	}
+	// Explicit retry resets an uncertain or absent lock, never a verified completed resource.
+	if approval.Decision == "retry" {
+		return c.resetWorkflowStepForRetry(plan, review, inspection)
+	}
 	// Unknown outcomes remain blocked rather than retrying potentially completed work.
 	if inspection.Status == workflow.Uncertain {
-		return nil, model.Err("WORKFLOW_UNCERTAIN", "Outcome remains uncertain; no state changed")
+		return nil, model.Err("WORKFLOW_UNCERTAIN", "Outcome remains uncertain; verify external resources and run workflow reconcile APP STEP --decision retry to clear the lock")
 	}
 	// Independently verified results restore private bindings without replaying apply.
 	if inspection.Status == workflow.Completed {
 		_, err := c.completeWorkflowStep(plan, *inspection.Result, "")
 		return review, err
 	}
+	return review, c.clearUncertainWorkflowRecord(plan)
+}
+
+// resetWorkflowStepForRetry clears an uncertain or absent step lock after explicit human review.
+func (c *Controller) resetWorkflowStepForRetry(plan WorkflowPlan, review workflowReview, inspection workflow.Inspection) (any, error) {
+	// Never discard ownership of a resource independently verified as completed.
+	if inspection.Status == workflow.Completed {
+		return nil, model.Err("WORKFLOW_RECOVERY", "Verified completed step cannot be reset for retry; run workflow reconcile without --decision retry")
+	}
+	// Persist the cleared reservation before acknowledging the retry decision.
+	if err := c.clearUncertainWorkflowRecord(plan); err != nil {
+		return nil, err
+	}
+	review.Decision = "retry"
+	return review, nil
+}
+
+// clearUncertainWorkflowRecord removes or restores an uncertain step record atomically with its journal.
+func (c *Controller) clearUncertainWorkflowRecord(plan WorkflowPlan) error {
 	previous := c.state.WorkflowRecords[plan.Key]
-	// A proven not-started update restores the previous owned resource receipt.
+	// A proven absent or operator-reset update restores the previous owned resource receipt.
 	if previous.Prior != nil {
 		c.state.WorkflowRecords[plan.Key] = previous.Prior
 	} else {
@@ -241,9 +350,10 @@ func (c *Controller) reconcileWorkflow(r *http.Request, plan WorkflowPlan, revie
 	// Failed persistence keeps the conservative marker even in the current process.
 	if err := c.absentDeploymentActivity(plan); err != nil {
 		c.state.WorkflowRecords[plan.Key] = previous
-		return nil, err
+		c.state.Generation--
+		return err
 	}
-	return review, nil
+	return nil
 }
 
 // predecessorKey finds per-deployment hook identities in the owning accepted operation.

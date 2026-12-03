@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"hostlier/internal/model"
+	"hostlier/pkg/workflow"
 )
 
 type recordingPostgresExecutor struct {
@@ -127,14 +128,16 @@ func TestCreatePostgresRollsBackOnlyFreshRole(t *testing.T) {
 	config := Config{Database: "application"}
 	prepared := payload{Credentials: model.ResourceCredentials{Username: "hl_scope", Password: "0123456789abcdef"}}
 	for _, test := range []struct {
-		name          string
-		failAt        map[int]error
-		count         int
-		wantUncertain bool
+		name           string
+		failAt         map[int]error
+		count          int
+		wantUncertain  bool
+		wantNotStarted bool
 	}{
-		{name: "create role", failAt: map[int]error{1: errors.New("failed")}, count: 1},
-		{name: "grant", failAt: map[int]error{2: errors.New("failed")}, count: 3},
-		{name: "create database", failAt: map[int]error{3: errors.New("failed")}, count: 4},
+		{name: "create role transport failure", failAt: map[int]error{1: errors.New("failed")}, count: 1},
+		{name: "create role server rejection", failAt: map[int]error{1: &pgconn.PgError{Code: "42501"}}, count: 1, wantNotStarted: true},
+		{name: "grant", failAt: map[int]error{2: errors.New("failed")}, count: 3, wantNotStarted: true},
+		{name: "create database", failAt: map[int]error{3: errors.New("failed")}, count: 4, wantNotStarted: true},
 		{name: "rollback failure", failAt: map[int]error{3: errors.New("failed"), 4: errors.New("failed")}, count: 4, wantUncertain: true},
 		{name: "set owner role", failAt: map[int]error{4: errors.New("failed")}, count: 4, wantUncertain: true},
 		{name: "revoke", failAt: map[int]error{5: errors.New("failed")}, count: 6, wantUncertain: true},
@@ -143,17 +146,51 @@ func TestCreatePostgresRollsBackOnlyFreshRole(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			db := &recordingPostgresExecutor{failAt: test.failAt}
 			err := createPostgres(context.Background(), db, config, prepared, 180000)
-			if err == nil || len(db.statements) != test.count || strings.Contains(err.Error(), "uncertain") != test.wantUncertain {
-				t.Fatalf("unexpected failure handling: %v, statements %q", err, db.statements)
-			}
-			if test.name == "grant" || test.name == "create database" || test.name == "rollback failure" {
-				if db.statements[len(db.statements)-1] != `DROP ROLE "hl_scope"` {
-					t.Fatalf("fresh role was not rolled back: %q", db.statements)
-				}
-			}
-			if test.name == "revoke" && db.statements[len(db.statements)-1] != "RESET ROLE" {
-				t.Fatalf("administrative role was not restored after revocation failure: %q", db.statements)
-			}
+			assertPostgresCreateFailure(t, test.name, err, db.statements, test.count, test.wantUncertain, test.wantNotStarted)
 		})
+	}
+}
+
+// assertPostgresCreateFailure verifies statement rollback, uncertainty wording, and ErrNotStarted classification.
+func assertPostgresCreateFailure(t *testing.T, name string, err error, statements []string, count int, wantUncertain, wantNotStarted bool) {
+	t.Helper()
+	// Verify the returned error matches expected rollback and uncertainty semantics.
+	if err == nil || len(statements) != count || strings.Contains(err.Error(), "uncertain") != wantUncertain || errors.Is(err, workflow.ErrNotStarted) != wantNotStarted {
+		t.Fatalf("unexpected failure handling: %v, statements %q", err, statements)
+	}
+	// Verify post-CREATE-ROLE failures always attempt DROP ROLE cleanup.
+	if name == "grant" || name == "create database" || name == "rollback failure" {
+		// The last executed statement must drop the newly created role.
+		if statements[len(statements)-1] != `DROP ROLE "hl_scope"` {
+			t.Fatalf("fresh role was not rolled back: %q", statements)
+		}
+	}
+	// Verify REVOKE failures still restore the administrative role.
+	if name == "revoke" && statements[len(statements)-1] != "RESET ROLE" {
+		t.Fatalf("administrative role was not restored after revocation failure: %q", statements)
+	}
+}
+
+// TestEngineInspectAcceptsRotatedSecret pins apply to exact secrets while letting read-only inspect use rotated credentials.
+func TestEngineInspectAcceptsRotatedSecret(t *testing.T) {
+	req := remoteRequest("postgres")
+	p := Package{Engine: "postgres"}
+	planned, err := p.Handle(context.Background(), req)
+	// Planning must produce a sealed payload with both apply and inspect fingerprints.
+	if err != nil || planned.Prepared == nil {
+		t.Fatal(err)
+	}
+	req.Prepared = planned.Prepared.Payload
+	req.Secrets["connection"] = "postgresql://admin:rotated@127.0.0.1:1/admin?sslmode=verify-full"
+	req.Action = "apply"
+	// Apply must refuse credentials that changed after planning.
+	if _, err = p.Handle(context.Background(), req); err == nil {
+		t.Fatal("apply accepted rotated secret")
+	}
+	req.Action = "inspect"
+	observed, err := p.Handle(context.Background(), req)
+	// Read-only inspect must accept rotated credentials and return a bounded observation without fingerprint rejection.
+	if err != nil || observed.Inspection == nil || observed.Inspection.Status != workflow.Uncertain {
+		t.Fatalf("rotated-secret inspect rejected: %+v %v", observed, err)
 	}
 }

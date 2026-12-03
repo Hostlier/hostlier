@@ -2,6 +2,7 @@ package packageexec
 
 import (
 	"context"
+	"errors"
 	"hostlier/pkg/workflow"
 	"os"
 	"os/exec"
@@ -48,10 +49,31 @@ func TestBuiltTypedContract(t *testing.T) {
 	}
 	verifySecretVisibility(t, observed.Result)
 	verifySuccessfulApply(t, runner, req, filepath.Join(dir, "successful-state"))
+	verifyNotStartedApply(t, runner, req, filepath.Join(dir, "not-started-state"))
 	req.Step.Config["loseResponse"] = false
 	// Changing approved inputs must invalidate the saved execution envelope.
 	if _, err = runner.Apply(context.Background(), req, plan.Digest); err == nil {
 		t.Fatal("changed intent reused")
+	}
+}
+
+// verifyNotStartedApply proves subprocess ErrNotStarted crosses the runner boundary without leaking diagnostics.
+func verifyNotStartedApply(t *testing.T, runner Runner, req workflow.Request, state string) {
+	t.Helper()
+	req.Key = "not-started-operation"
+	req.Step.Config = map[string]any{"failNotStarted": true}
+	req.Host = &workflow.HostContext{StateDir: state}
+	req.Prepared = nil
+	p, err := runner.Plan(context.Background(), req)
+	// Planning must succeed before exercising the pre-mutation apply failure path.
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Prepared = p.Payload
+	_, err = runner.Apply(context.Background(), req, p.Digest)
+	// Runner.Apply must surface workflow.ErrNotStarted without leaking private subprocess text.
+	if !errors.Is(err, workflow.ErrNotStarted) || strings.Contains(err.Error(), "private-pre-mutation-diagnostic") {
+		t.Fatalf("expected sanitized ErrNotStarted, got %v", err)
 	}
 }
 

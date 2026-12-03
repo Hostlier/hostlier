@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"hostlier/pkg/packagekit"
 	"hostlier/pkg/packagekit/protected"
 	"hostlier/pkg/workflow"
@@ -14,7 +15,8 @@ import (
 
 // config deliberately exposes no command or filesystem configuration.
 type config struct {
-	LoseResponse bool `json:"loseResponse"`
+	LoseResponse   bool `json:"loseResponse"`
+	FailNotStarted bool `json:"failNotStarted,omitempty"`
 }
 
 // outputs separates application-safe status from a private credential.
@@ -60,6 +62,10 @@ func apply(ctx context.Context, c packagekit.Call[config, string], h protected.H
 	// Verify the saved artifact and its ownership before recording any effect.
 	if _, err = s.Load(h, binding(c)); err != nil {
 		return packagekit.Result[string, outputs]{}, err
+	}
+	// Simulate a clean pre-mutation failure before writing any external receipt.
+	if c.Config.FailNotStarted {
+		return packagekit.Result[string, outputs]{}, fmt.Errorf("%w: private-pre-mutation-diagnostic", workflow.ErrNotStarted)
 	}
 	raw, _ := json.Marshal(receipt{Owner: c.Request.Step.ID, Operation: c.Request.Key, Artifact: h.SHA256, Result: result()})
 	// Persist the completion receipt before returning or simulating a lost response.
