@@ -40,8 +40,12 @@ func RequiresHumanApproval(method, path string) bool {
 	return true
 }
 
-// packageUploadPath restricts preparation to one exact versioned chunk route.
+// packageUploadPath restricts preparation to exact inert package staging routes.
 func packageUploadPath(path string) bool {
+	// Controller-side package pull stages inert bytes without activating any executable.
+	if path == "/v1/packages/pull" {
+		return true
+	}
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	return len(parts) == 4 && parts[0] == "v1" && parts[1] == "package-uploads" && parts[3] == "chunks"
 }

@@ -29,8 +29,8 @@ func (c *Controller) handleManagement(w http.ResponseWriter, r *http.Request, lo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	// Extend the response deadline for bounded backup and export work.
-	if strings.HasSuffix(r.URL.Path, "/backups") || strings.HasSuffix(r.URL.Path, "/export") || strings.HasSuffix(r.URL.Path, "/execute") || (r.Method == http.MethodPost && (r.URL.Path == "/v1/tunnels" || strings.HasSuffix(r.URL.Path, "/artifacts/pull"))) {
+	// Extend the response deadline for bounded backup, export, and pull work.
+	if strings.HasSuffix(r.URL.Path, "/backups") || strings.HasSuffix(r.URL.Path, "/export") || strings.HasSuffix(r.URL.Path, "/execute") || (r.Method == http.MethodPost && (r.URL.Path == "/v1/tunnels" || strings.HasSuffix(r.URL.Path, "/artifacts/pull") || strings.HasSuffix(r.URL.Path, "/packages/pull"))) {
 		http.NewResponseController(w).SetWriteDeadline(time.Now().Add(c.opts.LongOperationTimeout))
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, apiBodyLimit(r, local))
@@ -60,12 +60,12 @@ func apiBodyLimit(r *http.Request, local bool) int64 {
 	return 1 << 20
 }
 
-// largeManagementBody covers encoded artifact chunks and deployment specifications.
+// largeManagementBody covers encoded artifact/package chunks and deployment specifications.
 func largeManagementBody(r *http.Request) bool {
 	if r.Method != http.MethodPost {
 		return false
 	}
-	if artifactChunkRoute(r) {
+	if artifactChunkRoute(r) || packageChunkRoute(r) {
 		return true
 	}
 	path := r.URL.Path

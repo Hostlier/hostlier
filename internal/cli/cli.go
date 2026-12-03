@@ -177,9 +177,18 @@ func validateInvocationFlags(parsed arguments) error {
 	if parsed.flags["all"] != "" && !supportsAllFlag(parsed.args) {
 		return model.Err("ARGUMENTS", "--all requires hostlier list, hostlier app list or hostlier function list")
 	}
+	return validatePackageScopeFlags(parsed)
+}
+
+// validatePackageScopeFlags restricts package-specific flags to their owning commands.
+func validatePackageScopeFlags(parsed arguments) error {
 	// Limit --local overrides to package administration commands.
 	if parsed.flags["local"] != "" && !supportsLocalFlag(parsed.args) {
 		return model.Err("ARGUMENTS", "--local requires hostlier package")
+	}
+	// Limit --upload overrides to package installation commands.
+	if parsed.flags["upload"] != "" && !supportsLocalFlag(parsed.args) {
+		return model.Err("ARGUMENTS", "--upload requires hostlier package install")
 	}
 	// Only local project lifecycle commands can claim a package selection.
 	if _, ok := parsed.flags["package"]; ok && !supportsPackageFlag(parsed.args) {

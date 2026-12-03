@@ -9,7 +9,7 @@ import (
 	"hostlier/internal/packageexec"
 )
 
-const packageUsage = "Usage: hostlier package add NAME; package install NAME [--file BINARY | [--repository GIT_URL | --github OWNER/REPO] [--version TAG_OR_COMMIT]] [--server NAME | --local | --state-dir DIR]; package list [--server NAME | --local | --state-dir DIR]; package describe NAME [--server NAME | --local | --state-dir DIR]; package available [--repository GIT_URL | --github OWNER/REPO] [--version TAG] [--server NAME]"
+const packageUsage = "Usage: hostlier package add NAME; package install NAME [--file BINARY | [--repository GIT_URL | --github OWNER/REPO] [--version TAG_OR_COMMIT] [--auth-secret SECRET | --upload]] [--server NAME | --local | --state-dir DIR]; package list [--server NAME | --local | --state-dir DIR]; package describe NAME [--server NAME | --local | --state-dir DIR]; package available [--repository GIT_URL | --github OWNER/REPO] [--version TAG] [--server NAME]"
 
 // packages selects remote controller management (explicit or via default connected profile) or local administration.
 func (s *session) packages() error {
@@ -145,9 +145,18 @@ func (s *session) validatePackageInstall() error {
 	if s.flags["yes"] != "" {
 		return model.Err("APPROVAL_REQUIRED", "--yes is not supported for package installation")
 	}
+	// Controller-pull auth and explicit CLI upload mode are mutually exclusive.
+	if s.flags["auth-secret"] != "" && s.flags["upload"] != "" {
+		return model.Err("ARGUMENTS", "Select either --auth-secret SECRET or --upload")
+	}
+	return s.validatePackageInstallSource()
+}
+
+// validatePackageInstallSource prevents mixing local binary files with catalog or controller-pull flags.
+func (s *session) validatePackageInstallSource() error {
 	fromFile := s.flags["file"] != ""
-	fromCatalog := s.flags["github"] != "" || s.flags["repository"] != "" || s.flags["version"] != ""
-	// A caller cannot mix local binary content with catalog source or version options.
+	fromCatalog := s.flags["github"] != "" || s.flags["repository"] != "" || s.flags["version"] != "" || s.flags["auth-secret"] != "" || s.flags["upload"] != ""
+	// A caller cannot mix local binary content with catalog source, version, or pull options.
 	if fromFile && fromCatalog {
 		return model.Err("ARGUMENTS", packageUsage)
 	}
@@ -161,6 +170,10 @@ func (s *session) validatePackageInstall() error {
 
 // installPackage preserves offline file installation and adds verified GitHub release artifacts.
 func (s *session) installPackage(runner packageexec.Runner) error {
+	// Remote transfer flags have no meaning when installing onto the local filesystem.
+	if s.flags["auth-secret"] != "" || s.flags["upload"] != "" {
+		return model.Err("ARGUMENTS", "--auth-secret and --upload require a remote server")
+	}
 	// Validate before accessing either local files or GitHub.
 	if err := s.validatePackageInstall(); err != nil {
 		return err

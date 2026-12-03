@@ -34,6 +34,16 @@ type Artifact struct {
 	SHA256 string `json:"sha256"`
 }
 
+// DecodeManifest rejects ambiguous schemas, duplicate package names and invalid executable identities.
+func DecodeManifest(data []byte) (Manifest, error) {
+	return decodeManifest(data)
+}
+
+// SelectArtifact requires one exact package name and server target from the pinned catalog.
+func (m Manifest) SelectArtifact(name string, target packageexec.Platform) (Artifact, error) {
+	return m.selectArtifact(name, target)
+}
+
 // decodeManifest rejects ambiguous schemas, duplicate package names and invalid executable identities.
 func decodeManifest(data []byte) (Manifest, error) {
 	var manifest Manifest

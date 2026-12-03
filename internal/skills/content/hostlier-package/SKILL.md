@@ -45,7 +45,7 @@ With `--github`, omitting `--version` resolves the latest published non-prerelea
 
 Git catalogs use the local Git credential configuration. Private GitHub release API requests use `GH_TOKEN`, then `GITHUB_TOKEN`, then a saved `gh auth login` session on the CLI machine. Credentials stay on that machine. The server requires neither GitHub access nor Go or Git to receive the binary.
 
-Remote installation uploads nonexecutable chunks and requests the controller's normal exact hardware approval. The review binds the package name, checksum and claimed source coordinates. The controller rechecks the bytes and target platform before activation. A repository label is client-supplied provenance, not an independent publisher signature. `--yes` cannot bypass approval. Connect directly to the destination using `--server`; `--on` routing is not supported for package installation.
+Remote installation asks the controller to download public GitHub catalogs and releases directly over HTTPS (`POST /v1/packages/pull`), verifying SHA-256 and target platform before staging inert bytes. For private packages, either supply a controller-stored token with `--auth-secret SECRET` so the controller pulls directly, or pass `--upload` (or let the CLI fall back automatically) to download on the CLI machine and upload verified chunks. Activation still requires the controller's normal exact hardware approval bound to package name, checksum, and pinned source coordinates. `--yes` cannot bypass approval. Connect directly to the destination using `--server`; `--on` routing is not supported for package installation.
 
 For locally built binaries or explicit local filesystem administration:
 

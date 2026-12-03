@@ -123,6 +123,8 @@ func longRunningPost(route string) bool {
 		return true
 	case strings.HasSuffix(route, "/artifacts/pull"):
 		return true
+	case strings.HasSuffix(route, "/packages/pull"):
+		return true
 	case strings.HasPrefix(route, "/v1/apps/") && (strings.Contains(route, "/backups") || strings.Contains(route, "/volumes/")):
 		return true
 	}

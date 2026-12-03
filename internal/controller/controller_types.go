@@ -48,6 +48,8 @@ type Options struct {
 	PairingTTL, PlanTTL                time.Duration
 	// CronHTTPClient optionally overrides the SSRF-guarded HTTP client for tests.
 	CronHTTPClient *http.Client
+	// PackageHTTPClient optionally overrides the SSRF-guarded package pull HTTP client for tests.
+	PackageHTTPClient *http.Client
 }
 
 // ListenOptions selects protected local and TLS remote API listeners.
@@ -96,6 +98,7 @@ type Controller struct {
 	closed                 bool
 	streams                int
 	registryPulls          int
+	packagePulls           int
 	eventPersistedSequence uint64
 	operationChange        chan struct{}
 	jobChange              chan struct{}

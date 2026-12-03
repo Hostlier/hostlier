@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"hostlier/internal/githubpackages"
+	"hostlier/internal/model"
 	"hostlier/internal/packageexec"
 )
 
@@ -125,6 +126,9 @@ func packageRemoteFixture(t *testing.T, data []byte) (*fakeClient, *bytes.Buffer
 		}
 		// Preparation and activation have separate endpoints and permissions.
 		switch {
+		// Simulate an older controller without /v1/packages/pull to exercise verified fallback upload.
+		case c.path == "/v1/packages/pull":
+			return nil, model.Err("NOT_FOUND", "Endpoint not found")
 		// Platform discovery precedes asset selection.
 		case c.path == "/v1/packages/platform":
 			return packageexec.Platform{OS: "linux", Arch: "arm64"}, nil
@@ -189,5 +193,57 @@ func TestSDKCommandResolvesCommitBeforeInstalling(t *testing.T) {
 	// Successful resolution must invoke exactly the selected local dependency installer.
 	if err != nil || !called {
 		t.Fatal(err)
+	}
+}
+
+// TestRemotePackageControllerPullSkipsUpload verifies controller-side staging, --auth-secret, and --upload chunk sizing.
+func TestRemotePackageControllerPullSkipsUpload(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	remote := &fakeClient{}
+	// Serve controller-side pull directly without expecting platform discovery or chunk uploads.
+	remote.reply = func(c call) (any, error) {
+		// Dispatch only the expected controller-pull staging and approval endpoints.
+		switch c.path {
+		// Controller pull returns pinned metadata ready for approval.
+		case "/v1/packages/pull":
+			req := c.body.(packageexec.PullRequest)
+			return packageexec.InstallRequest{Name: req.Name, Digest: digest, Size: 1024, Source: packageexec.Source{Repository: officialPackageCatalog, Version: strings.Repeat("b", 40)}}, nil
+		// Approval activates the controller-staged digest.
+		case "/v1/packages":
+			req := c.body.(packageexec.InstallRequest)
+			return packageexec.Installation{Name: req.Name, Digest: req.Digest}, nil
+		// Any chunk upload or platform call would mean controller pull was bypassed.
+		default:
+			t.Fatalf("unexpected controller path %s", c.path)
+			return nil, nil
+		}
+	}
+	output, err := invoke([]string{"package", "install", "postgres", "--server", "production"}, "", Options{Home: t.TempDir(), Client: remote})
+	// Controller pull must complete in one pull + one activation with zero chunk uploads.
+	if err != nil || !strings.Contains(output, digest) || len(remote.calls) != 2 {
+		t.Fatalf("controller pull failed: err=%v calls=%d out=%s", err, len(remote.calls), output)
+	}
+	checkControllerPullAuthSecretAndUploadFlag(t)
+}
+
+// checkControllerPullAuthSecretAndUploadFlag verifies --auth-secret never falls back locally and --upload negotiates 1 MiB chunks.
+func checkControllerPullAuthSecretAndUploadFlag(t *testing.T) {
+	t.Helper()
+	failing := &fakeClient{}
+	// Simulate a missing or invalid controller auth secret failure.
+	failing.reply = func(c call) (any, error) {
+		// Verify secret:// prefix normalization on the wire.
+		if c.path != "/v1/packages/pull" || c.body.(packageexec.PullRequest).AuthSecret != "gh-pat" {
+			t.Fatalf("unexpected pull call: %+v", c)
+		}
+		return nil, model.Err("PACKAGE_PULL", "GitHub returned HTTP 401")
+	}
+	// Explicit --auth-secret must surface controller failure instead of falling back to laptop credentials.
+	if _, err := invoke([]string{"package", "install", "postgres", "--auth-secret", "secret://gh-pat", "--server", "production"}, "", Options{Home: t.TempDir(), Client: failing}); err == nil || len(failing.calls) != 1 {
+		t.Fatalf("expected direct failure for --auth-secret: err=%v calls=%d", err, len(failing.calls))
+	}
+	// Negotiated chunk size must honor controller MaxChunkBytes up to 1 MiB and default to 64 KiB on legacy controllers.
+	if packageUploadChunkSize(packageexec.PlatformInfo{}) != packageexec.LegacyChunkBytes || packageUploadChunkSize(packageexec.PlatformInfo{MaxChunkBytes: packageexec.ChunkBytes}) != packageexec.ChunkBytes {
+		t.Fatal("incorrect package upload chunk size negotiation")
 	}
 }

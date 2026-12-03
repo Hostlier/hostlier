@@ -38,6 +38,62 @@ func (s Uploads) path(actor, digest string) (string, error) {
 	return path, nil
 }
 
+// Stage writes verified nonexecutable bytes atomically under the actor's upload identity.
+func (s Uploads) Stage(actor string, data []byte) (string, error) {
+	// Reject empty or oversized binaries before touching staging storage.
+	if len(data) == 0 || len(data) > MaxBinaryBytes {
+		return "", fmt.Errorf("invalid package binary")
+	}
+	digest := Digest(data)
+	path, err := s.path(actor, digest)
+	// Identity and directory validation must precede quota accounting and writes.
+	if err != nil {
+		return "", err
+	}
+	// Enforce the shared abandoned-upload quota before staging new bytes.
+	if err = s.quota(path, int64(len(data))); err != nil {
+		return "", err
+	}
+	// Atomically publish inert bytes with nonexecutable 0600 permissions.
+	if err = writeStagedUpload(s.Root, path, data); err != nil {
+		return "", err
+	}
+	return digest, nil
+}
+
+// writeStagedUpload writes and fsyncs a private temporary upload file before renaming it into place.
+func writeStagedUpload(root, destination string, data []byte) error {
+	file, err := os.CreateTemp(root, ".stage-")
+	// Never write directly to the final digest path before bytes are durable.
+	if err != nil {
+		return fmt.Errorf("cannot stage package upload")
+	}
+	tempPath := file.Name()
+	cleanup := true
+	// Remove temporary files if any write, sync, or rename fails.
+	defer func() {
+		// Retain the staged file only after atomic rename succeeds.
+		if cleanup {
+			os.Remove(tempPath)
+		}
+	}()
+	_, writeErr := file.Write(data)
+	modeErr := file.Chmod(0600)
+	syncErr := file.Sync()
+	closeErr := file.Close()
+	// Fail closed on any partial write or permission failure.
+	if writeErr != nil || modeErr != nil || syncErr != nil || closeErr != nil {
+		return fmt.Errorf("cannot stage package upload")
+	}
+	// Publish complete nonexecutable bytes atomically.
+	if err = os.Rename(tempPath, destination); err != nil {
+		return fmt.Errorf("cannot stage package upload")
+	}
+	cleanup = false
+	now := time.Now()
+	return os.Chtimes(destination, now, now)
+}
+
 // Chunk accepts exact byte replays while rejecting gaps, substitutions and unbounded staging.
 func (s Uploads) Chunk(actor, digest string, offset int64, data []byte) (int64, error) {
 	// Bound arithmetic before opening or extending a file.

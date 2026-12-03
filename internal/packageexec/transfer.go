@@ -8,7 +8,12 @@ import (
 )
 
 const MaxBinaryBytes = 128 << 20
-const ChunkBytes = 64 << 10
+
+// ChunkBytes fits a base64-encoded package chunk within the controller's 2 MiB request limit.
+const ChunkBytes = 1024 * 1024
+
+// LegacyChunkBytes preserves compatibility with older controllers that accept 64 KiB chunks.
+const LegacyChunkBytes = 64 << 10
 
 var digestPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
@@ -16,6 +21,21 @@ var digestPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 type Platform struct {
 	OS   string `json:"os"`
 	Arch string `json:"arch"`
+}
+
+// PlatformInfo advertises the controller's target platform and supported package upload chunk bound.
+type PlatformInfo struct {
+	Platform
+	MaxChunkBytes int `json:"maxChunkBytes,omitempty"`
+}
+
+// PullRequest asks a controller to download and stage an inert package binary before approval.
+type PullRequest struct {
+	Name       string `json:"name"`
+	Repository string `json:"repository,omitempty"`
+	GitHub     string `json:"github,omitempty"`
+	Version    string `json:"version,omitempty"`
+	AuthSecret string `json:"authSecret,omitempty"`
 }
 
 // Source records public release coordinates; it never carries GitHub credentials.

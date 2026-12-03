@@ -212,6 +212,23 @@ func artifactChunkRoute(r *http.Request) bool {
 	return true
 }
 
+// packageChunkRoute matches writes to a specific package upload's chunk endpoint.
+func packageChunkRoute(r *http.Request) bool {
+	p := strings.Split(r.URL.Path, "/")
+	// Allow 1 MiB base64-encoded chunks only on the exact digest-keyed staging route.
+	if r.Method != http.MethodPost || len(p) != 5 || p[0] != "" || p[1] != "v1" || p[2] != "package-uploads" || p[4] != "chunks" || len(p[3]) != 64 {
+		return false
+	}
+	// Require a canonical lowercase SHA-256 hex digest segment.
+	for _, ch := range p[3] {
+		// Reject any non-hexadecimal character before expanding body limits.
+		if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // validateDeviceEpoch binds each signed request to this process and a narrow clock window.
 func (c *Controller) validateDeviceEpoch(r *http.Request) error {
 	timestamp, err := strconv.ParseInt(r.Header.Get("X-Hostlier-Time"), 10, 64)

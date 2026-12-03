@@ -27,6 +27,11 @@ func packagePlatform() packageexec.Platform {
 	return packageexec.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH}
 }
 
+// packagePlatformInfo advertises the receiver architecture and supported chunk bound.
+func packagePlatformInfo() packageexec.PlatformInfo {
+	return packageexec.PlatformInfo{Platform: packagePlatform(), MaxChunkBytes: packageexec.ChunkBytes}
+}
+
 // apiPackageUploads accepts bounded, actor-owned bytes without executable permissions or activation.
 func (c *Controller) apiPackageUploads(r *http.Request, p []string, actor string) (any, error) {
 	// Only the exact preparation endpoint bypasses independent installation approval.
@@ -50,7 +55,11 @@ func (c *Controller) apiPackageUploads(r *http.Request, p []string, actor string
 func (c *Controller) apiPackages(r *http.Request, p []string, actor string) (any, error) {
 	// Platform discovery never runs installed package code.
 	if matches(r, p, "GET", 3, "platform") {
-		return packagePlatform(), nil
+		return packagePlatformInfo(), nil
+	}
+	// Controller-side pull stages inert bytes without executing or activating any binary.
+	if matches(r, p, "POST", 3, "pull") {
+		return c.pullPackage(r, actor)
 	}
 	// Listing measures executable digests without invoking them.
 	if matches(r, p, "GET", 2, "") {
