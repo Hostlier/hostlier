@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"maps"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -17,6 +16,9 @@ var recordMapSections = map[string]bool{
 	"sidecars": true, "dependencies": true, "exports": true, "secretRefs": true,
 	"memorySources": true, "collectors": true, "presets": true, "resourceRefs": true,
 }
+
+// maxShallowFields limits how many scalar fields a nested sub-object may have to flatten into a table.
+const maxShallowFields = 3
 
 // isCollectionSection reports whether a nested field holds a list or named record map and returns its size.
 func isCollectionSection(key string, v any, complete bool) (int, bool) {
@@ -100,90 +102,200 @@ func sortedMapKeys(m map[string]any) []string {
 	return keys
 }
 
-// recordMap renders a map of named records as a compact table when flat, or as clearly separated cards otherwise.
+// recordMap renders a named record map as a responsive table when it fits, or as spaced cards otherwise.
 func (h humanWriter) recordMap(m map[string]any, depth int, activeKey string) {
 	keys := sortedMapKeys(m)
-	// Render flat compact maps (such as hosts or ssh connections) as aligned tables outside complete reviews.
-	if !h.complete && canTableRecordMap(m, keys) {
-		rows := recordMapTableRows(m, keys, activeKey)
-		// Only use table mode when columns resolve cleanly.
-		if columns := tableColumns(rows); len(columns) > 0 {
-			h.table(rows, columns, depth)
-			return
+	// Outside complete reviews, prefer a responsive table whenever records flatten and fit the viewport.
+	if !h.complete {
+		// Switch back to vertical cards automatically when the viewport is too narrow or records have too many fields.
+		if rows, columns, ok := prepareRecordMapTable(m, keys, activeKey, viewportColumns(h.width)); ok {
+			tableRows := buildTableRows(rows, columns, false, viewportCellCap(h.width))
+			// Only draw the table when every column fits readably inside the active terminal width.
+			if widths, fits := fitTableWidths(tableRows, depth, h.width); fits {
+				h.writeTable(tableRows, widths, depth)
+				return
+			}
 		}
 	}
 	h.recordCards(m, keys, depth, activeKey)
 }
 
-// canTableRecordMap reports whether all entries in m are flat records fitting within the column budget.
-func canTableRecordMap(m map[string]any, keys []string) bool {
+// prepareRecordMapTable flattens shallow sub-objects (such as enrollment) and checks column budget eligibility.
+func prepareRecordMapTable(m map[string]any, keys []string, activeKey string, maxCols int) ([]any, []string, bool) {
+	rows := make([]any, 0, len(keys))
 	fields := map[string]bool{}
-	needsNameColumn := false
-	// Reject nested child objects or overly wide records so nothing is hidden by a table.
+	// Flatten each record and reject entries with deep nesting or colliding fields.
 	for _, key := range keys {
-		child := m[key].(map[string]any)
-		// Complex records with nested sections read better as separated cards.
-		if !collectFlatRecordFields(child, fields) {
-			return false
+		flat, ok := flattenRecordForTable(m[key].(map[string]any), key, activeKey)
+		// Deeply nested records belong in vertical cards rather than a flat table.
+		if !ok {
+			return nil, nil, false
 		}
-		// Track whether we must synthesize a leading name column for the map key.
-		if !recordKeyMatchesField(child, key) {
-			needsNameColumn = true
+		// Track all visible flattened fields to ensure no data is silently dropped.
+		for field := range flat {
+			fields[field] = true
 		}
+		rows = append(rows, flat)
 	}
-	total := len(fields)
-	// Account for a synthetic name column when records do not repeat the map key.
-	if needsNameColumn && !fields["name"] {
-		total++
+	// Fall back to full vertical cards when records have more fields than this viewport's column budget.
+	if len(fields) == 0 || len(fields) > maxCols {
+		return nil, nil, false
 	}
-	return total > 0 && total <= maxTableColumns
+	columns := tableColumns(rows, maxCols)
+	return rows, columns, len(columns) > 0
 }
 
-// collectFlatRecordFields records visible scalar fields and returns false if any nested section is present.
-func collectFlatRecordFields(child map[string]any, fields map[string]bool) bool {
-	// Inspect every non-empty field in one record.
+// flattenRecordForTable copies scalar fields and promotes small flat sub-objects (<= 3 scalar fields).
+func flattenRecordForTable(child map[string]any, key, activeKey string) (map[string]any, bool) {
+	flat := map[string]any{}
+	// Promote scalar fields and small flat sub-objects; reject deep nesting or slices.
 	for k, v := range child {
-		// Ignore absent values that would be hidden anyway.
+		// Skip empty fields that would be hidden anyway.
 		if emptyValue(v) {
 			continue
 		}
-		// Nested objects or non-primitive lists require card layout rather than a flat table.
-		if !isPrimitive(v) {
+		// Keep primitive fields verbatim.
+		if isPrimitive(v) {
+			flat[k] = v
+			continue
+		}
+		// Promote small flat sub-objects (such as profile enrollment) when keys do not collide.
+		if !promoteShallowSubObject(flat, v) {
+			return nil, false
+		}
+	}
+	annotateRecordKey(flat, key, activeKey)
+	return flat, true
+}
+
+// promoteShallowSubObject merges a small flat map (<= maxShallowFields scalars) into dst without key collisions.
+func promoteShallowSubObject(dst map[string]any, value any) bool {
+	sub, ok := value.(map[string]any)
+	// Reject non-map containers or oversized nested objects.
+	if !ok || len(sub) > maxShallowFields {
+		return false
+	}
+	// Verify every non-empty sub-field is a non-colliding primitive before merging.
+	for k, v := range sub {
+		// Ignore absent fields inside the sub-object.
+		if emptyValue(v) {
+			continue
+		}
+		// Reject nested sub-containers or colliding field names.
+		if !isPrimitive(v) || dst[k] != nil {
 			return false
 		}
-		fields[k] = true
+		dst[k] = v
 	}
 	return true
 }
 
-// recordKeyMatchesField reports whether child already carries its exact map key in name or id.
-func recordKeyMatchesField(child map[string]any, key string) bool {
-	name, _ := child["name"].(string)
-	id, _ := child["id"].(string)
-	return name == key || id == key
-}
-
-// recordMapTableRows turns a flat record map into table rows preserving each exact map key.
-func recordMapTableRows(m map[string]any, keys []string, activeKey string) []any {
-	rows := make([]any, 0, len(keys))
-	// Build one shallow-copied row per map entry so caller data is never mutated.
-	for _, key := range keys {
-		row := maps.Clone(m[key].(map[string]any))
-		// Inject the exact map key as the leading name column when the record omits it.
-		if !recordKeyMatchesField(row, key) {
-			display := key
-			// Mark the active selection when the parent object names one.
-			if activeKey != "" && key == activeKey {
-				display += " *"
-			}
-			row["name"] = display
-		}
-		rows = append(rows, row)
+// annotateRecordKey preserves the exact map key in the name column and marks the active selection.
+func annotateRecordKey(flat map[string]any, key, activeKey string) {
+	display := key
+	// Mark the currently selected server or host clearly on its table row.
+	if activeKey != "" && key == activeKey {
+		display += " (current)"
 	}
-	return rows
+	// Replace matching name/id or synthesize a leading name column so the exact key is never lost.
+	if name, _ := flat["name"].(string); name == key {
+		flat["name"] = display
+		return
+	}
+	// Avoid creating a duplicate column when id already matches the map key.
+	if id, _ := flat["id"].(string); id == key {
+		flat["id"] = display
+		return
+	}
+	flat["name"] = display
 }
 
-// recordCards prints each named record under a bracketed exact-key header separated by blank lines.
+// allFlatRecords reports whether every list element is a flat object containing only primitives or short lists.
+func allFlatRecords(items []any) bool {
+	// Reject lists containing deeply nested objects so narrow-terminal cards stay concise.
+	for _, item := range items {
+		m, ok := item.(map[string]any)
+		// Non-object items are not flat records.
+		if !ok || !isFlatObject(m) {
+			return false
+		}
+	}
+	return true
+}
+
+// countDistinctFields counts all distinct non-empty fields across a list of objects.
+func countDistinctFields(items []any) int {
+	fields := map[string]bool{}
+	// Collect every visible key present on any item in the slice.
+	for _, item := range items {
+		// Record non-empty fields of each object item.
+		for k, v := range item.(map[string]any) {
+			// Skip empty values that would not be displayed.
+			if !emptyValue(v) {
+				fields[k] = true
+			}
+		}
+	}
+	return len(fields)
+}
+
+// isFlatObject reports whether all visible fields in m fit on single lines.
+func isFlatObject(m map[string]any) bool {
+	// Any non-inline nested container rules out a flat object.
+	for _, v := range m {
+		// Empty values are hidden and do not add nesting.
+		if emptyValue(v) {
+			continue
+		}
+		// Nested maps or long arrays require summary projection on narrow viewports.
+		if !inlineValue(v) {
+			return false
+		}
+	}
+	return true
+}
+
+// objectCards renders flat list items as underlined vertical cards separated by blank lines.
+func (h humanWriter) objectCards(items []any, depth int) {
+	// Print each item as an isolated card with an exact underlined title.
+	for i, item := range items {
+		// Separate sibling cards with a blank line.
+		if i > 0 {
+			h.blankLine()
+		}
+		m := item.(map[string]any)
+		title, titleKey := entryTitle(m)
+		h.writeCardHeader(depth, "["+title+"]")
+		skipKey := redundantHeaderKey(m, titleKey, title, h.complete)
+		h.object(m, depth+1, skipKey, false)
+	}
+}
+
+// summaryCards renders rich list items (such as apps with nested specs) as concise narrow-viewport cards.
+func (h humanWriter) summaryCards(items []any, columns []string, depth int) {
+	// Print each item's selected summary columns as an underlined vertical card.
+	for i, item := range items {
+		// Separate sibling cards with a blank line.
+		if i > 0 {
+			h.blankLine()
+		}
+		m := item.(map[string]any)
+		summary := map[string]any{}
+		// Copy only the summary table columns so narrow panes never dump bulky nested specs.
+		for _, col := range columns {
+			// Retain present summary values verbatim.
+			if value, ok := m[col]; ok {
+				summary[col] = value
+			}
+		}
+		title, titleKey := entryTitle(summary)
+		h.writeCardHeader(depth, "["+title+"]")
+		skipKey := redundantHeaderKey(summary, titleKey, title, h.complete)
+		h.object(summary, depth+1, skipKey, false)
+	}
+}
+
+// recordCards prints each named record under an underlined bracketed exact-key header separated by blank lines.
 func (h humanWriter) recordCards(m map[string]any, keys []string, depth int, activeKey string) {
 	// Print each record with an explicit blank line separating consecutive entries.
 	for i, key := range keys {
@@ -196,11 +308,17 @@ func (h humanWriter) recordCards(m map[string]any, keys []string, depth int, act
 		if activeKey != "" && key == activeKey {
 			header += " (current)"
 		}
-		h.text(depth, header)
+		h.writeCardHeader(depth, header)
 		child := m[key].(map[string]any)
 		skipKey := redundantCardKey(child, key, h.complete)
 		h.object(child, depth+1, skipKey, false)
 	}
+}
+
+// writeCardHeader prints a card banner with a matching dashed underline for unmistakable visual separation.
+func (h humanWriter) writeCardHeader(depth int, title string) {
+	h.text(depth, title)
+	h.text(depth, strings.Repeat("-", utf8.RuneCountInString(title)))
 }
 
 // redundantCardKey hides a child's name or id field when it verbatim duplicates the card header.
@@ -220,7 +338,7 @@ func redundantCardKey(child map[string]any, key string, complete bool) string {
 	return ""
 }
 
-// redundantHeaderKey hides an entry's title field when it already appears in the bullet header.
+// redundantHeaderKey hides an entry's title field when it already appears in the card or bullet header.
 func redundantHeaderKey(child map[string]any, titleKey, title string, complete bool) string {
 	// Complete reviews and synthetic titles keep all fields.
 	if complete || titleKey == "" || title == "Item" {
@@ -255,19 +373,32 @@ func dividerRow(widths []int) []string {
 	return row
 }
 
-// fitColumnWidths caps overly wide tables to maxTableWidth by shrinking the widest columns first.
-func fitColumnWidths(rows [][]string, depth int) []int {
+// fitTableWidths fits a table into viewportWidth, returning false when the terminal is too narrow for readable columns.
+func fitTableWidths(rows [][]string, depth, viewportWidth int) ([]int, bool) {
 	widths := columnWidths(rows)
-	budget := maxTableWidth - depth*2 - max(0, len(widths)-1)*2
-	// Keep natural widths whenever the entire table already fits on an ordinary terminal.
-	if sumInts(widths) <= budget {
-		return widths
+	budget := viewportWidth - depth*2 - max(0, len(widths)-1)*tableGutter
+	// Reject table mode immediately if gutters and indentation already consume the viewport.
+	if budget <= 0 {
+		return nil, false
 	}
-	floors := columnFloors(rows[0])
-	// Trim one rune at a time from the widest column still above its floor until the table fits.
+	// Keep natural untruncated widths whenever the table already fits cleanly.
+	if sumInts(widths) <= budget {
+		return widths, true
+	}
+	floors := columnFloors(rows[0], widths)
+	// Switch to vertical cards instead of crushing columns below their readability floors.
+	if sumInts(floors) > budget {
+		return nil, false
+	}
+	return shrinkColumnsToBudget(widths, floors, budget), true
+}
+
+// shrinkColumnsToBudget trims the widest columns above their floors until total width fits budget.
+func shrinkColumnsToBudget(widths, floors []int, budget int) []int {
+	// Compress only the widest columns first so short identifiers stay completely intact.
 	for sumInts(widths) > budget {
 		widest := widestShrinkableColumn(widths, floors)
-		// Stop once every column has reached its readability floor.
+		// Stop once no column remains above its readability floor.
 		if widest < 0 {
 			break
 		}
@@ -276,12 +407,12 @@ func fitColumnWidths(rows [][]string, depth int) []int {
 	return widths
 }
 
-// columnFloors ensures headers remain intact and values stay legible when shrinking wide tables.
-func columnFloors(header []string) []int {
+// columnFloors keeps every header intact and every long column at least minTableCellWidth wide.
+func columnFloors(header []string, natural []int) []int {
 	floors := make([]int, len(header))
-	// Never shrink a column narrower than its header or the minimum readable cell width.
+	// Short columns only need their natural width; long columns keep at least minTableCellWidth runes.
 	for i, cell := range header {
-		floors[i] = max(utf8.RuneCountInString(cell), minTableCellWidth)
+		floors[i] = max(utf8.RuneCountInString(cell), min(natural[i], minTableCellWidth))
 	}
 	return floors
 }

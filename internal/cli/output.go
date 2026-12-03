@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"golang.org/x/term"
@@ -63,7 +64,7 @@ func (s *session) write(w io.Writer, value any, complete bool) error {
 		_, err = io.WriteString(w, text)
 		return err
 	case formatHuman: // Aligned text for people.
-		text, err := renderHuman(value, complete)
+		text, err := renderHumanWithWidth(value, complete, terminalWidth(w))
 		// Encoding errors are reported instead of partial output.
 		if err != nil {
 			return err
@@ -72,6 +73,25 @@ func (s *session) write(w io.Writer, value any, complete bool) error {
 		return err
 	}
 	return json.NewEncoder(w).Encode(value)
+}
+
+// terminalWidth detects the active terminal column width, falling back to COLUMNS or defaultTerminalWidth.
+func terminalWidth(w io.Writer) int {
+	// Query the live TTY size when writing directly to an interactive terminal.
+	if file, ok := w.(*os.File); ok {
+		// Use the OS-reported column count whenever a live terminal size is available.
+		if width, _, err := term.GetSize(int(file.Fd())); err == nil && width > 0 {
+			return width
+		}
+	}
+	// Honor an explicit COLUMNS override when running inside PTY wrappers or subshells.
+	if raw := strings.TrimSpace(os.Getenv("COLUMNS")); raw != "" {
+		// Accept only positive integer column counts.
+		if width, err := strconv.Atoi(raw); err == nil && width > 0 {
+			return width
+		}
+	}
+	return defaultTerminalWidth
 }
 
 // printReview shows a plan or approval review; human mode never hides empty fields.

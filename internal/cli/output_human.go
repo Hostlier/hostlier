@@ -11,49 +11,51 @@ import (
 )
 
 // humanPriority lists fields shown first because they identify a result.
-var humanPriority = []string{"name", "app", "id", "kind", "type", "status", "state", "scope", "preset", "owner", "swarm", "swarmId", "host", "destination", "url", "route", "image", "server", "targetServer", "device", "revoked", "message"}
+var humanPriority = []string{"name", "app", "id", "kind", "type", "status", "state", "scope", "preset", "owner", "swarm", "swarmId", "host", "destination", "url", "route", "image", "server", "targetServer", "device", "revoked", "method", "email", "message"}
 
 // humanAcronyms keeps familiar abbreviations capitalized in labels.
 var humanAcronyms = map[string]string{"id": "ID", "url": "URL", "urls": "URLs", "ip": "IP", "api": "API", "cpu": "CPU", "tls": "TLS", "https": "HTTPS", "http": "HTTP", "dns": "DNS", "ssh": "SSH", "sha": "SHA", "pvc": "PVC", "ui": "UI", "s3": "S3", "db": "DB", "cli": "CLI", "oci": "OCI"}
 
-// maxTableColumns keeps tables readable on an ordinary terminal.
-const maxTableColumns = 6
-
-// maxCellWidth truncates long table cells; full values remain available with --json.
-const maxCellWidth = 48
-
-// minTableCellWidth keeps shrunken wide-table cells readable instead of collapsing to slivers.
-const minTableCellWidth = 18
-
-// maxTableWidth caps rendered table width so rows do not wrap across ordinary terminals.
-const maxTableWidth = 120
-
-// maxInlineListItems and maxInlineListWidth decide when scalar slices expand into bullet lists.
+// Responsive layout defaults when no interactive terminal size is reported.
 const (
-	maxInlineListItems = 4
-	maxInlineListWidth = 72
+	defaultTerminalWidth = 100
+	tableGutter          = 3
+	minTableCellWidth    = 14
+	maxInlineListItems   = 4
+	maxInlineListWidth   = 72
 )
 
-// humanWriter renders the JSON data model as aligned text.
+// humanWriter renders the JSON data model as responsive, spaced terminal text.
 type humanWriter struct {
 	b *strings.Builder
 	// complete keeps empty values so approval reviews show every field.
 	complete bool
+	// width holds the active terminal column budget for responsive tables.
+	width int
 }
 
-// renderHuman formats a result for people; complete mode never hides empty fields.
+// renderHuman formats a result using the default terminal width.
 func renderHuman(value any, complete bool) (string, error) {
+	return renderHumanWithWidth(value, complete, defaultTerminalWidth)
+}
+
+// renderHumanWithWidth formats a result responsively for a terminal of the given column width.
+func renderHumanWithWidth(value any, complete bool, width int) (string, error) {
 	v, err := genericValue(value)
 	// Encoding failures are reported rather than printing partial output.
 	if err != nil {
 		return "", err
 	}
+	// Fall back to the default terminal width when callers pass an unset or invalid size.
+	if width <= 0 {
+		width = defaultTerminalWidth
+	}
 	var b strings.Builder
-	h := humanWriter{b: &b, complete: complete}
+	h := humanWriter{b: &b, complete: complete, width: width}
 	h.root(v)
 	// When every field is empty, show the fields as "None" rather than nothing.
 	if b.Len() == 0 && !complete && !emptyValue(v) {
-		return renderHuman(value, true)
+		return renderHumanWithWidth(value, true, width)
 	}
 	// A result with nothing to show still confirms the command finished.
 	if b.Len() == 0 {
@@ -62,13 +64,41 @@ func renderHuman(value any, complete bool) (string, error) {
 	return b.String(), nil
 }
 
+// viewportColumns scales the maximum table column count to the active terminal width.
+func viewportColumns(width int) int {
+	// Widen column budgets on large monitors and tighten them on narrow split panes.
+	switch {
+	case width < 70: // Narrow split pane.
+		return 4
+	case width < 100: // Compact terminal.
+		return 5
+	case width < 140: // Standard terminal.
+		return 6
+	default: // Wide monitor.
+		return 8
+	}
+}
+
+// viewportCellCap scales single-cell truncation bounds to the active terminal width.
+func viewportCellCap(width int) int {
+	// Wide screens keep full hashes and URLs intact; compact screens trim earlier.
+	switch {
+	case width >= 140: // Wide terminal shows full SHA-256 digests and long URLs.
+		return 68
+	case width >= 100: // Standard terminal keeps generous room for routes and IDs.
+		return 48
+	default: // Compact terminal trims long cells before switching to cards.
+		return 32
+	}
+}
+
 // root chooses a layout for the top-level value.
 func (h humanWriter) root(v any) {
 	// Objects, lists and primitives each get their own layout.
 	switch t := v.(type) {
 	case map[string]any: // Objects become labelled fields or record collections.
 		h.object(t, 0, "", false)
-	case []any: // Lists become tables or separated blocks.
+	case []any: // Lists become responsive tables or separated cards.
 		h.list(t, 0)
 	default: // A primitive prints on its own line.
 		h.text(0, humanScalar(v))
@@ -80,7 +110,7 @@ func (h humanWriter) text(depth int, line string) {
 	h.b.WriteString(strings.Repeat("  ", depth) + line + "\n")
 }
 
-// blankLine inserts visual breathing room between sections or sibling record cards.
+// blankLine inserts one blank line for visual separation.
 func (h humanWriter) blankLine() {
 	h.b.WriteByte('\n')
 }
@@ -125,30 +155,40 @@ func (h humanWriter) splitObjectKeys(m map[string]any, keys []string, skipKey st
 	return scalars, nested
 }
 
-// nestedSections writes nested objects and collections with blank lines separating major collections.
+// nestedSections writes nested objects and collections with generous spacing between sections.
 func (h humanWriter) nestedSections(m map[string]any, nested []string, depth int, hadContent, rawLabels bool) {
 	prevCollection := false
-	// Render each nested section with breathing room around lists and record maps.
+	// Render each nested section with breathing room proportional to section weight.
 	for _, key := range nested {
 		count, isCollection := isCollectionSection(key, m[key], h.complete)
-		// Separate collections from preceding scalars and adjacent sections.
-		if hadContent && (isCollection || prevCollection) {
-			h.blankLine()
-		}
+		h.writeSectionGap(hadContent, isCollection, prevCollection)
 		h.section(key, m[key], depth, activeCollectionKey(m, key), count, isCollection, rawLabels)
 		hadContent = true
 		prevCollection = isCollection
 	}
 }
 
-// scalars prints aligned "Label:  value" lines.
+// writeSectionGap adds one blank line before sub-sections and two between consecutive major collections.
+func (h humanWriter) writeSectionGap(hadContent, isCollection, prevCollection bool) {
+	// Never emit leading blank lines before the first output line of an object.
+	if !hadContent {
+		return
+	}
+	h.blankLine()
+	// Give adjacent major collection sections an extra blank line so they never visually merge.
+	if prevCollection && isCollection {
+		h.blankLine()
+	}
+}
+
+// scalars prints aligned "Label:   value" lines.
 func (h humanWriter) scalars(m map[string]any, keys []string, depth int, rawLabels bool) {
 	width := 0
 	// Align values on the longest label.
 	for _, key := range keys {
 		width = max(width, utf8.RuneCountInString(formatFieldLabel(key, rawLabels)))
 	}
-	// One line per field.
+	// One line per field with clear separation between label and value.
 	for _, key := range keys {
 		label := formatFieldLabel(key, rawLabels)
 		value := fieldText(key, m[key], h.complete)
@@ -169,23 +209,27 @@ func formatFieldLabel(key string, raw bool) string {
 func (h humanWriter) section(key string, v any, depth int, activeKey string, count int, isCollection, rawLabel bool) {
 	label := formatFieldLabel(key, rawLabel)
 	header := label + ":"
-	// Collection headings display their entry count instead of looking like an ordinary sub-field.
+	// Collection headings display their entry count and breathe above their body.
 	if isCollection {
 		header = fmt.Sprintf("%s (%d)", label, count)
 	}
 	h.text(depth, header)
+	// Give collection tables and cards a blank line beneath their section heading.
+	if isCollection {
+		h.blankLine()
+	}
 	// Nested objects, record maps and lists use their own layouts.
 	switch t := v.(type) {
-	case map[string]any: // Named record maps become tables or separated cards; plain objects indent fields.
+	case map[string]any: // Named record maps become responsive tables or separated cards.
 		h.sectionMap(key, t, depth+1, activeKey)
-	case []any: // Lists indent their table or separated entries.
+	case []any: // Lists indent their responsive table or separated cards.
 		h.list(t, depth+1)
 	}
 }
 
 // sectionMap chooses between a record collection, an identifier map, and a plain nested object.
 func (h humanWriter) sectionMap(key string, m map[string]any, depth int, activeKey string) {
-	// Maps of named entities use exact keys and visual separation instead of colliding indented labels.
+	// Maps of named entities use exact keys and responsive table/card formatting.
 	if isRecordMap(key, m, h.complete) {
 		h.recordMap(m, depth, activeKey)
 		return
@@ -193,25 +237,47 @@ func (h humanWriter) sectionMap(key string, m map[string]any, depth int, activeK
 	h.object(m, depth, "", isIdentifierMap(key, m))
 }
 
-// list prints a table for uniform objects, otherwise separated entries.
+// list prints a responsive table for uniform objects, degrading to cards on narrow viewports.
 func (h humanWriter) list(items []any, depth int) {
 	// Empty lists say so instead of printing nothing.
 	if len(items) == 0 {
 		h.text(depth, "None")
 		return
 	}
-	// Uniform records read best as a table outside complete approval reviews.
+	// Outside complete reviews, try a responsive table before falling back to vertical cards.
 	if !h.complete {
-		// Only render a table when shared primitive columns can represent every item cleanly.
-		if columns := tableColumns(items); len(columns) > 0 {
-			h.table(items, columns, depth)
+		// Use table mode whenever uniform columns fit cleanly inside the terminal width.
+		if columns := tableColumns(items, viewportColumns(h.width)); len(columns) > 0 {
+			h.responsiveTableOrCards(items, columns, depth)
 			return
 		}
 	}
 	h.bulletList(items, depth)
 }
 
-// bulletList renders non-tabular lists with blank lines separating multi-line object items.
+// responsiveTableOrCards renders a table if it fits the active terminal width, or vertical cards otherwise.
+func (h humanWriter) responsiveTableOrCards(items []any, columns []string, depth int) {
+	flat := allFlatRecords(items)
+	// Switch flat records to vertical cards instead of silently dropping fields when the viewport is narrow.
+	if flat && countDistinctFields(items) > len(columns) {
+		h.objectCards(items, depth)
+		return
+	}
+	rows := buildTableRows(items, columns, h.complete, viewportCellCap(h.width))
+	// Prefer a table whenever every column stays readable inside the terminal viewport.
+	if widths, ok := fitTableWidths(rows, depth, h.width); ok {
+		h.writeTable(rows, widths, depth)
+		return
+	}
+	// On narrow terminals, render flat items in full and rich items as concise summary cards.
+	if flat {
+		h.objectCards(items, depth)
+		return
+	}
+	h.summaryCards(items, columns, depth)
+}
+
+// bulletList renders non-tabular lists with blank lines separating multi-line items.
 func (h humanWriter) bulletList(items []any, depth int) {
 	prevMultiline := false
 	// Print each item, adding vertical space around multi-line object blocks.
@@ -250,8 +316,8 @@ func (h humanWriter) entry(item any, depth int) {
 	}
 }
 
-// table prints aligned columns with upper-case headers and an underline divider.
-func (h humanWriter) table(items []any, columns []string, depth int) {
+// buildTableRows prepares upper-case headers and truncated cell strings for one table.
+func buildTableRows(items []any, columns []string, complete bool, cellCap int) [][]string {
 	rows := make([][]string, 0, len(items)+1)
 	header := make([]string, len(columns))
 	// Headers use the same labels as field lists.
@@ -261,10 +327,13 @@ func (h humanWriter) table(items []any, columns []string, depth int) {
 	rows = append(rows, header)
 	// Each object contributes one row.
 	for _, item := range items {
-		rows = append(rows, tableRow(item.(map[string]any), columns, h.complete))
+		rows = append(rows, tableRow(item.(map[string]any), columns, complete, cellCap))
 	}
-	widths := fitColumnWidths(rows, depth)
-	// Header row sits above an explicit underline rule so rows scan immediately.
+	return rows
+}
+
+// writeTable renders aligned headers, an underline divider, and fitted data rows.
+func (h humanWriter) writeTable(rows [][]string, widths []int, depth int) {
 	h.text(depth, strings.TrimRight(padRow(rows[0], widths), " "))
 	h.text(depth, strings.TrimRight(padRow(dividerRow(widths), widths), " "))
 	// Pad every data cell to its fitted column width.
@@ -273,12 +342,12 @@ func (h humanWriter) table(items []any, columns []string, depth int) {
 	}
 }
 
-// tableRow formats one object's cells.
-func tableRow(m map[string]any, columns []string, complete bool) []string {
+// tableRow formats one object's cells within the viewport's cell limit.
+func tableRow(m map[string]any, columns []string, complete bool, cellCap int) []string {
 	cells := make([]string, len(columns))
 	// Missing fields show as a dash.
 	for i, column := range columns {
-		cells[i] = truncate(fieldText(column, m[column], complete), maxCellWidth)
+		cells[i] = truncate(fieldText(column, m[column], complete), cellCap)
 	}
 	return cells
 }
@@ -296,18 +365,18 @@ func columnWidths(rows [][]string) []int {
 	return widths
 }
 
-// padRow joins cells with two-space gutters.
+// padRow joins cells with generous gutters for easy horizontal scanning.
 func padRow(row []string, widths []int) string {
 	var b strings.Builder
-	// Pad each cell to its column width.
+	// Pad each cell to its column width plus the shared column gutter.
 	for i, cell := range row {
-		b.WriteString(cell + strings.Repeat(" ", max(0, widths[i]-utf8.RuneCountInString(cell))+2))
+		b.WriteString(cell + strings.Repeat(" ", max(0, widths[i]-utf8.RuneCountInString(cell))+tableGutter))
 	}
 	return b.String()
 }
 
-// tableColumns picks primitive columns shared by uniform objects, or none when a table would mislead.
-func tableColumns(items []any) []string {
+// tableColumns picks primitive columns shared by uniform objects up to maxCols.
+func tableColumns(items []any, maxCols int) []string {
 	counts := map[string]int{}
 	// Count primitive fields; any non-object item rules out a table.
 	for _, item := range items {
@@ -320,19 +389,19 @@ func tableColumns(items []any) []string {
 	}
 	ordered := humanKeysFrom(counts)
 	// When all distinct scalar fields already fit the column budget, keep sparse columns like owner or swarm.
-	if len(ordered) <= maxTableColumns {
+	if len(ordered) <= maxCols {
 		return ordered
 	}
-	return selectDenseColumns(ordered, counts, len(items))
+	return selectDenseColumns(ordered, counts, len(items), maxCols)
 }
 
-// selectDenseColumns keeps fields present on at least half the rows, capped at maxTableColumns.
-func selectDenseColumns(ordered []string, counts map[string]int, total int) []string {
+// selectDenseColumns keeps fields present on at least half the rows, capped at maxCols.
+func selectDenseColumns(ordered []string, counts map[string]int, total, maxCols int) []string {
 	columns := []string{}
 	// Prioritize fields populated across most rows so sparse columns do not crowd out core fields.
 	for _, key := range ordered {
 		// A column must appear on at least half the rows.
-		if counts[key]*2 >= total && len(columns) < maxTableColumns {
+		if counts[key]*2 >= total && len(columns) < maxCols {
 			columns = append(columns, key)
 		}
 	}
@@ -350,7 +419,7 @@ func countPrimitiveFields(m map[string]any, counts map[string]int) {
 	}
 }
 
-// entryTitle names a bullet entry by its most identifying field and returns that key.
+// entryTitle names a card or bullet entry by its most identifying field and returns that key.
 func entryTitle(m map[string]any) (string, string) {
 	// The first available priority field is the title.
 	for _, key := range humanPriority {
