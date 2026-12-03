@@ -83,6 +83,7 @@ var commandGroups = map[string][]helpEntry{
 		{"security", "Manage approval keys"},
 		{"pairing", "Manage device enrollment"},
 		{"clients", "List or revoke clients"},
+		{"invites", "Manage who may open invite-only apps"},
 	},
 }
 
