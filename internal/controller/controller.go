@@ -80,6 +80,7 @@ func New(o Options) (*Controller, error) {
 		c.store.Close()
 		return nil, err
 	}
+	c.initializeAppAccess()
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	// Every service initialization failure releases the same controller ownership boundary.
 	if err = c.initializeServices(); err != nil {

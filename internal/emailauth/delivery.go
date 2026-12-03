@@ -14,7 +14,13 @@ type Message struct {
 	Controller        string `json:"controller"`
 	DeviceName        string `json:"deviceName"`
 	DeviceFingerprint string `json:"deviceFingerprint"`
+	// Purpose is empty for CLI enrollment; PurposeAppAccess codes sign a visitor into App.
+	Purpose string `json:"purpose,omitempty"`
+	App     string `json:"app,omitempty"`
 }
+
+// PurposeAppAccess marks a sign-in code for an invite-only application.
+const PurposeAppAccess = "app-access"
 
 // Sender acknowledges provider acceptance, never inbox delivery.
 type Sender interface {

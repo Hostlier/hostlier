@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"hostlier/internal/appaccess"
 	"hostlier/internal/emailauth"
 	"hostlier/internal/model"
 	"hostlier/internal/recovery"
@@ -83,6 +84,7 @@ type Controller struct {
 	deviceNonces           map[string]int64
 	observations           *statusCapture
 	human                  humanSecurity
+	appAccess              *appaccess.Service
 	mu                     sync.Mutex
 	opts                   Options
 	state                  State

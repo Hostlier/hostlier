@@ -77,7 +77,7 @@ func (r *Runtime) caddy(ctx context.Context, s state) error {
 		err := r.nginx(ctx, s)
 		return r.checkIdlePublication(err)
 	}
-	return r.checkIdlePublication(r.publishCaddy(ctx, s, applicationEdgeRoute))
+	return r.checkIdlePublication(r.publishCaddy(ctx, s, r.inviteAccessEdgeRoute))
 }
 
 // publishCaddy atomically updates owned routes using the selected direct or gateway application renderer.

@@ -12,6 +12,18 @@
     { "$ref": "#/$defs/memoryProject" }
   ],
   "$defs": {
+    "access": {
+      "title": "Visitor Access",
+      "description": "Lock every routed endpoint to invited email addresses. Absent means public.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["invite", "public"] },
+        "invites": { "type": "array", "maxItems": 500, "items": { "type": "string", "format": "email" } },
+        "sessionTTL": { "type": "string", "description": "Session lifetime between 5m and 720h; defaults to 168h." }
+      }
+    },
     "identifier": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]{0,62}$",
@@ -267,6 +279,7 @@
         "security": { "type": "object" },
         "dependencies": { "type": "object" },
         "bindings": { "type": "object", "additionalProperties": { "type": "string" } },
+        "access": { "$ref": "#/$defs/access" },
         "workflow": { "type": "object" },
         "fused": { "type": "object" },
         "sidecars": { "type": "object" },
@@ -304,6 +317,7 @@
         "networks": { "type": "object" },
         "dependencies": { "type": "object" },
         "bindings": { "type": "object", "additionalProperties": { "type": "string" } },
+        "access": { "$ref": "#/$defs/access" },
         "workflow": { "type": "object" },
         "fused": { "type": "object" },
         "cron": { "type": "object", "additionalProperties": { "$ref": "#/$defs/serviceCronEntry" } }

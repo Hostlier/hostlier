@@ -64,6 +64,9 @@ func Open(dir string, state any) (*Store, error) {
 	if err := s.initializeWorkflowJournal(); err != nil {
 		return fail(err)
 	}
+	if err := s.initializeAppAccess(); err != nil {
+		return fail(err)
+	}
 
 	return s, nil
 }

@@ -144,7 +144,21 @@ type Project struct {
 	Proxy        *Proxy                `json:"proxy,omitempty" yaml:"proxy,omitempty"`
 	Dependencies map[string]Dependency `json:"dependencies,omitempty" yaml:"dependencies,omitempty"`
 	Bindings     map[string]string     `json:"bindings,omitempty" yaml:"bindings,omitempty"`
+	Access       *AccessPolicy         `json:"access,omitempty" yaml:"access,omitempty"`
 }
+
+// AccessInvite locks every routed endpoint of an application to invited email addresses.
+const AccessInvite = "invite"
+
+// AccessPolicy is an application's visitor access setting; nil means public.
+type AccessPolicy struct {
+	Mode       string   `json:"mode" yaml:"mode"`
+	Invites    []string `json:"invites,omitempty" yaml:"invites,omitempty"`
+	SessionTTL string   `json:"sessionTTL,omitempty" yaml:"sessionTTL,omitempty"`
+}
+
+// InviteOnly reports whether the edge must consult the controller before proxying.
+func InviteOnly(p Project) bool { return p.Access != nil && p.Access.Mode == AccessInvite }
 
 // Route is a normalized public address and route-conflict identity.
 type Route struct {
