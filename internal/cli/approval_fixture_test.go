@@ -39,7 +39,6 @@ type fixtureHuman struct {
 func withFixtureHuman(t *testing.T, c *controller.Controller, handler http.Handler) http.Handler {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	// Stop when fixture setup or the exercised operation fails.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,13 +47,11 @@ func withFixtureHuman(t *testing.T, c *controller.Controller, handler http.Handl
 		Point       []byte
 		Application string
 	}{ssh.KeyAlgoSKECDSA256, "nistp256", elliptic.Marshal(key.Curve, key.X, key.Y), "ssh:hostlier"}))
-	// Stop when fixture setup or the exercised operation fails.
 	if err != nil {
 		t.Fatal(err)
 	}
 	f := &fixtureHuman{key: key, public: public, controller: c, handler: handler}
 	out := fixtureHTTP(c.LocalHandler(), "POST", "/v1/human/enroll", map[string]string{"name": "CLI test human", "publicKey": string(ssh.MarshalAuthorizedKey(public))}, nil)
-	// Select the fixture behavior required to exercise this boundary.
 	if out.Code != 200 {
 		t.Fatal(out.Body.String())
 	}
@@ -65,7 +62,6 @@ func withFixtureHuman(t *testing.T, c *controller.Controller, handler http.Handl
 func fixtureHTTP(handler http.Handler, method, path string, input any, headers http.Header) *httptest.ResponseRecorder {
 	raw, _ := json.Marshal(input)
 	r := httptest.NewRequest(method, path, bytes.NewReader(raw))
-	// Select the fixture behavior required to exercise this boundary.
 	if headers != nil {
 		r.Header = headers.Clone()
 	}
@@ -76,7 +72,6 @@ func fixtureHTTP(handler http.Handler, method, path string, input any, headers h
 
 // ServeHTTP adds independent human decisions only at the test boundary; all controller cryptography still executes.
 func (f *fixtureHuman) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// Select the fixture behavior required to exercise this boundary.
 	if r.Method != "POST" || r.URL.Path != "/v1/approvals" {
 		f.handler.ServeHTTP(w, r)
 		return
@@ -87,11 +82,9 @@ func (f *fixtureHuman) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.handler.ServeHTTP(response, r)
 	var a map[string]any
 	json.Unmarshal(response.Body.Bytes(), &a)
-	// Stop when fixture setup or the exercised operation fails.
 	if response.Code == 200 && a["status"] == "pending" {
 		response = f.decide(a, r.Header)
 	}
-	// Exercise every case independently, including denied inputs.
 	for key, values := range response.Header() {
 		w.Header()[key] = values
 	}
@@ -102,7 +95,6 @@ func (f *fixtureHuman) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // decide emulates a separate human terminal signing precisely the controller-issued challenge.
 func (f *fixtureHuman) decide(a map[string]any, headers http.Header) *httptest.ResponseRecorder {
 	begin := fixtureHTTP(f.controller.Handler(), "POST", "/v1/human/decision/begin", map[string]any{"id": a["id"], "fingerprint": a["fingerprint"], "decision": "approve", "keyFingerprint": ssh.FingerprintSHA256(f.public)}, nil)
-	// Select the fixture behavior required to exercise this boundary.
 	if begin.Code != 200 {
 		return begin
 	}
@@ -126,7 +118,6 @@ func (f *fixtureHuman) sign(message string) string {
 	authenticator = append(authenticator, digest[:]...)
 	signed := sha256.Sum256(authenticator)
 	r, s, err := ecdsa.Sign(rand.Reader, f.key, signed[:])
-	// Stop when fixture setup or the exercised operation fails.
 	if err != nil {
 		panic(err)
 	}
@@ -145,7 +136,6 @@ type approvalSimulation struct {
 
 // respond returns a simulated independently approved receipt and retains exact intent until execution.
 func (s *approvalSimulation) respond(method, path string, body, result any) (bool, call, error) {
-	// Select the fixture behavior required to exercise this boundary.
 	if method == "POST" && path == "/v1/approvals" {
 		request := body.(map[string]any)
 		s.pending = call{request["method"].(string), request["path"].(string), request["body"]}
@@ -153,7 +143,6 @@ func (s *approvalSimulation) respond(method, path string, body, result any) (boo
 		raw, _ := json.Marshal(value)
 		return true, call{}, json.Unmarshal(raw, result)
 	}
-	// Select the fixture behavior required to exercise this boundary.
 	if path == "/v1/approvals/fixture-approval/execute" {
 		return false, s.pending, nil
 	}

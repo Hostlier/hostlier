@@ -131,16 +131,12 @@ func operation(ctx context.Context, m model.ResourceManager, r resourceprotocol.
 	c := model.ResourceContext{Credentials: r.Credentials, OperationID: r.OperationID, Purge: r.Purge, OnEvent: record}
 	// Every operation has an explicit fixed adapter method.
 	switch r.Operation {
-	// Dispatch only this explicitly supported operation.
 	case "plan":
 		v.Plan, err = m.Plan(ctx, r.Spec)
-	// Dispatch only this explicitly supported operation.
 	case "provision":
 		v.Resource, err = m.Provision(ctx, r.Spec, c)
-	// Dispatch only this explicitly supported operation.
 	case "action":
 		err = m.Action(ctx, r.Name, r.Action, c)
-	// Dispatch only this explicitly supported operation.
 	default:
 		return observation(ctx, m, r, c)
 	}
@@ -151,36 +147,28 @@ func operation(ctx context.Context, m model.ResourceManager, r resourceprotocol.
 func observation(ctx context.Context, m model.ResourceManager, r resourceprotocol.Request, c model.ResourceContext) (v resourceprotocol.Response, err error) {
 	// Snapshot capability is implemented by both supported backends.
 	switch r.Operation {
-	// Dispatch only this explicitly supported operation.
 	case "evidence", "fence":
 		return recoveryObservation(ctx, m, r, c)
-	// Handle only this supported recovery operation or retained state.
 	case "status":
 		v.Resource, err = m.Status(ctx, r.Name)
-	// Dispatch only this explicitly supported operation.
 	case "connection":
 		v.Connection, err = m.Connection(ctx, r.Name, r.Credentials)
-	// Dispatch only this explicitly supported operation.
 	case "logs":
 		v.Logs, err = m.Logs(ctx, r.Name)
-	// Dispatch only this explicitly supported operation.
 	case "backup":
 		if r.DataFile != "" {
 			v.DataSize, err = backupToFile(ctx, m, r, c)
 		} else {
 			v.Data, err = m.(backupManager).Backup(ctx, r.Name, c)
 		}
-	// Dispatch only this explicitly supported operation.
 	case "plan-resize", "resize":
 		return allocationObservation(ctx, m, r, c)
-	// Dispatch only this explicitly supported operation.
 	case "restore":
 		if r.DataFile != "" {
 			err = restoreFromFile(ctx, m, r, c)
 		} else {
 			err = m.(backupManager).Restore(ctx, r.Name, r.Data, c)
 		}
-	// Dispatch only this explicitly supported operation.
 	default:
 		err = model.Err("RESOURCE_OPERATION", "Unsupported resource operation")
 	}
@@ -204,7 +192,6 @@ func recoveryObservation(ctx context.Context, m model.ResourceManager, r resourc
 	if !ok {
 		return v, model.Err("RECOVERY_UNSUPPORTED", "Native recovery verification is unavailable")
 	}
-	// Advance only after the required recovery invariant holds.
 	if r.Operation == "evidence" {
 		v.Evidence, err = capability.Evidence(ctx, r.Name, c)
 	} else {
@@ -220,7 +207,6 @@ func allocationObservation(ctx context.Context, m model.ResourceManager, r resou
 	if !ok {
 		return v, model.Err("UNSUPPORTED_OPERATION", "Resource backend does not support allocation maintenance")
 	}
-	// Advance only after the required recovery invariant holds.
 	if r.Operation == "plan-resize" {
 		v.Plan, err = capability.PlanResize(ctx, r.Spec)
 	} else {

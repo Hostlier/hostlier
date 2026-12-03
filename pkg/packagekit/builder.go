@@ -30,9 +30,7 @@ func (c Codec[T]) Decode(data []byte) (T, error) {
 	if d.Decode(&value) != nil || d.Decode(new(any)) != io.EOF {
 		return value, errors.New("invalid typed value")
 	}
-	// Keep private preparation within its bounded validated contract.
 	if c.Validate != nil {
-		// Keep private preparation within its bounded validated contract.
 		if c.Validate(value) != nil {
 			return value, errors.New("invalid typed value")
 		}
@@ -93,11 +91,9 @@ type Definition[C, P, S, O any] struct {
 
 // Define validates the authoring contract before it can serve requests.
 func Define[C, P, S, O any](d Definition[C, P, S, O]) (*Definition[C, P, S, O], error) {
-	// Keep private preparation within its bounded validated contract.
 	if d.Name == "" || d.Config.Schema == nil || d.Outputs.Schema == nil {
 		return nil, errors.New("incomplete package definition")
 	}
-	// Keep private preparation within its bounded validated contract.
 	if d.Outputs.Encode == nil || d.Plan == nil || d.Apply == nil {
 		return nil, errors.New("incomplete package definition")
 	}
@@ -107,7 +103,6 @@ func Define[C, P, S, O any](d Definition[C, P, S, O]) (*Definition[C, P, S, O], 
 	if !validNames(d.SecretAliases) || !validNames(d.Outputs.Names) {
 		return nil, errors.New("invalid contract names")
 	}
-	// Stop before publishing an incomplete or invalid preparation.
 	if _, err := json.Marshal(d.Capability()); err != nil {
 		return nil, errors.New("invalid public schema")
 	}
@@ -126,16 +121,13 @@ func (d *Definition[C, P, S, O]) Handle(ctx context.Context, r workflow.Request)
 		return workflow.Response{}, errors.New("invalid package protocol")
 	}
 	call, err := d.call(r)
-	// Stop before publishing an incomplete or invalid preparation.
 	if err != nil {
 		return workflow.Response{}, err
 	}
-	// Keep private preparation within its bounded validated contract.
 	if r.Action == "plan" {
 		return d.plan(ctx, call)
 	}
 	var envelope preparedEnvelope
-	// Keep private preparation within its bounded validated contract.
 	if json.Unmarshal(r.Prepared, &envelope) != nil || !matchesEnvelopeIdentity(r, envelope) {
 		err := errors.New("prepared identity changed")
 		if r.Action == "apply" {
@@ -144,14 +136,11 @@ func (d *Definition[C, P, S, O]) Handle(ctx context.Context, r workflow.Request)
 		return workflow.Response{}, err
 	}
 	p, err := d.Prepared.Decode(envelope.Payload)
-	// Stop before publishing an incomplete or invalid preparation.
 	if err != nil {
 		return workflow.Response{}, err
 	}
-	// Keep private preparation within its bounded validated contract.
 	if r.Action == "apply" {
 		result, err := d.Apply(ctx, call, p)
-		// Stop before publishing an incomplete or invalid preparation.
 		if err != nil {
 			return workflow.Response{}, err
 		}
@@ -165,30 +154,23 @@ func (d *Definition[C, P, S, O]) Handle(ctx context.Context, r workflow.Request)
 func (d *Definition[C, P, S, O]) call(r workflow.Request) (Call[C, S], error) {
 	c := Call[C, S]{Request: r}
 	raw, err := json.Marshal(r.Step.Config)
-	// Stop before publishing an incomplete or invalid preparation.
 	if err != nil {
 		return c, errors.New("invalid config")
 	}
 	c.Config, err = d.Config.Decode(raw)
-	// Stop before publishing an incomplete or invalid preparation.
 	if err != nil {
 		return c, err
 	}
-	// Check each declared identity against the explicit contract.
 	for alias := range r.Secrets {
-		// Keep private preparation within its bounded validated contract.
 		if !contains(d.SecretAliases, alias) {
 			return c, errors.New("undeclared secret alias")
 		}
 	}
-	// Check each declared identity against the explicit contract.
 	for alias := range r.Step.Secrets {
-		// Keep private preparation within its bounded validated contract.
 		if !contains(d.SecretAliases, alias) {
 			return c, errors.New("undeclared secret alias")
 		}
 	}
-	// Keep private preparation within its bounded validated contract.
 	if len(r.Previous) > 0 {
 		c.Previous, err = d.State.Decode(r.Previous)
 	}
@@ -198,24 +180,19 @@ func (d *Definition[C, P, S, O]) call(r workflow.Request) (Call[C, S], error) {
 // plan serializes validated preparation and bounds the public review.
 func (d *Definition[C, P, S, O]) plan(ctx context.Context, c Call[C, S]) (workflow.Response, error) {
 	p, err := d.Plan(ctx, c)
-	// Stop before publishing an incomplete or invalid preparation.
 	if err != nil {
 		return workflow.Response{}, err
 	}
 	raw, err := json.Marshal(p.Prepared)
-	// Stop before publishing an incomplete or invalid preparation.
 	if err != nil {
 		return workflow.Response{}, errors.New("invalid preparation")
 	}
-	// Stop before publishing an incomplete or invalid preparation.
 	if _, err = d.Prepared.Decode(raw); err != nil {
 		return workflow.Response{}, err
 	}
-	// Keep private preparation within its bounded validated contract.
 	if len(p.Summary) == 0 || len(p.Summary) > 32 {
 		return workflow.Response{}, errors.New("invalid review")
 	}
-	// Keep private preparation within its bounded validated contract.
 	if !safeSummary(p.Summary, c.Request.Secrets) {
 		return workflow.Response{}, errors.New("private review value")
 	}
@@ -225,7 +202,6 @@ func (d *Definition[C, P, S, O]) plan(ctx context.Context, c Call[C, S]) (workfl
 		return workflow.Response{}, errors.New("project deploy hook requires known input values during planning")
 	}
 	envelope, err := json.Marshal(preparedEnvelope{Identity: requestIdentity(c.Request, deferred), InspectIdentity: inspectRequestIdentity(c.Request, deferred), Payload: raw, DeferredInputs: deferred})
-	// Stop before publishing an incomplete or invalid preparation.
 	if err != nil {
 		return workflow.Response{}, err
 	}
@@ -235,34 +211,27 @@ func (d *Definition[C, P, S, O]) plan(ctx context.Context, c Call[C, S]) (workfl
 // result validates typed values and refuses undeclared output publication.
 func (d *Definition[C, P, S, O]) result(r Result[S, O]) (*workflow.Result, error) {
 	state, err := json.Marshal(r.State)
-	// Stop before publishing an incomplete or invalid preparation.
 	if err != nil {
 		return nil, errors.New("invalid state")
 	}
-	// Stop before publishing an incomplete or invalid preparation.
 	if _, err = d.State.Decode(state); err != nil {
 		return nil, err
 	}
 	raw, err := json.Marshal(r.Outputs)
-	// Stop before publishing an incomplete or invalid preparation.
 	if err != nil {
 		return nil, errors.New("invalid outputs")
 	}
-	// Stop before publishing an incomplete or invalid preparation.
 	if _, err = d.Outputs.Decode(raw); err != nil {
 		return nil, err
 	}
 	public, private, err := d.Outputs.Encode(r.Outputs)
-	// Stop before publishing an incomplete or invalid preparation.
 	if err != nil {
 		return nil, errors.New("invalid outputs")
 	}
-	// Stop before publishing an incomplete or invalid preparation.
 	if err := validateBindings(d.Outputs.Names, public, private); err != nil {
 		return nil, err
 	}
 	result := &workflow.Result{State: state, Outputs: public, PrivateOutputs: private, Networks: r.Networks}
-	// Keep private preparation within its bounded validated contract.
 	if !workflow.ValidResult(*result) {
 		return nil, errors.New("invalid result")
 	}
@@ -272,32 +241,25 @@ func (d *Definition[C, P, S, O]) result(r Result[S, O]) (*workflow.Result, error
 // observe dispatches only explicitly declared read-only recovery callbacks.
 func (d *Definition[C, P, S, O]) observe(ctx context.Context, c Call[C, S], p P) (workflow.Response, error) {
 	callback := d.Inspect
-	// Keep private preparation within its bounded validated contract.
 	if c.Request.Action == "reconcile" {
 		callback = d.Reconcile
-		// Keep private preparation within its bounded validated contract.
 	} else if c.Request.Action != "inspect" {
 		return workflow.Response{}, errors.New("unsupported package action")
 	}
-	// Keep private preparation within its bounded validated contract.
 	if callback == nil {
 		return workflow.Response{}, errors.New("unsupported package action")
 	}
 	observed, err := callback(ctx, c, p)
-	// Stop before publishing an incomplete or invalid preparation.
 	if err != nil {
 		return workflow.Response{}, err
 	}
 	inspection := &workflow.Inspection{Status: observed.Status}
-	// Keep private preparation within its bounded validated contract.
 	if observed.Result != nil {
 		inspection.Result, err = d.result(*observed.Result)
-		// Stop before publishing an incomplete or invalid preparation.
 		if err != nil {
 			return workflow.Response{}, err
 		}
 	}
-	// Keep private preparation within its bounded validated contract.
 	if !inspection.Valid() {
 		return workflow.Response{}, errors.New("invalid inspection")
 	}
@@ -306,9 +268,7 @@ func (d *Definition[C, P, S, O]) observe(ctx context.Context, c Call[C, S], p P)
 
 // contains checks an explicit alias or output allowlist.
 func contains(values []string, value string) bool {
-	// Check each declared identity against the explicit contract.
 	for _, v := range values {
-		// Keep private preparation within its bounded validated contract.
 		if v == value {
 			return true
 		}
@@ -383,15 +343,11 @@ func deferredHookInputs(r workflow.Request) []string {
 
 // safeSummary bounds public text and rejects literal resolved secret values.
 func safeSummary(summary []string, secrets map[string]string) bool {
-	// Check each declared identity against the explicit contract.
 	for _, line := range summary {
-		// Keep private preparation within its bounded validated contract.
 		if len(line) > 4096 {
 			return false
 		}
-		// Check each declared identity against the explicit contract.
 		for _, secret := range secrets {
-			// Keep private preparation within its bounded validated contract.
 			if secret != "" && strings.Contains(line, secret) {
 				return false
 			}
@@ -402,20 +358,15 @@ func safeSummary(summary []string, secrets map[string]string) bool {
 
 // validateBindings enforces declared names and prevents ambiguous visibility classes.
 func validateBindings(names []string, public, private map[string]string) error {
-	// Check each declared identity against the explicit contract.
 	for name := range public {
-		// Keep private preparation within its bounded validated contract.
 		if !contains(names, name) {
 			return errors.New("undeclared output")
 		}
-		// Keep private preparation within its bounded validated contract.
 		if _, ok := private[name]; ok {
 			return errors.New("ambiguous output")
 		}
 	}
-	// Check each declared identity against the explicit contract.
 	for name := range private {
-		// Keep private preparation within its bounded validated contract.
 		if !contains(names, name) {
 			return errors.New("undeclared output")
 		}
@@ -425,14 +376,11 @@ func validateBindings(names []string, public, private map[string]string) error {
 
 // validNames bounds contract bindings and rejects duplicate or unsafe aliases.
 func validNames(names []string) bool {
-	// Keep private preparation within its bounded validated contract.
 	if len(names) > 32 {
 		return false
 	}
 	seen := map[string]bool{}
-	// Check each declared identity against the explicit contract.
 	for _, name := range names {
-		// Keep private preparation within its bounded validated contract.
 		if !contractName.MatchString(name) || seen[name] {
 			return false
 		}

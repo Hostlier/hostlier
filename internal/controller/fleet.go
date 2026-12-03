@@ -34,7 +34,6 @@ type hostAuthority struct {
 
 // initializeFleet keeps transport private keys encrypted alongside other controller secrets.
 func (c *Controller) initializeFleet() error {
-	// Apply this check before granting authority or advancing protocol state.
 	if c.state.Hosts == nil {
 		c.state.Hosts = map[string]HostRecord{}
 	}
@@ -43,12 +42,10 @@ func (c *Controller) initializeFleet() error {
 		return nil
 	}
 	identity, err := fleet.Generate()
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil {
 		return err
 	}
 	encrypted, err := c.store.Encrypt(identity.PrivateKey)
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil {
 		return err
 	}
@@ -64,31 +61,25 @@ func (c *Controller) fleetIdentity() (fleet.Identity, error) {
 
 // apiHosts manages approved host enrollment and dispatches explicitly targeted workload requests.
 func (c *Controller) apiHosts(r *http.Request, p []string, actor string) (any, error) {
-	// Apply this check before granting authority or advancing protocol state.
 	if _, inner, ok := model.FleetPath(r.URL.Path); ok {
 		return c.proxyHost(r, p[2], inner, actor)
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if matches(r, p, "GET", 2, "") {
 		hosts, err := collectionMap[HostRecord](r.Context(), c.store, "hosts", store.CollectionQuery{})
 		return map[string]any{"hosts": hosts}, err
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if matches(r, p, "GET", 3, "identity") {
 		pin, err := fleet.Fingerprint(c.state.FleetIdentity.Certificate)
 		return map[string]string{"certificate": c.state.FleetIdentity.Certificate, "fingerprint": pin, "url": c.fleetEndpoint()}, err
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if matches(r, p, "POST", 2, "") {
 		return c.enrollHost(r)
 	}
 	// Host removal revokes the enrolled identity and its dependent grants.
 	if matches(r, p, "DELETE", 3, "") {
-		// Propagate failure rather than continuing with incomplete or unverified state.
 		if err := emptyBody(r); err != nil {
 			return nil, err
 		}
-		// Apply this check before granting authority or advancing protocol state.
 		if _, ok := c.state.Hosts[p[2]]; !ok {
 			return endpointNotFound()
 		}
@@ -102,7 +93,6 @@ func (c *Controller) apiHosts(r *http.Request, p []string, actor string) (any, e
 		}
 		// Evaluate each retained grant without expanding its signed scope.
 		for _, grant := range c.state.Authorizations {
-			// Apply this check before granting authority or advancing protocol state.
 			if grant.Host == p[2] {
 				grant.Revoked = true
 			}
@@ -117,7 +107,6 @@ func (c *Controller) apiHosts(r *http.Request, p []string, actor string) (any, e
 // enrollHost adds an exact identity; replacing a host requires explicit revocation and fresh approval.
 func (c *Controller) enrollHost(r *http.Request) (any, error) {
 	var host HostRecord
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err := decode(r, &host); err != nil {
 		return nil, err
 	}
@@ -146,7 +135,6 @@ func (c *Controller) enrollHost(r *http.Request) (any, error) {
 // proxyHost delegates only workload APIs and checks the retained target identity before execution.
 func (c *Controller) proxyHost(r *http.Request, id, inner, actor string) (any, error) {
 	host, ok := c.state.Hosts[id]
-	// Apply this check before granting authority or advancing protocol state.
 	if !ok || !model.FleetRoute(inner) {
 		return endpointNotFound()
 	}
@@ -161,7 +149,6 @@ func (c *Controller) proxyHost(r *http.Request, id, inner, actor string) (any, e
 		return nil, model.Err("INVALID_REQUEST", "Host request exceeds its bounded limit")
 	}
 	result, err := c.fleetRequest(r.Context(), host, r.Method, fleetForwardPath(r, inner), body, actor, binding)
-	// Propagate failure before performing the next recovery side effect.
 	if err == nil {
 		err = c.trackRemoteBackupPolicy(r, host, inner, result)
 	}
@@ -185,18 +172,15 @@ func (c *Controller) fleetRequest(ctx context.Context, host HostRecord, method, 
 		return nil, err
 	}
 	request, err := http.NewRequestWithContext(ctx, method, "https://fleet.invalid"+path, bytes.NewReader(body))
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil {
 		return nil, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-Hostlier-Actor", strings.TrimPrefix(c.store.Authenticate("fleet-actor|"+actor), "hmac:"))
-	// Apply this check before granting authority or advancing protocol state.
 	if binding != nil {
 		data, _ := json.Marshal(binding.Generation)
 		request.Header.Set("X-Hostlier-Generation", string(data))
 	}
-	// Keep this callback bounded to the current request and its captured state.
 	client := &http.Client{Transport: transport, Timeout: c.opts.LongOperationTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	// Network work must not block central approval, status or other hosts.
 	c.mu.Unlock()
@@ -224,7 +208,6 @@ func (c *Controller) bindHostIntent(request *humanRequest, actor string) error {
 		return model.Err("NOT_FOUND", "Enrolled host not found")
 	}
 	result, err := c.fleetRequest(c.ctx, host, "GET", "/v1/host-state", nil, actor, nil)
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil {
 		return err
 	}
@@ -249,15 +232,12 @@ func (c *Controller) reviewHostIntent(request humanRequest, actor string, review
 		return nil, model.Err("STALE_PLAN", "Host identity changed; request a new review")
 	}
 	review["host"], review["hostGeneration"] = host, request.Target.Generation
-	// Propagate failure before performing the next recovery side effect.
 	if err := c.reviewHostRecovery(request, host, inner, actor, review); err != nil {
 		return nil, err
 	}
 	parts := strings.Split(strings.Trim(inner, "/"), "/")
-	// Apply this check before granting authority or advancing protocol state.
 	if len(parts) == 4 && parts[1] == "plans" && parts[3] == "apply" {
 		result, err := c.fleetRequest(c.ctx, host, "GET", "/v1/plans/"+parts[2], nil, actor, nil)
-		// Propagate failure rather than continuing with incomplete or unverified state.
 		if err != nil {
 			return nil, err
 		}

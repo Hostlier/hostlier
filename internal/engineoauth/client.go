@@ -109,7 +109,6 @@ func Request(ctx context.Context, method, endpoint, bearer, contentType string, 
 	if result == nil {
 		return nil
 	}
-	// Propagate failure before publishing any connection state.
 	if err = json.NewDecoder(io.LimitReader(response.Body, 65536)).Decode(result); err != nil {
 		return errors.New("invalid Engine response")
 	}

@@ -24,16 +24,12 @@ func (c *Controller) serveTelemetry(w http.ResponseWriter, r *http.Request, loca
 	var err error
 	// Keep each telemetry operation on its own authorization and I/O path.
 	switch {
-	// Dispatch only this supported telemetry operation.
 	case r.URL.Path == "/v1/telemetry/collectors" || strings.HasPrefix(r.URL.Path, "/v1/telemetry/collectors/"):
 		r.Body = http.MaxBytesReader(w, r.Body, 131072)
 		result, err = c.telemetryCredentials(r, local)
-	// Dispatch only this supported telemetry operation.
 	case telemetryUploadRoute(r):
 		result, err = c.receiveTelemetry(w, r)
-	// Dispatch only this supported telemetry operation.
 	case r.Method == "GET" && r.URL.Path == "/v1/telemetry/history":
-		// Propagate failure without publishing an incomplete or misleading result.
 		if err = c.statusAuthority(r, local); err == nil {
 			result, err = c.queryTelemetry(r)
 		}
@@ -41,7 +37,6 @@ func (c *Controller) serveTelemetry(w http.ResponseWriter, r *http.Request, loca
 	default:
 		result, err = endpointNotFound()
 	}
-	// Propagate failure without publishing an incomplete or misleading result.
 	if err != nil {
 		eventStreamError(w, err)
 		return true
@@ -53,12 +48,10 @@ func (c *Controller) serveTelemetry(w http.ResponseWriter, r *http.Request, loca
 // receiveTelemetry authenticates before allocation and rejects unsupported OTLP encodings explicitly.
 func (c *Controller) receiveTelemetry(w http.ResponseWriter, r *http.Request) (any, error) {
 	credential, err := c.telemetryAuthority(r)
-	// Propagate failure without publishing an incomplete or misleading result.
 	if err != nil {
 		return nil, err
 	}
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	// Propagate failure without publishing an incomplete or misleading result.
 	if err != nil || media != "application/json" {
 		return nil, model.Err("INVALID_REQUEST", "OTLP HTTP JSON is required")
 	}
@@ -73,11 +66,9 @@ func (c *Controller) receiveTelemetry(w http.ResponseWriter, r *http.Request) (a
 	}
 	defer c.telemetry.release()
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, telemetryPayloadLimit))
-	// Propagate failure without publishing an incomplete or misleading result.
 	if err != nil {
 		return nil, model.Err("INVALID_REQUEST", "Telemetry request exceeds size limit or cannot be read")
 	}
-	// Propagate failure without publishing an incomplete or misleading result.
 	if _, err = c.telemetryAuthority(r); err != nil {
 		return nil, err
 	}

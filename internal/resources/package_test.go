@@ -87,7 +87,6 @@ func TestLivePackagedCLIResourceBackupAndRestore(t *testing.T) {
 	installPackagedResources(t, ctx, dir, binary)
 	socketPath := os.Getenv("HOSTLIER_DOCKER_SOCKET")
 	generic, err := New(Options{StateDir: filepath.Join(dir, "state"), SocketPath: socketPath})
-	// Require the selected resource backend to initialize successfully.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +94,6 @@ func TestLivePackagedCLIResourceBackupAndRestore(t *testing.T) {
 	broker, _ := resourceclient.New(resourceclient.Options{Type: "docker", StateDir: filepath.Join(dir, "state"), SocketPath: socketPath})
 	checkPackagedDigestApproval(t, ctx, dir, broker, manager)
 	server, err := controller.New(controller.Options{StateDir: filepath.Join(dir, "state"), Config: model.ServerConfig{Version: 1, Domains: []string{"example.test"}}, Runtime: resourceTestRuntime{}, ResourceManager: broker})
-	// Require the selected resource backend to initialize successfully.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +157,6 @@ func packagedResourceCredentials(t *testing.T, ctx context.Context, manager *Man
 	// Read the selected fixture container password for later authenticated protocol assertions.
 	return func(name string) model.ResourceCredentials {
 		var current struct{ Config struct{ Env []string } }
-		// Require the owned Docker API request to complete before using its result.
 		if _, err := manager.api(ctx, "GET", "/containers/"+manager.container(name)+"/json", nil, &current); err != nil {
 			t.Fatal(err)
 		}

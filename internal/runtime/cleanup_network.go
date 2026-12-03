@@ -26,7 +26,6 @@ func (r *Runtime) cleanGroupNetwork(ctx context.Context, job failedGroupCleanup,
 	if hasCode(err, "HTTP_404") {
 		return nil
 	}
-	// Leave remaining cleanup work retryable if this operation fails.
 	if err != nil {
 		return err
 	}

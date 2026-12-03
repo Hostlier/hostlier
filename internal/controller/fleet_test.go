@@ -17,7 +17,6 @@ func approveFixtureRequest(t *testing.T, f *humanFixture, a map[string]any) (int
 	ceremony := f.session(t, start)
 	proof := map[string]any{"ceremony": start["ceremony"], "signature": f.signature(t, ceremony.Message, 0x05)}
 	status, result := humanHTTP(t, f.c, false, "POST", "/v1/human/decision/finish", proof, "", "")
-	// Stop when fixture setup or the exercised operation fails.
 	if status != 200 {
 		t.Fatal(status, result)
 	}
@@ -28,17 +27,14 @@ func approveFixtureRequest(t *testing.T, f *humanFixture, a map[string]any) (int
 func enrolledHostFixture(t *testing.T, f *humanFixture, name string) (*Controller, *httptest.Server) {
 	t.Helper()
 	host := newTestController(t, t.TempDir(), &recordingRuntime{}, time.Now)
-	// Keep this callback bounded to the current request and its captured state.
 	t.Cleanup(func() { closeController(t, host) })
 	server := fleetMasterFixture(t, f.c)
 	hostPin, err := host.FleetFingerprint()
-	// Stop when fixture setup or the exercised operation fails.
 	if err != nil {
 		t.Fatal(err)
 	}
 	a := f.propose(t, "POST", "/v1/hosts", map[string]string{"name": name, "url": "https://unreachable.invalid:7464", "fingerprint": hostPin})
 	status, result := approveFixtureRequest(t, f, a)
-	// Stop when fixture setup or the exercised operation fails.
 	if status != 200 {
 		t.Fatal(status, result)
 	}
@@ -60,7 +56,6 @@ func TestFleetApprovalTargetsOneEnrolledHost(t *testing.T) {
 	}
 	a := f.propose(t, "PUT", path, body)
 	status, result := approveFixtureRequest(t, f, a)
-	// Stop when fixture setup or the exercised operation fails.
 	if status != 200 {
 		t.Fatal(status, result)
 	}

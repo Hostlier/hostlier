@@ -15,7 +15,6 @@ var catalogPath = "/etc/hostlier/iac/terraform.json"
 
 // main reports only sanitized adapter errors and reserves stdout for protocol JSON.
 func main() {
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -25,12 +24,10 @@ func main() {
 // run validates the installed immutable bundle catalog before serving a single request.
 func run() error {
 	catalog, err := iac.LoadCatalog(catalogPath)
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return err
 	}
 	handler, err := terraform.New(catalog)
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return err
 	}

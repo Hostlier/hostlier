@@ -9,7 +9,6 @@ import (
 
 // ownedDockerRule recognizes pinned Docker rules whose scope cannot block public web ingress.
 func (g *nftGraph) ownedDockerRule(chain nftChain, rule nftRule) bool {
-	// Require the exact validated scope before accepting this branch.
 	if !g.docker || (chain.Family != "ip" && chain.Family != "ip6") {
 		return false
 	}
@@ -31,7 +30,6 @@ func withoutCounters(expressions []map[string]json.RawMessage) []map[string]json
 	result := []map[string]json.RawMessage{}
 	// Inspect each expression or publication before trusting the scoped rule.
 	for _, expression := range expressions {
-		// Require the exact validated scope before accepting this branch.
 		if _, ok := expression["counter"]; ok && len(expression) == 1 {
 			continue
 		}
@@ -44,7 +42,6 @@ func withoutCounters(expressions []map[string]json.RawMessage) []map[string]json
 func exactExpression(expression map[string]json.RawMessage, expected string) bool {
 	actual, _ := json.Marshal(expression)
 	var a, b any
-	// Require the exact validated scope before accepting this branch.
 	if json.Unmarshal(actual, &a) != nil || json.Unmarshal([]byte(expected), &b) != nil {
 		return false
 	}
@@ -53,7 +50,6 @@ func exactExpression(expression map[string]json.RawMessage, expected string) boo
 
 // dockerNATEntry accepts only the local-destination lookup followed by the exact Docker jump.
 func dockerNATEntry(expressions []map[string]json.RawMessage) bool {
-	// Require the exact validated scope before accepting this branch.
 	if len(expressions) != 2 || !exactExpression(expressions[1], `{"jump":{"target":"DOCKER"}}`) {
 		return false
 	}
@@ -67,7 +63,6 @@ func dockerMatch(expression map[string]json.RawMessage, left, operator string) (
 		Left  json.RawMessage
 		Right any
 	}
-	// Require the exact validated scope before accepting this branch.
 	if len(expression) != 1 || json.Unmarshal(expression["match"], &match) != nil || match.Op != operator {
 		return nil, false
 	}
@@ -86,7 +81,6 @@ func dockerMatch(expression map[string]json.RawMessage, left, operator string) (
 
 // dockerScope validates IPv4 private destinations and exact generated bridge names.
 func dockerScope(expressions []map[string]json.RawMessage) (string, string, bool) {
-	// Require the exact validated scope before accepting this branch.
 	if len(expressions) < 2 {
 		return "", "", false
 	}
@@ -112,7 +106,6 @@ func dockerPort(expression map[string]json.RawMessage) bool {
 // dockerNATPublication accepts loopback-only high-port publication with a Docker DNAT target.
 func dockerNATPublication(expressions []map[string]json.RawMessage) bool {
 	address, bridge, ok := dockerScope(expressions)
-	// Require the exact validated scope before accepting this branch.
 	if !ok || address != "127.0.0.1" || bridge == "lo" || len(expressions) != 4 || !dockerPort(expressions[2]) {
 		return false
 	}
@@ -128,7 +121,6 @@ func hasSingleExpression(expression map[string]json.RawMessage, key string) bool
 // dockerRawPublication cross-checks each anti-spoof rule with its visible publication scope.
 func (g *nftGraph) dockerRawPublication(expressions []map[string]json.RawMessage) bool {
 	address, bridge, ok := dockerScope(expressions)
-	// Require the exact validated scope before accepting this branch.
 	if !ok || !exactExpression(expressions[len(expressions)-1], `{"drop":null}`) {
 		return false
 	}
@@ -143,7 +135,6 @@ func (g *nftGraph) dockerRawPublication(expressions []map[string]json.RawMessage
 	// Require a separate published endpoint with the same address and interface.
 	for _, rule := range g.rules[nftKey("ip", "filter", "DOCKER")] {
 		candidate := withoutCounters(rule.Expr)
-		// Require the exact validated scope before accepting this branch.
 		if dockerFilterPublication(candidate, expressions) {
 			return true
 		}
@@ -156,7 +147,6 @@ func (g *nftGraph) dockerLoopbackPublication(expressions []map[string]json.RawMe
 	// Inspect each expression or publication before trusting the scoped rule.
 	for _, rule := range g.rules[nftKey("ip", "nat", "DOCKER")] {
 		candidate := withoutCounters(rule.Expr)
-		// Require the exact validated scope before accepting this branch.
 		if dockerNATPublication(candidate) && reflect.DeepEqual(candidate[0], expressions[0]) && reflect.DeepEqual(candidate[2], expressions[2]) {
 			return true
 		}
@@ -166,7 +156,6 @@ func (g *nftGraph) dockerLoopbackPublication(expressions []map[string]json.RawMe
 
 // dockerFilterPublication requires matching destination, ingress, egress and a TCP accept.
 func dockerFilterPublication(candidate, raw []map[string]json.RawMessage) bool {
-	// Require the exact validated scope before accepting this branch.
 	if len(candidate) != 5 || !reflect.DeepEqual(candidate[0], raw[0]) || !reflect.DeepEqual(candidate[1], raw[1]) {
 		return false
 	}

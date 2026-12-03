@@ -13,12 +13,10 @@ func (m *Manager) Backup(ctx context.Context, name string, operation model.Resou
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	item, err := m.find(name)
-	// Require an existing resource record before operating on engine state.
 	if err != nil {
 		return nil, err
 	}
 	c := operation.Credentials
-	// Validate engine credentials before issuing authenticated commands.
 	if err = validateCredentials(item.Type, c); err != nil {
 		return nil, err
 	}
@@ -39,11 +37,9 @@ func (m *Manager) restartAfterMaintenance(name string, spec model.ResourceSpec, 
 	ctx, cancel := context.WithTimeout(context.Background(), m.options.HealthTimeout)
 	defer cancel()
 	current, err := m.inspect(ctx, name)
-	// Require a verified owned container before changing or reporting its state.
 	if err != nil {
 		return err
 	}
-	// Require the owned Docker API request to complete before using its result.
 	if _, err = m.api(ctx, "POST", "/containers/"+current.ID+"/start", nil, nil); err != nil {
 		return err
 	}
@@ -64,17 +60,14 @@ func (m *Manager) Restore(ctx context.Context, name string, data []byte, operati
 		return model.Err("BACKUP_LIMIT", "Backup must contain data and be no larger than 64 MiB")
 	}
 	item, err := m.find(name)
-	// Require an existing resource record before operating on engine state.
 	if err != nil {
 		return err
 	}
 	c := operation.Credentials
-	// Validate engine credentials before issuing authenticated commands.
 	if err = validateCredentials(item.Type, c); err != nil {
 		return err
 	}
 	current, err := m.inspect(ctx, name)
-	// Require a verified owned container before changing or reporting its state.
 	if err != nil {
 		return err
 	}
@@ -88,12 +81,9 @@ func (m *Manager) Restore(ctx context.Context, name string, data []byte, operati
 
 // backupEngine exports the selected engine using its native format.
 func (m *Manager) backupEngine(ctx context.Context, item record, c model.ResourceCredentials) (data []byte, err error) {
-	// Select the native behavior for the requested engine or lifecycle operation.
 	switch item.Type {
-	// Use PostgreSQL native commands and its authenticated database configuration.
 	case "postgres":
 		data, err = m.execute(ctx, item.Name, []string{"pg_dump", "-h", "127.0.0.1", "-U", c.Username, "-d", c.Database, "--format=custom", "--no-owner", "--no-acl"}, authEnv(item.Type, c))
-	// Use Redis native commands and its authenticated persistence configuration.
 	case "redis":
 		file := "/tmp/hostlier-backup.rdb"
 		// Read snapshot bytes only after Redis finishes generating its native RDB dump.
@@ -101,16 +91,13 @@ func (m *Manager) backupEngine(ctx context.Context, item record, c model.Resourc
 			data, err = m.execute(ctx, item.Name, []string{"cat", file}, nil)
 		}
 		m.execute(ctx, item.Name, []string{"rm", "-f", file}, nil)
-	// Use Neo4j native commands and its authenticated database configuration.
 	case "neo4j":
 		current, inspectErr := m.inspect(ctx, item.Name)
-		// Require a verified owned container before changing or reporting its state.
 		if inspectErr != nil {
 			return nil, inspectErr
 		}
 		// Preserve the engine running state across offline maintenance.
 		if current.State.Running {
-			// Require the owned Docker API request to complete before using its result.
 			if _, err = m.api(ctx, "POST", "/containers/"+current.ID+"/stop?t=30", nil, nil); err != nil {
 				return nil, err
 			}

@@ -47,7 +47,6 @@ func checkDockerResize(t *testing.T, kind string) {
 		t.Fatal(err)
 	}
 	prior, err := m.find(spec.Name)
-	// Require successful resource observation before advancing maintenance.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,14 +79,12 @@ func checkDockerResizedData(t *testing.T, ctx context.Context, m *Manager, next 
 		t.Fatalf("data after resize: %v %s", err, data)
 	}
 	current, err := m.inspect(ctx, next.Name)
-	// Require successful resource observation before advancing maintenance.
 	if err != nil {
 		t.Fatal(err)
 	}
 	expected := dockerAllocation(next)
 	// Compare native observed enforcement fields rather than desired state alone.
 	for _, key := range []string{"NanoCpus", "Memory"} {
-		// Require successful resource observation before advancing maintenance.
 		if current.HostConfig[key] != float64(expected[key].(int64)) {
 			t.Fatalf("%s observed %v expected %v", key, current.HostConfig[key], expected[key])
 		}

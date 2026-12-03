@@ -26,7 +26,6 @@ func (c Client) call(ctx context.Context, method, path, token string, body any, 
 		bodyReader = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, "https://api.aiven.io/v1"+path, bodyReader)
-	// Stop before producing state when the provider operation fails.
 	if err != nil {
 		return 0, errors.New("invalid provider request")
 	}
@@ -42,15 +41,12 @@ func (c Client) call(ctx context.Context, method, path, token string, body any, 
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(response.Body, 4*1024*1024+1))
-	// Stop before producing state when the provider operation fails.
 	if err != nil || len(data) > 4*1024*1024 {
 		return response.StatusCode, errors.New("invalid provider response")
 	}
-	// Validate provider state before advancing the workflow.
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return response.StatusCode, errors.New("provider request rejected")
 	}
-	// Validate provider state before advancing the workflow.
 	if out != nil && json.Unmarshal(data, out) != nil {
 		return response.StatusCode, errors.New("invalid provider response")
 	}

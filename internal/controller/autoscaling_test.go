@@ -20,18 +20,15 @@ func TestAutoscalingRetainedPolicyIntersection(t *testing.T) {
 		t.Fatal("delegation escaped retained maximum")
 	}
 	spec.Workflow = &workflow.Spec{ProductPolicy: &workflow.ProductPolicy{MaxReplicas: 4}}
-	// Require the rejected or faulted operation to fail instead of silently granting authority.
 	if err := c.validateProductPolicy(spec); err == nil {
 		t.Fatal("replacement workflow broadened retained delegation")
 	}
 	spec.Autoscaling.MaxReplicas = 2
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if err := c.validateProductPolicy(spec); err != nil {
 		t.Fatal(err)
 	}
 	// A newly reviewed tighter policy also participates in the intersection.
 	spec.Workflow.ProductPolicy.MaxReplicas = 1
-	// Require the rejected or faulted operation to fail instead of silently granting authority.
 	if err := c.validateProductPolicy(spec); err == nil {
 		t.Fatal("new tighter maximum ignored")
 	}
@@ -46,7 +43,6 @@ func TestManualScaleAndRollbackRevokeAutoscaling(t *testing.T) {
 	zero := 0
 	spec.Replicas = &zero
 	manual, err := validatePlanProject(deploymentPlanRequest{Spec: spec, Action: "scale"})
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if err != nil || manual.Autoscaling != nil || model.DesiredReplicas(manual) != 0 {
 		t.Fatal("manual zero renewed delegation", err)
 	}
@@ -55,7 +51,6 @@ func TestManualScaleAndRollbackRevokeAutoscaling(t *testing.T) {
 	spec.Replicas = nil
 	c.state.Applications[spec.Name] = &Application{Spec: spec, Revisions: []Revision{{ID: "old", Spec: spec}}}
 	restored, _, err := c.rollbackSpecification(spec, "old")
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if err != nil || restored.Autoscaling != nil {
 		t.Fatal("rollback renewed autonomous authority", err)
 	}

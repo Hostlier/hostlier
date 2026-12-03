@@ -57,7 +57,6 @@ func (c *Controller) telemetryStore() (*telemetry.Store, error) {
 			return nil, model.Err("TELEMETRY_UNAVAILABLE", "Telemetry state directory is unavailable")
 		}
 		store, err := telemetry.Open(filepath.Join(root, "observations", "history"))
-		// Propagate failure without publishing an incomplete or misleading result.
 		if err != nil {
 			return nil, model.Err("TELEMETRY_UNAVAILABLE", "Telemetry history is unavailable")
 		}
@@ -81,7 +80,6 @@ func (c *Controller) closeTelemetry() {
 // ingestTelemetry returns standard OTLP partial-success counts and never alters deployment observations.
 func (c *Controller) ingestTelemetry(r *http.Request, credential TelemetryCollector, signal string, body []byte) (any, error) {
 	store, err := c.telemetryStore()
-	// Propagate failure without publishing an incomplete or misleading result.
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +87,6 @@ func (c *Controller) ingestTelemetry(r *http.Request, credential TelemetryCollec
 	defer cancel()
 	resolve := c.telemetryResolver(ctx)
 	result, err := store.Ingest(ctx, signal, body, telemetry.Scope{Collector: credential.ID, Runtime: credential.Runtime}, resolve)
-	// Propagate failure without publishing an incomplete or misleading result.
 	if err != nil {
 		// Permanent parse errors must not trigger exporter retries.
 		if errors.Is(err, telemetry.ErrInvalid) {
@@ -132,7 +129,6 @@ func (c *Controller) telemetryResolver(ctx context.Context) telemetry.Resolver {
 			return identity, nil
 		}
 		identity, err := c.resolveTelemetry(ctx, resource)
-		// Propagate failure without publishing an incomplete or misleading result.
 		if err == nil {
 			cache[key] = identity
 		}
@@ -153,7 +149,6 @@ func (c *Controller) resolveTelemetry(ctx context.Context, resource telemetry.Re
 		return telemetry.Identity{}, errors.New("runtime cannot verify telemetry")
 	}
 	identity, err := runtime.ResolveTelemetry(ctx, map[string]string(resource))
-	// Propagate failure without publishing an incomplete or misleading result.
 	if err != nil {
 		return telemetry.Identity{}, err
 	}
@@ -176,7 +171,6 @@ func (c *Controller) queryTelemetry(r *http.Request) (any, error) {
 	}
 
 	store, err := c.telemetryStore()
-	// Propagate failure without publishing an incomplete or misleading result.
 	if err != nil {
 		return nil, err
 	}
@@ -187,7 +181,6 @@ func (c *Controller) queryTelemetry(r *http.Request) (any, error) {
 	if errors.Is(err, telemetry.ErrInvalid) {
 		return nil, model.Err("INVALID_REQUEST", "Invalid telemetry query")
 	}
-	// Propagate failure without publishing an incomplete or misleading result.
 	if err != nil {
 		return nil, model.Err("TELEMETRY_UNAVAILABLE", "Telemetry history is unavailable")
 	}

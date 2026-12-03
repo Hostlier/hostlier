@@ -25,31 +25,25 @@ func (s *session) telemetryCommand() error {
 	if s.sub == "render" {
 		return s.renderTelemetry()
 	}
-	// Propagate failure without publishing an incomplete or misleading result.
 	if err := s.connectRemote(); err != nil {
 		return err
 	}
 	// Keep each telemetry operation on its own authorization and I/O path.
 	switch s.sub {
-	// Dispatch only this supported telemetry operation.
 	case "token":
 		var result any
-		// Propagate failure without publishing an incomplete or misleading result.
 		if err := s.request("POST", "/v1/telemetry/collectors", map[string]any{"name": s.flags["name"]}, &result); err != nil {
 			return err
 		}
 		return s.print(result)
-	// Dispatch only this supported telemetry operation.
 	case "collectors":
 		return s.getPrint("/v1/telemetry/collectors")
-	// Dispatch only this supported telemetry operation.
 	case "revoke":
 		// Revocation requires one explicit collector identity.
 		if s.target == "" {
 			return model.Err("ARGUMENTS", telemetryHelp)
 		}
 		var result any
-		// Propagate failure without publishing an incomplete or misleading result.
 		if err := s.request("POST", "/v1/telemetry/collectors/"+url.PathEscape(s.target)+"/revoke", map[string]any{}, &result); err != nil {
 			return err
 		}
@@ -68,7 +62,6 @@ func (s *session) renderTelemetry() error {
 		return model.Err("ARGUMENTS", telemetryHelp)
 	}
 	bundle, err := collector.Render(collector.Options{Runtime: s.flags["runtime"], Endpoint: s.flags["url"], Image: s.flags["image"]})
-	// Propagate failure without publishing an incomplete or misleading result.
 	if err != nil {
 		return err
 	}
@@ -77,14 +70,12 @@ func (s *session) renderTelemetry() error {
 	if !filepath.IsAbs(directory) {
 		directory = filepath.Join(s.cwd, directory)
 	}
-	// Propagate failure without publishing an incomplete or misleading result.
 	if err = os.Mkdir(directory, 0700); err != nil {
 		return err
 	}
 	files := map[string]string{"collector.yaml": bundle.Config, "deployment.yaml": bundle.Deployment}
 	// Write each reviewed artifact with owner-only file permissions.
 	for name, body := range files {
-		// Propagate failure without publishing an incomplete or misleading result.
 		if err = os.WriteFile(filepath.Join(directory, name), []byte(body), 0600); err != nil {
 			return err
 		}

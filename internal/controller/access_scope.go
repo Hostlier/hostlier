@@ -12,15 +12,12 @@ var scopeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
 
 // liveApprovalKey unifies passkey, optional hardware-key and explicit local administrator authority.
 func (c *Controller) liveApprovalKey(id string) bool {
-	// Proceed only for this explicitly validated protocol state.
 	if id == "administrator:"+c.state.HumanRealm {
 		return true
 	}
-	// Proceed only for this explicitly validated protocol state.
 	if c.state.Human == nil {
 		return false
 	}
-	// Proceed only for this explicitly validated protocol state.
 	if key, ok := c.state.Human.Passkeys[id]; ok {
 		return !key.Revoked
 	}
@@ -53,7 +50,6 @@ func (c *Controller) validateGrantExecution(a *HumanApproval) error {
 
 // checkScopedRoute prevents a deploy credential from reading other apps or reaching owner administration.
 func (c *Controller) checkScopedRoute(r *http.Request, device *Client) error {
-	// Proceed only for this explicitly validated protocol state.
 	if device.DeploymentGrant == "" {
 		return nil
 	}
@@ -62,7 +58,6 @@ func (c *Controller) checkScopedRoute(r *http.Request, device *Client) error {
 	if !c.authorizationLive(grant) {
 		return model.Err("UNAUTHORIZED", "CLI credential expired or revoked")
 	}
-	// Proceed only for this explicitly validated protocol state.
 	if grant.Scope == "all" || grant.Scope == "deploy" && c.scopedRouteAllowed(r, grant) || c.actionRouteAllowed(r, device.ID) || c.sandboxRouteAllowed(r, device.ID) {
 		return nil
 	}
@@ -85,13 +80,10 @@ func (c *Controller) sandboxRouteAllowed(r *http.Request, device string) bool {
 func (c *Controller) scopedRouteAllowed(r *http.Request, g *Authorization) bool {
 	// The collection routes are the only admitted writes before exact-plan approval.
 	switch r.Method + " " + r.URL.Path {
-	// Handle only this explicitly admitted route.
 	case "GET /v1/authorizations/self", "GET /v1/packages/platform":
 		return true
-	// Handle only this explicitly admitted route.
 	case "POST /v1/plans":
 		return c.scopedPlanInput(r, g)
-	// Handle only this explicitly admitted route.
 	case "POST /v1/approvals":
 		return true
 	}
@@ -102,16 +94,12 @@ func (c *Controller) scopedRouteAllowed(r *http.Request, g *Authorization) bool 
 	}
 	// Reads and execution must belong to the bound actor or exact named app.
 	switch p[1] {
-	// Handle only this explicitly admitted route.
 	case "approvals":
 		return c.scopedApprovalRoute(r, p, g)
-	// Handle only this explicitly admitted route.
 	case "apps":
 		return c.swarmAppReadRoute(r, p, g, false)
-	// Handle only this explicitly admitted route.
 	case "operations":
 		return c.scopedOperationRoute(r, p, g)
-	// Handle only this explicitly admitted route.
 	case "plans":
 		return c.scopedPlanRead(r, p, g)
 	}
@@ -201,14 +189,12 @@ func scopedProjectOptions(p model.Project, allowed []string, allowVolumes, allow
 	}
 	// Every environment-secret reference must be named in the owner's explicit grant.
 	for _, name := range p.Secrets {
-		// Proceed only for this explicitly validated protocol state.
 		if !containsName(allowed, name) {
 			return false
 		}
 	}
 	// Sidecars inherit the same limits rather than creating a second authority boundary.
 	for _, member := range p.Sidecars {
-		// Proceed only for this explicitly validated protocol state.
 		if !scopedProjectOptions(member, allowed, allowVolumes, allowCron, allowFused, allowWorkflows) {
 			return false
 		}

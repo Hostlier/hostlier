@@ -41,7 +41,6 @@ func runControllerUpdate(ctx context.Context, args []string, errOut io.Writer) e
 	}
 	maintenance := newServerMaintenance(*stateDir, "")
 	dir, err := maintenance.stagePath(*id)
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return err
 	}
@@ -60,7 +59,6 @@ func runControllerUpdate(ctx context.Context, args []string, errOut io.Writer) e
 // executeControllerUpdate consumes one queued job and always attempts API recovery on failure.
 func executeControllerUpdate(ctx context.Context, stateDir, dir string, deps updateRunnerDependencies) error {
 	record, err := readControllerUpdate(dir)
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return err
 	}
@@ -74,7 +72,6 @@ func executeControllerUpdate(ctx context.Context, stateDir, dir string, deps upd
 	}
 	record.Job.Status = "running"
 	record.Job.Step = "stopping-controller"
-	// Flush the private receipt before crossing the next execution or response boundary.
 	if err := saveControllerUpdate(dir, record); err != nil {
 		return err
 	}
@@ -105,12 +102,10 @@ func performControllerUpdate(ctx context.Context, stateDir, dir string, record *
 		return model.Err("STALE_PLAN", "Controller state changed before the update started; preview again")
 	}
 	record.Job.Step = "installing-verified-release"
-	// Flush the private receipt before crossing the next execution or response boundary.
 	if err := saveControllerUpdate(dir, *record); err != nil {
 		return err
 	}
 	log, err := os.OpenFile(filepath.Join(dir, "installer.log"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return err
 	}
@@ -122,7 +117,6 @@ func performControllerUpdate(ctx context.Context, stateDir, dir string, record *
 func finishControllerUpdate(dir string, record controllerUpdateRecord, err error) error {
 	record.Job.Status = "succeeded"
 	record.Job.Step = "completed"
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		record.Job.Status = "failed"
 		record.Job.Step = "inspect-retained-installation"
@@ -132,7 +126,6 @@ func finishControllerUpdate(dir string, record controllerUpdateRecord, err error
 			record.Job.Error = typed
 		}
 	}
-	// Flush the private receipt before crossing the next execution or response boundary.
 	if saveErr := saveControllerUpdate(dir, record); saveErr != nil {
 		return saveErr
 	}

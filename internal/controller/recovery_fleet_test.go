@@ -11,7 +11,6 @@ func enrollRecoveryHost(t *testing.T, f *humanFixture, host *Controller) {
 	t.Helper()
 	server := fleetMasterFixture(t, f.c)
 	hostPin, err := host.FleetFingerprint()
-	// Stop the fixture on an unexpected operation result.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,12 +27,10 @@ func TestRecoveryFleetSchedulingKeepsRevocationCentral(t *testing.T) {
 	body := map[string]any{"name": "daily", "resource": "db", "destination": "offsite", "destinationFingerprint": destination.Fingerprint(), "everySeconds": 3600, "retain": 2}
 	proposed := central.propose(t, "POST", "/v1/hosts/data/proxy/backup-policies", body)
 	review, _ := json.Marshal(proposed)
-	// Fail the fixture if the recovery invariant is violated.
 	if !bytes.Contains(review, []byte("remote-storage.example")) {
 		t.Fatal("review omitted host-authoritative destination")
 	}
 	status, result := approveFixtureRequest(t, central, proposed)
-	// Fail the fixture if the recovery invariant is violated.
 	if status != 200 {
 		t.Fatal(status, result)
 	}
@@ -46,7 +43,6 @@ func TestRecoveryFleetSchedulingKeepsRevocationCentral(t *testing.T) {
 	assertRecoveryCount(t, host.c, 1)
 	host.c.mu.Lock()
 	id := ""
-	// Exercise each native recovery case independently.
 	for key := range host.c.state.RecoveryJobs {
 		id = key
 	}
@@ -66,7 +62,6 @@ func assertRecoveryCount(t *testing.T, c *Controller, want int) {
 	t.Helper()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	// Fail the fixture if the recovery invariant is violated.
 	if len(c.state.RecoveryJobs) != want {
 		t.Fatalf("accepted jobs=%d want=%d", len(c.state.RecoveryJobs), want)
 	}
@@ -78,7 +73,6 @@ func revokeRemoteSchedule(t *testing.T, c *Controller) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	schedule, ok := c.state.RemoteBackupSchedules["data/daily"]
-	// Fail the fixture if the recovery invariant is violated.
 	if !ok || schedule.KeyFingerprint == "" {
 		t.Fatal("missing central hardware-key provenance")
 	}

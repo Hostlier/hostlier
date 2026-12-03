@@ -15,10 +15,8 @@ import (
 func (s *session) backup() error {
 	// Select the explicit recovery operation or native engine behavior.
 	switch s.sub {
-	// Handle only this supported recovery operation or retained state.
 	case "destinations":
 		return s.getPrint("/v1/backup-destinations")
-	// Handle only this supported recovery operation or retained state.
 	case "list", "":
 		if app := s.flags["app"]; app != "" {
 			return s.getPrint("/v1/apps/" + url.PathEscape(app) + "/backups")
@@ -48,29 +46,23 @@ func (s *session) backup() error {
 		return s.backupVolumeExport()
 	case "volume-restore":
 		return s.backupVolumeRestore()
-	// Handle only this supported recovery operation or retained state.
 	case "objects":
 		return s.getPrint("/v1/backup-destinations/" + url.PathEscape(s.target) + "/objects")
 	case "controller-objects":
 		return s.getPrint("/v1/backup-destinations/" + url.PathEscape(s.target) + "/controller-objects")
 	case "volume-objects":
 		return s.getPrint("/v1/backup-destinations/" + url.PathEscape(s.target) + "/volume-objects")
-	// Handle only this supported recovery operation or retained state.
 	case "job":
 		return s.recoveryJob(s.target)
-	// Handle only this supported recovery operation or retained state.
 	case "run", "disable":
 		return s.recoveryMutation("/v1/backup-policies/"+url.PathEscape(s.target)+"/"+s.sub, map[string]any{})
-	// Handle only this supported recovery operation or retained state.
 	case "import":
 		body, err := s.destinationIntent()
-		// Return command or controller errors before presenting recovery as successful.
 		if err != nil {
 			return err
 		}
 		body["objectKey"] = s.target
 		return s.recoveryMutation("/v1/backup-imports", body)
-	// Handle only this supported recovery operation or retained state.
 	case "policy":
 		return s.backupPolicy()
 	}
@@ -179,13 +171,10 @@ func (s *session) destinationIntent() (map[string]any, error) {
 	var result struct {
 		Destinations []struct{ ID, Fingerprint string }
 	}
-	// Return command or controller errors before presenting recovery as successful.
 	if err := s.request("GET", "/v1/backup-destinations", nil, &result); err != nil {
 		return nil, err
 	}
-	// Inspect each retained item before advancing recovery state.
 	for _, destination := range result.Destinations {
-		// Advance only after the required recovery invariant holds.
 		if destination.ID == s.flags["destination"] {
 			return map[string]any{"destination": destination.ID, "destinationFingerprint": destination.Fingerprint}, nil
 		}
@@ -196,17 +185,14 @@ func (s *session) destinationIntent() (map[string]any, error) {
 // backupPolicy prepares recurring snapshot and restore-test authority with explicit retention.
 func (s *session) backupPolicy() error {
 	every, err := time.ParseDuration(s.flags["every"])
-	// Return command or controller errors before presenting recovery as successful.
 	if err != nil {
 		return model.Err("ARGUMENTS", "Use --every 24h with an interval of at least one hour")
 	}
 	retain, err := strconv.Atoi(s.flags["retain"])
-	// Return command or controller errors before presenting recovery as successful.
 	if err != nil {
 		return model.Err("ARGUMENTS", "Use --retain COUNT")
 	}
 	body, err := s.destinationIntent()
-	// Return command or controller errors before presenting recovery as successful.
 	if err != nil {
 		return err
 	}
@@ -224,21 +210,17 @@ func (s *session) backupPolicy() error {
 
 // resourceUpgrade creates a new named database and never performs an implicit image replacement.
 func (s *session) resourceUpgrade() error {
-	// Advance only after the required recovery invariant holds.
 	if s.sub == "upgrade-status" {
 		return s.recoveryJob(s.target)
 	}
-	// Advance only after the required recovery invariant holds.
 	if s.sub == "cutover" || s.sub == "abort-upgrade" {
 		action := "cutover"
-		// Advance only after the required recovery invariant holds.
 		if s.sub == "abort-upgrade" {
 			action = "abort"
 		}
 		return s.recoveryMutation("/v1/recovery-jobs/"+url.PathEscape(s.target)+"/"+action, map[string]any{})
 	}
 	body, err := s.destinationIntent()
-	// Return command or controller errors before presenting recovery as successful.
 	if err != nil {
 		return err
 	}
@@ -251,11 +233,9 @@ func (s *session) resourceUpgrade() error {
 // recoveryMutation uses the existing hardware-approval protocol and prints durable job identity immediately.
 func (s *session) recoveryMutation(path string, body any) error {
 	var result map[string]any
-	// Return command or controller errors before presenting recovery as successful.
 	if err := s.request("POST", path, body, &result); err != nil {
 		return err
 	}
-	// Advance only after the required recovery invariant holds.
 	if id, ok := result["id"].(string); ok && result["kind"] != nil && s.flags["watch"] != "" {
 		return s.recoveryJob(id)
 	}

@@ -177,7 +177,6 @@ func (c *Controller) apiControllerMaintenance(r *http.Request, p []string, actor
 		return nil, err
 	}
 	job, err := c.opts.Maintenance.StartUpdate(r.Context(), actor, c.state.Generation, request)
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +239,6 @@ func (c *Controller) controllerMaintenanceAvailable(sameID string) error {
 	ctx, cancel := context.WithTimeout(c.ctx, 3*time.Second)
 	defer cancel()
 	job, err := c.opts.Maintenance.UpdateStatus(ctx, "local", id)
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return model.Err("CONTROLLER_BUSY", "Cannot verify the retained controller update; inspect it before proceeding")
 	}
@@ -290,7 +288,6 @@ func (c *Controller) controllerUpdateReview(request humanRequest, actor string, 
 		return nil, model.Err("INVALID_REQUEST", "Invalid controller update request")
 	}
 	plan, err := c.opts.Maintenance.ReviewUpdate(c.ctx, actor, c.state.Generation, input)
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return nil, err
 	}
@@ -317,7 +314,6 @@ func (c *Controller) serveUnserializedRead(w http.ResponseWriter, r *http.Reques
 	if c.serveActivity(w, r, local) {
 		return true
 	}
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if c.serveTelemetry(w, r, local) {
 		return true
 	}

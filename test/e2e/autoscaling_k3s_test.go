@@ -16,7 +16,6 @@ import (
 
 // TestNativeHPACPU proves real metrics-server CPU scaling and stable certificate-valid HTTPS.
 func TestNativeHPACPU(t *testing.T) {
-	// Require the independently observed ownership or capacity condition before accepting this lifecycle step.
 	if os.Getenv("HOSTLIER_AUTOSCALING_E2E") != "1" {
 		t.Skip("set HOSTLIER_AUTOSCALING_E2E=1 in the disposable k3s VM")
 	}
@@ -30,7 +29,6 @@ func TestNativeHPACPU(t *testing.T) {
 	spec.Resources = &model.Limits{CPU: "0.1", Memory: "64Mi"}
 	spec.Autoscaling = &model.Autoscaling{MinReplicas: 1, MaxReplicas: 3, CPUTargetPercent: 65}
 	deployed, err := fixture.runtime.Deploy(ctx, spec, model.DeployContext{OperationID: "native-cpu-hpa"})
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +49,6 @@ func TestNativeHPACPU(t *testing.T) {
 	if err = fixture.runtime.Action(ctx, spec.Name, "stop", model.ActionContext{}); err != nil {
 		t.Fatal(err)
 	}
-	// Require the independently observed ownership or capacity condition before accepting this lifecycle step.
 	if raw := kubeFault(t, "get", "hpa", "-n", namespace, "-o", "jsonpath={.items[*].metadata.name}"); raw != "" {
 		t.Fatal("manual stop retained HPA", raw)
 	}
@@ -59,7 +56,6 @@ func TestNativeHPACPU(t *testing.T) {
 	monitor := fixture.runtime.(interface {
 		ReconcileHealth(context.Context) (map[string]string, error)
 	})
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if _, err = monitor.ReconcileHealth(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +77,6 @@ func waitHPACount(t *testing.T, ctx context.Context, fixture k3sFaultFixture, ve
 			Spec   struct{ Replicas int }
 			Status struct{ ReadyReplicas int }
 		}
-		// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 		if err := json.Unmarshal([]byte(raw), &object); err != nil {
 			t.Fatal(err)
 		}
@@ -96,7 +91,6 @@ func waitHPACount(t *testing.T, ctx context.Context, fixture k3sFaultFixture, ve
 		}
 		t.Logf("%s desired=%d ready=%d target=%d", time.Now().UTC().Format(time.RFC3339), object.Spec.Replicas, object.Status.ReadyReplicas, target)
 		reached := hpaCountReached(object.Spec.Replicas, object.Status.ReadyReplicas, target, atLeast)
-		// Require the independently observed ownership or capacity condition before accepting this lifecycle step.
 		if reached {
 			return
 		}
@@ -126,16 +120,13 @@ func TestNativeHPARevisionHandoff(t *testing.T) {
 	monitor := f.runtime.(interface {
 		ReconcileHealth(context.Context) (map[string]string, error)
 	})
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if _, err = monitor.ReconcileHealth(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	// Require the independently observed ownership or capacity condition before accepting this lifecycle step.
 	if count := kubeFault(t, "get", "hpa", "-n", f.namespace, "-o", "jsonpath={.items[*].spec.scaleTargetRef.name}"); count != first.RuntimeID {
 		t.Fatal("reconciliation revoked valid target", count)
 	}
 	second := deployHPAFixture(t, f, spec, "handoff-second")
-	// Require the independently observed ownership or capacity condition before accepting this lifecycle step.
 	if target := kubeFault(t, "get", "hpa", "-n", f.namespace, "-o", "jsonpath={.items[*].spec.scaleTargetRef.name}"); target != second.RuntimeID {
 		t.Fatal("HPA did not transfer", target)
 	}
@@ -145,7 +136,6 @@ func TestNativeHPARevisionHandoff(t *testing.T) {
 	}
 	// An explicit foreign replica writer revokes delegation without fighting its chosen capacity.
 	kubeFault(t, "patch", "deploy", second.RuntimeID, "-n", f.namespace, "--type=merge", "--field-manager=hostlier-e2e-external", "-p", `{"spec":{"replicas":2}}`)
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if _, err = monitor.ReconcileHealth(f.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +150,6 @@ func TestNativeHPARevisionHandoff(t *testing.T) {
 	spec.Replicas = &zero
 	stopped := deployHPAFixture(t, f, spec, "handoff-zero")
 	restarted := restartHPAFixture(t, f.options)
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if _, err = restarted.(interface {
 		ReconcileHealth(context.Context) (map[string]string, error)
 	}).ReconcileHealth(f.ctx); err != nil {
@@ -170,7 +159,6 @@ func TestNativeHPARevisionHandoff(t *testing.T) {
 	if count := kubeFault(t, "get", "deploy", stopped.RuntimeID, "-n", f.namespace, "-o", "jsonpath={.spec.replicas}"); count != "0" {
 		t.Fatal("zero woke after runtime restart", count)
 	}
-	// Require the rejected or faulted operation to fail instead of silently granting authority.
 	if err = restarted.Action(f.ctx, spec.Name, "start", model.ActionContext{}); err == nil {
 		t.Fatal("lifecycle start bypassed zero approval")
 	}
@@ -196,11 +184,9 @@ func TestNativeHPAActiveReconcile(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Minute)
 	// Reconcile during the native scale rather than observing only its completed result.
 	for time.Now().Before(deadline) {
-		// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 		if _, err = monitor.ReconcileHealth(f.ctx); err != nil {
 			t.Fatal(err)
 		}
-		// Require the independently observed ownership or capacity condition before accepting this lifecycle step.
 		if hpa := kubeFault(t, "get", "hpa", "-n", f.namespace, "-o", "jsonpath={.items[*].metadata.name}"); hpa != "autoscaler" {
 			t.Fatal("native replica writer was falsely revoked")
 		}
@@ -215,11 +201,9 @@ func TestNativeHPAActiveReconcile(t *testing.T) {
 			if _, err = monitor.ReconcileHealth(f.ctx); err != nil {
 				t.Fatal(err)
 			}
-			// Require the independently observed ownership or capacity condition before accepting this lifecycle step.
 			if hpa := kubeFault(t, "get", "hpa", "-n", f.namespace, "-o", "jsonpath={.items[*].metadata.name}"); hpa != "autoscaler" {
 				t.Fatal("native scale ownership paused")
 			}
-			// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 			if err = f.runtime.Action(f.ctx, spec.Name, "stop", model.ActionContext{}); err != nil {
 				t.Fatal(err)
 			}
@@ -246,7 +230,6 @@ func TestNativeHPACapacityKeepsServing(t *testing.T) {
 	reservation := map[string]any{"apiVersion": "v1", "kind": "Pod", "metadata": map[string]any{"name": "cpu-reservation", "namespace": f.namespace}, "spec": map[string]any{"containers": []any{map[string]any{"name": "reserve", "image": spec.Image, "resources": map[string]any{"requests": map[string]string{"cpu": "0.9", "memory": "16Mi"}, "limits": map[string]string{"cpu": "0.9", "memory": "32Mi"}}}}}}
 	raw, _ := json.Marshal(reservation)
 	path := t.TempDir() + "/reservation.json"
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if err = os.WriteFile(path, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -264,14 +247,12 @@ func TestNativeHPACapacityKeepsServing(t *testing.T) {
 		if code != 200 {
 			t.Fatal("capacity exhaustion withdrew healthy HTTPS", code)
 		}
-		// Require the independently observed ownership or capacity condition before accepting this lifecycle step.
 		if strings.Contains(pods, `"reason": "Unschedulable"`) {
 			pending = true
 			break
 		}
 		time.Sleep(3 * time.Second)
 	}
-	// Require the independently observed ownership or capacity condition before accepting this lifecycle step.
 	if !pending {
 		t.Fatal("extra native HPA replica did not become unschedulable")
 	}
@@ -279,14 +260,12 @@ func TestNativeHPACapacityKeepsServing(t *testing.T) {
 	if count := kubeFault(t, "get", "deploy", deployed.RuntimeID, "-n", f.namespace, "-o", "jsonpath={.spec.replicas}"); count != "2" {
 		t.Fatal("pending capacity escaped bound", count)
 	}
-	// Require the independently observed ownership or capacity condition before accepting this lifecycle step.
 	if nodes := kubeFault(t, "get", "nodes", "-o", "jsonpath={.items[*].metadata.name}"); nodes != "lima-hostlier-k3s" {
 		t.Fatal("node inventory changed", nodes)
 	}
 	// Releasing only the test reservation permits the existing pending pod to converge normally.
 	kubeFault(t, "delete", "pod/cpu-reservation", "-n", f.namespace, "--wait=true")
 	waitHPACount(t, f.ctx, f, deployed.RuntimeID, 2, true)
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if err = f.runtime.Action(f.ctx, spec.Name, "stop", model.ActionContext{}); err != nil {
 		t.Fatal(err)
 	}

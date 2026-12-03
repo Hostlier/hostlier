@@ -28,11 +28,9 @@ type Store struct {
 // Open creates or recovers sensitive telemetry history, separate from controller state.
 func Open(dir string) (*Store, error) {
 	dir, err := filepath.Abs(dir)
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if err != nil {
 		return nil, err
 	}
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if err = privateDirectory(dir); err != nil {
 		return nil, err
 	}
@@ -42,17 +40,14 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if err != nil {
 		return nil, err
 	}
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		lock.Close()
 		return nil, err
 	}
 	s := &Store{lock: lock, now: time.Now, maxRecords: MaxHistoryRecords, maxBytes: MaxHistoryBytes}
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if err = s.openDB(dir); err != nil {
 		s.Close()
 		return nil, err
@@ -63,32 +58,25 @@ func Open(dir string) (*Store, error) {
 // privateDirectory refuses redirected paths and restricts telemetry to its owner.
 func privateDirectory(dir string) error {
 	current := string(filepath.Separator)
-	// Validate each bounded entry before carrying it into the next stage.
 	for _, part := range strings.Split(strings.TrimPrefix(dir, current), string(filepath.Separator)) {
 		current = filepath.Join(current, part)
-		// Stop on failed validation or I/O before exposing a successful observation.
 		if current == "/var" || current == "/tmp" {
 			resolved, err := filepath.EvalSymlinks(current)
-			// Stop on failed validation or I/O before exposing a successful observation.
 			if err != nil {
 				return err
 			}
 			current = resolved
 		}
 		info, err := os.Lstat(current)
-		// Stop on failed validation or I/O before exposing a successful observation.
 		if os.IsNotExist(err) {
-			// Skip absent values without inventing observations.
 			if err = os.Mkdir(current, 0700); err != nil {
 				return err
 			}
 			continue
 		}
-		// Stop on failed validation or I/O before exposing a successful observation.
 		if err != nil {
 			return err
 		}
-		// Stop on failed validation or I/O before exposing a successful observation.
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return errors.New("telemetry path must contain only directories")
 		}
@@ -99,7 +87,6 @@ func privateDirectory(dir string) error {
 // openDB verifies database sidecars before enabling bounded SQLite storage.
 func (s *Store) openDB(dir string) error {
 	path := filepath.Join(dir, "history.sqlite")
-	// Validate each bounded entry before carrying it into the next stage.
 	for _, suffix := range []string{"", "-journal", "-wal", "-shm"} {
 		// Existing database files must belong exclusively to this process owner.
 		if err := privateFile(path + suffix); err != nil {
@@ -107,18 +94,15 @@ func (s *Store) openDB(dir string) error {
 		}
 	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if err != nil {
 		return err
 	}
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if err = file.Chmod(0600); err != nil {
 		file.Close()
 		return err
 	}
 	file.Close()
 	s.db, err = sql.Open("sqlite", path)
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if err != nil {
 		return err
 	}
@@ -136,20 +120,16 @@ func (s *Store) openDB(dir string) error {
 func (s *Store) append(ctx context.Context, records []Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if s.db == nil {
 		return errors.New("telemetry store closed")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	// Validate each bounded entry before carrying it into the next stage.
 	for _, r := range records {
 		payload, err := json.Marshal(r)
-		// Stop on failed validation or I/O before exposing a successful observation.
 		if err != nil {
 			return err
 		}
@@ -158,12 +138,10 @@ func (s *Store) append(ctx context.Context, records []Record) error {
 			return invalid("record storage size")
 		}
 		_, err = tx.ExecContext(ctx, "INSERT INTO records(signal,application,revision,component,received,observed,payload) VALUES(?,?,?,?,?,?,?)", r.Signal, r.Identity.Application, r.Identity.Revision, r.Identity.Component, r.ReceivedAt.UnixNano(), r.ObservedAt.UnixNano(), payload)
-		// Stop on failed validation or I/O before exposing a successful observation.
 		if err != nil {
 			return err
 		}
 	}
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if err = s.trim(ctx, tx); err != nil {
 		return err
 	}
@@ -172,26 +150,21 @@ func (s *Store) append(ctx context.Context, records []Record) error {
 
 // trim enforces age, row and logical-byte quotas without touching deployment state.
 func (s *Store) trim(ctx context.Context, tx *sql.Tx) error {
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if _, err := tx.ExecContext(ctx, "DELETE FROM records WHERE received < ?", s.now().Add(-Retention).UnixNano()); err != nil {
 		return err
 	}
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if _, err := tx.ExecContext(ctx, "DELETE FROM records WHERE id NOT IN (SELECT id FROM records ORDER BY id DESC LIMIT ?)", s.maxRecords); err != nil {
 		return err
 	}
 	var bytes int
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(length(payload)),0) FROM records").Scan(&bytes); err != nil {
 		return err
 	}
 	// Evict oldest batches until retained payload bytes fit the quota.
 	for bytes > s.maxBytes {
-		// Stop on failed validation or I/O before exposing a successful observation.
 		if _, err := tx.ExecContext(ctx, "DELETE FROM records WHERE id IN (SELECT id FROM records ORDER BY id LIMIT 64)"); err != nil {
 			return err
 		}
-		// Stop on failed validation or I/O before exposing a successful observation.
 		if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(length(payload)),0) FROM records").Scan(&bytes); err != nil {
 			return err
 		}
@@ -201,29 +174,24 @@ func (s *Store) trim(ctx context.Context, tx *sql.Tx) error {
 
 // Query returns bounded sensitive history without writing or changing telemetry authority.
 func (s *Store) Query(ctx context.Context, q Query) (Page, error) {
-	// Apply the bounded special case before continuing record processing.
 	if q.Limit == 0 {
 		q.Limit = 100
 	}
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if err := validQuery(q); err != nil {
 		return Page{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if s.db == nil {
 		return Page{}, errors.New("telemetry store closed")
 	}
 	clauses := []string{"received >= ?"}
 	args := []any{s.now().Add(-Retention).UnixNano()}
-	// Validate each bounded entry before carrying it into the next stage.
 	for column, value := range map[string]string{"signal": q.Signal, "application": q.Application, "revision": q.Revision, "component": q.Component} {
 		// Reject query identity before accepting untrusted telemetry.
 		if len(value) > 256 {
 			return Page{}, invalid("query identity")
 		}
-		// Apply the bounded special case before continuing record processing.
 		if value != "" {
 			clauses = append(clauses, column+" = ?")
 			args = append(args, value)
@@ -265,7 +233,6 @@ func (s *Store) Query(ctx context.Context, q Query) (Page, error) {
 	}
 	args = append(args, q.Limit+1)
 	rows, err := s.db.QueryContext(ctx, "SELECT id,payload FROM records WHERE "+strings.Join(clauses, " AND ")+" ORDER BY observed DESC,id DESC LIMIT ?", args...)
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if err != nil {
 		return Page{}, err
 	}
@@ -286,7 +253,6 @@ func readPage(rows *sql.Rows, limit int) (Page, error) {
 	for rows.Next() {
 		var id int64
 		var payload []byte
-		// Stop on failed validation or I/O before exposing a successful observation.
 		if err := rows.Scan(&id, &payload); err != nil {
 			return Page{}, err
 		}
@@ -301,7 +267,6 @@ func readPage(rows *sql.Rows, limit int) (Page, error) {
 			break
 		}
 		var r Record
-		// Stop on failed validation or I/O before exposing a successful observation.
 		if err := json.Unmarshal(payload, &r); err != nil {
 			return Page{}, fmt.Errorf("corrupt telemetry record")
 		}
@@ -317,17 +282,14 @@ func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var err error
-	// Apply the bounded special case before continuing record processing.
 	if s.db != nil {
 		err = s.db.Close()
 		s.db = nil
 	}
-	// Apply the bounded special case before continuing record processing.
 	if s.lock != nil {
 		_ = syscall.Flock(int(s.lock.Fd()), syscall.LOCK_UN)
 		e := s.lock.Close()
 		s.lock = nil
-		// Apply the bounded special case before continuing record processing.
 		if err == nil {
 			err = e
 		}

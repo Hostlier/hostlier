@@ -13,7 +13,6 @@ func TestProductPolicySurvivesRestartAndOmission(t *testing.T) {
 	spec := project()
 	spec.Resources = &model.Limits{CPU: "1", Memory: "128Mi"}
 	c.state.Applications[spec.Name] = &Application{Spec: spec, ProductPolicy: &workflow.ProductPolicy{MaxReplicas: 1, MaxCPU: 1, MaxMemoryBytes: 134217728}}
-	// Assert the approved product contract through the real controller boundary.
 	if err := c.store.Save(c.state); err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +23,6 @@ func TestProductPolicySurvivesRestartAndOmission(t *testing.T) {
 	zero := 0
 	spec.Replicas = &zero
 	status, denied := call(t, c, true, "POST", "/v1/plans", map[string]any{"spec": spec}, "")
-	// Assert the approved product contract through the real controller boundary.
 	if status == 200 || code(denied) != "PRODUCT_POLICY" {
 		t.Fatal(status, denied)
 	}
@@ -42,12 +40,10 @@ func TestProductPolicySurvivesRestartAndOmission(t *testing.T) {
 	}
 	spec.SleepAfter = ""
 	spec.Resources.CPU = "2"
-	// Assert the approved product contract through the real controller boundary.
 	if err := c.validateProductPolicy(spec); err == nil {
 		t.Fatal("CPU policy bypassed after restart")
 	}
 	spec.Resources.CPU = "1"
-	// Assert the approved product contract through the real controller boundary.
 	if err := c.validateProductPolicy(spec); err != nil {
 		t.Fatal(err)
 	}

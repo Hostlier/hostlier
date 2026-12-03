@@ -27,7 +27,6 @@ func (m *memoryObjects) Put(_ context.Context, key string, data []byte) error {
 	if m.failPut {
 		return errors.New("upload unavailable")
 	}
-	// Fail the fixture if the recovery invariant is violated.
 	if m.data[key] != nil {
 		return errors.New("immutable object exists")
 	}
@@ -40,7 +39,6 @@ func (m *memoryObjects) Get(_ context.Context, key string) ([]byte, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	data := append([]byte{}, m.data[key]...)
-	// Fail the fixture if the recovery invariant is violated.
 	if len(data) == 0 {
 		return nil, errors.New("missing")
 	}
@@ -65,7 +63,6 @@ func (m *memoryObjects) List(context.Context) ([]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	keys := []string{}
-	// Exercise each native recovery case independently.
 	for key := range m.data {
 		keys = append(keys, key)
 	}
@@ -87,11 +84,9 @@ func (m *recoveryRuntime) Name() string { return "docker" }
 
 // Plan implements the isolated recovery test fixture contract.
 func (m *recoveryRuntime) Plan(_ context.Context, s model.ResourceSpec) (model.ResourcePlan, error) {
-	// Fail the fixture if the recovery invariant is violated.
 	if s.Name == "" {
 		return model.ResourcePlan{}, errors.New("missing name")
 	}
-	// Fail the fixture if the recovery invariant is violated.
 	if s.Image == "" {
 		s.Image = "source-pinned"
 	}
@@ -114,7 +109,6 @@ func (m *recoveryRuntime) Action(_ context.Context, name, action string, c model
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r := m.records[name]
-	// Fail the fixture if the recovery invariant is violated.
 	if action == "delete" {
 		delete(m.records, name)
 		delete(m.data, name)
@@ -122,7 +116,6 @@ func (m *recoveryRuntime) Action(_ context.Context, name, action string, c model
 		return nil
 	}
 	r.Status = "running"
-	// Fail the fixture if the recovery invariant is violated.
 	if action == "stop" {
 		r.Status = "stopped"
 	}
@@ -135,7 +128,6 @@ func (m *recoveryRuntime) Status(_ context.Context, name string) (model.Resource
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r, ok := m.records[name]
-	// Fail the fixture if the recovery invariant is violated.
 	if !ok {
 		return r, errors.New("missing resource")
 	}
@@ -161,7 +153,6 @@ func (m *recoveryRuntime) Backup(_ context.Context, name string, c model.Resourc
 func (m *recoveryRuntime) Restore(_ context.Context, name string, data []byte, c model.ResourceContext) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	// Fail the fixture if the recovery invariant is violated.
 	if m.restoreFails {
 		return errors.New("restore failed")
 	}
@@ -174,7 +165,6 @@ func (m *recoveryRuntime) Evidence(_ context.Context, name string, c model.Resou
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	version := "16.1"
-	// Fail the fixture if the recovery invariant is violated.
 	if model.ApprovedDatabaseImage("postgres", m.specs[name].Image) {
 		version = "17.1"
 	}
@@ -196,14 +186,11 @@ func recoveryFixture(t *testing.T) (*humanFixture, *recoveryRuntime, *memoryObje
 	objects := &memoryObjects{data: map[string][]byte{}}
 	destination := &recovery.Destination{ID: "offsite", Endpoint: "https://s3.example", Region: "fixture", Bucket: "backups", Prefix: "database", Key: bytes.Repeat([]byte{7}, 32), Objects: objects}
 	c, err := New(Options{StateDir: t.TempDir(), Config: model.ServerConfig{Version: 1, Domains: []string{"example.com"}}, Runtime: &recordingRuntime{}, Hostname: "controller.example.com", ResourceManager: manager, RecoveryDestinations: map[string]*recovery.Destination{"offsite": destination}})
-	// Stop the fixture on an unexpected operation result.
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Keep the callback bound to this fixture and its cleanup lifetime.
 	t.Cleanup(func() { closeController(t, c) })
 	spec := model.ResourceSpec{Name: "db", Type: "postgres", Image: "source-pinned", Storage: "1Gi"}
-	// Stop the fixture on an unexpected operation result.
 	if _, _, err = c.provisionResource(context.Background(), spec, "fixture", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +203,6 @@ func recoveryApproved(t *testing.T, f *humanFixture, path string, body any) map[
 	t.Helper()
 	a := f.propose(t, "POST", path, body)
 	status, result := approveFixtureRequest(t, f, a)
-	// Fail the fixture if the recovery invariant is violated.
 	if status != 200 {
 		t.Fatal(status, result)
 	}
@@ -227,14 +213,11 @@ func recoveryApproved(t *testing.T, f *humanFixture, path string, body any) map[
 func waitRecovery(t *testing.T, c *Controller, id string, want string) *RecoveryJob {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
-	// Exercise each native recovery case independently.
 	for time.Now().Before(deadline) {
 		c.mu.Lock()
 		copy := *c.state.RecoveryJobs[id]
 		c.mu.Unlock()
-		// Fail the fixture if the recovery invariant is violated.
 		if copy.Status != "queued" && copy.Status != "running" {
-			// Fail the fixture if the recovery invariant is violated.
 			if copy.Status != want {
 				t.Fatalf("job=%+v want=%s", copy, want)
 			}
@@ -257,12 +240,10 @@ func TestRecoveryBackupImportRetentionAndUploadFailure(t *testing.T) {
 	objects.mu.Lock()
 	count, deletes := len(objects.data), objects.deletes
 	objects.mu.Unlock()
-	// Fail the fixture if the recovery invariant is violated.
 	if count != 1 || deletes != 1 {
 		t.Fatal("retention", count, deletes)
 	}
 	imported := recoveryApproved(t, f, "/v1/backup-imports", map[string]any{"destination": "offsite", "destinationFingerprint": d.Fingerprint(), "objectKey": job.ObjectKey})
-	// Fail the fixture if the recovery invariant is violated.
 	if imported["type"] != "postgres" {
 		t.Fatal(imported)
 	}
@@ -273,7 +254,6 @@ func TestRecoveryBackupImportRetentionAndUploadFailure(t *testing.T) {
 	waitRecovery(t, f.c, failed["id"].(string), "failed")
 	objects.mu.Lock()
 	defer objects.mu.Unlock()
-	// Fail the fixture if the recovery invariant is violated.
 	if objects.deletes != 1 || len(objects.data) != 1 {
 		t.Fatal("failed upload deleted a recovery point")
 	}
@@ -286,14 +266,12 @@ func TestRecoveryUpgradeRequiresSeparateCutoverAndLeavesSourceStopped(t *testing
 	id := accepted["id"].(string)
 	waitRecovery(t, f.c, id, "awaiting-cutover")
 	status, _ := humanHTTP(t, f.c, false, "POST", "/v1/recovery-jobs/"+id+"/cutover", map[string]any{}, f.token, "")
-	// Fail the fixture if the recovery invariant is violated.
 	if status != 403 {
 		t.Fatal("bearer cutover accepted")
 	}
 	manager.mu.Lock()
 	fenced := manager.fences["db"] && manager.fences["next"]
 	manager.mu.Unlock()
-	// Fail the fixture if the recovery invariant is violated.
 	if !fenced {
 		t.Fatal("writers not fenced")
 	}
@@ -301,7 +279,6 @@ func TestRecoveryUpgradeRequiresSeparateCutoverAndLeavesSourceStopped(t *testing
 	waitRecovery(t, f.c, id, "succeeded")
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
-	// Fail the fixture if the recovery invariant is violated.
 	if manager.records["db"].Status != "stopped" || manager.fences["next"] {
 		t.Fatal("unsafe cutover")
 	}
@@ -317,7 +294,6 @@ func TestRecoveryFailureRequiresAbortBeforeSourceReopens(t *testing.T) {
 	f.c.mu.Lock()
 	reserved := f.c.resourceBusy("db")
 	f.c.mu.Unlock()
-	// Fail the fixture if the recovery invariant is violated.
 	if !reserved {
 		t.Fatal("failure released source")
 	}
@@ -325,7 +301,6 @@ func TestRecoveryFailureRequiresAbortBeforeSourceReopens(t *testing.T) {
 	waitRecovery(t, f.c, id, "aborted")
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
-	// Fail the fixture if the recovery invariant is violated.
 	if _, exists := manager.records["next"]; exists || manager.records["db"].Status != "running" || manager.fences["db"] {
 		t.Fatal("abort did not restore single writer")
 	}
@@ -345,13 +320,11 @@ func TestRecoveryRestartAndRevokedScheduleFailClosed(t *testing.T) {
 	f.c.scheduleBackups()
 	f.c.mu.Lock()
 	defer f.c.mu.Unlock()
-	// Fail the fixture if the recovery invariant is violated.
 	if len(f.c.state.RecoveryJobs) != 0 {
 		t.Fatal("revoked authority scheduled")
 	}
 	f.c.state.RecoveryJobs["interrupted"] = &RecoveryJob{ID: "interrupted", Status: "running", Source: "db"}
 	f.c.initializeRecovery()
-	// Stop the fixture on an unexpected operation result.
 	if f.c.state.RecoveryJobs["interrupted"].Status != "uncertain" || !f.c.resourceBusy("db") {
 		t.Fatal("interrupted work resumed")
 	}
@@ -373,7 +346,6 @@ func TestRecoveryCorruptReadbackNeverRetainsOrDeletes(t *testing.T) {
 	f.c.mu.Unlock()
 	objects.mu.Lock()
 	defer objects.mu.Unlock()
-	// Fail the fixture if the recovery invariant is violated.
 	if points != 1 || objects.deletes != 0 {
 		t.Fatal("corrupt readback became verified or deleted surviving data")
 	}
@@ -382,11 +354,9 @@ func TestRecoveryCorruptReadbackNeverRetainsOrDeletes(t *testing.T) {
 // TestRecoveryCutoverUncertaintyNeverPermitsAbort protects target writes after an interrupted network reconnection.
 func TestRecoveryCutoverUncertaintyNeverPermitsAbort(t *testing.T) {
 	job := &RecoveryJob{Kind: "upgrade", Status: "uncertain", CutoverStarted: true}
-	// Stop the fixture on an unexpected operation result.
 	if err := validateFinalization(job, "abort"); err == nil {
 		t.Fatal("unsafe rollback after possible target writes")
 	}
-	// Stop the fixture on an unexpected operation result.
 	if err := validateFinalization(job, "cutover"); err != nil {
 		t.Fatal("cannot reconcile uncertain cutover", err)
 	}

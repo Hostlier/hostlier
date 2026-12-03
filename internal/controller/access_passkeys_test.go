@@ -36,7 +36,6 @@ func browserJSON(t *testing.T, c *Controller, path string, body any, ceremony st
 	w := httptest.NewRecorder()
 	c.Handler().ServeHTTP(w, r)
 	var result map[string]any
-	// Fail the test when the expected security invariant is violated.
 	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
 		t.Fatal(err, w.Body.String())
 	}
@@ -74,7 +73,6 @@ func registerBrowserFixture(t *testing.T) *browserFixture {
 	u, _ := url.Parse(bootstrap["url"].(string))
 	token := strings.TrimPrefix(u.Fragment, "enroll=")
 	status, start := browserJSON(t, c, "/v1/access/passkey/register/begin", map[string]string{"token": token}, "")
-	// Fail the test when the expected security invariant is violated.
 	if status != 200 {
 		t.Fatal(status, start)
 	}
@@ -89,7 +87,6 @@ func registerBrowserFixture(t *testing.T) *browserFixture {
 	attestation, _ := cbor.Marshal(map[string]any{"fmt": "none", "attStmt": map[string]any{}, "authData": auth})
 	body := map[string]any{"id": base64.RawURLEncoding.EncodeToString(f.id), "rawId": base64.RawURLEncoding.EncodeToString(f.id), "type": "public-key", "response": map[string]any{"clientDataJSON": base64.RawURLEncoding.EncodeToString(f.clientData(session, "webauthn.create", "https://"+c.state.Hostname)), "attestationObject": base64.RawURLEncoding.EncodeToString(attestation)}}
 	status, result := browserJSON(t, c, "/v1/access/passkey/register/finish", body, ceremony)
-	// Fail the test when the expected security invariant is violated.
 	if status != 200 {
 		t.Fatal(status, result)
 	}
@@ -105,7 +102,6 @@ func (f *browserFixture) assertion(t *testing.T, ceremony string, flags byte, or
 	hash := sha256.Sum256(data)
 	signed := sha256.Sum256(append(auth, hash[:]...))
 	signature, err := ecdsa.SignASN1(rand.Reader, f.key, signed[:])
-	// Fail the test when the expected security invariant is violated.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,12 +114,10 @@ func (f *browserFixture) browserDecisionFixture(t *testing.T) string {
 	t.Helper()
 	token := testCredentials(f.c, "agent")["token"].(string)
 	status, a := humanHTTP(t, f.c, false, "POST", "/v1/approvals", map[string]any{"method": "POST", "path": "/v1/pairing/tokens", "body": map[string]string{"name": "future"}}, token, "")
-	// Fail the test when the expected security invariant is violated.
 	if status != 200 {
 		t.Fatal(status, a)
 	}
 	status, start := browserJSON(t, f.c, "/v1/access/passkey/decision/begin", map[string]any{"id": a["id"], "fingerprint": a["fingerprint"], "decision": "approve"}, "")
-	// Fail the test when the expected security invariant is violated.
 	if status != 200 {
 		t.Fatal(status, start)
 	}
@@ -136,16 +130,13 @@ func TestBrowserPasskeyApproval(t *testing.T) {
 	id := f.browserDecisionFixture(t)
 	proof := f.assertion(t, id, 5, "https://"+f.c.state.Hostname)
 	status, result := browserJSON(t, f.c, "/v1/access/passkey/decision/finish", proof, id)
-	// Fail the test when the expected security invariant is violated.
 	if status != 200 || result["status"] != "approved" {
 		t.Fatal(status, result)
 	}
 	status, _ = browserJSON(t, f.c, "/v1/access/passkey/decision/finish", proof, id)
-	// Fail the test when the expected security invariant is violated.
 	if status == 200 {
 		t.Fatal("passkey replay accepted")
 	}
-	// Fail the test when the expected security invariant is violated.
 	if len(f.c.state.Human.Keys) != 0 {
 		t.Fatal("unexpected hardware enrollment")
 	}
@@ -153,7 +144,6 @@ func TestBrowserPasskeyApproval(t *testing.T) {
 
 // TestBrowserPasskeyRejectsUnverifiedOriginAndRevocation checks fail-closed proof boundaries.
 func TestBrowserPasskeyRejectsUnverifiedOriginAndRevocation(t *testing.T) {
-	// Exercise this protocol boundary independently.
 	for _, mode := range []string{"no-uv", "wrong-origin", "revoked", "stale", "wrong-challenge", "wrong-rp"} {
 		// Keep simulated transport and user input confined to the test.
 		t.Run(mode, func(t *testing.T) {
@@ -161,26 +151,21 @@ func TestBrowserPasskeyRejectsUnverifiedOriginAndRevocation(t *testing.T) {
 			id := f.browserDecisionFixture(t)
 			flags := byte(5)
 			origin := "https://" + f.c.state.Hostname
-			// Fail the test when the expected security invariant is violated.
 			if mode == "no-uv" {
 				flags = 1
 			}
-			// Fail the test when the expected security invariant is violated.
 			if mode == "wrong-origin" {
 				origin = "https://evil.example"
 			}
-			// Fail the test when the expected security invariant is violated.
 			if mode == "wrong-challenge" {
 				v := f.c.access.Ceremonies[id]
 				v.Session.Challenge = "wrong"
 				f.c.access.Ceremonies[id] = v
 			}
-			// Fail the test when the expected security invariant is violated.
 			if mode == "wrong-rp" {
 				f.rpID = "evil.example"
 			}
 			proof := f.assertion(t, id, flags, origin)
-			// Fail the test when the expected security invariant is violated.
 			if mode == "wrong-challenge" {
 				v := f.c.access.Ceremonies[id]
 				v.Session.Challenge = "expected"
@@ -188,7 +173,6 @@ func TestBrowserPasskeyRejectsUnverifiedOriginAndRevocation(t *testing.T) {
 			}
 			mutateBrowserAuthority(f, mode)
 			status, result := browserJSON(t, f.c, "/v1/access/passkey/decision/finish", proof, id)
-			// Fail the test when the expected security invariant is violated.
 			if status == 200 {
 				t.Fatal("invalid assertion accepted", result)
 			}
@@ -203,7 +187,6 @@ func mutateBrowserAuthority(f *browserFixture, mode string) {
 	defer f.c.mu.Unlock()
 	// Revocation must invalidate all assertions for the affected credential.
 	if mode == "revoked" {
-		// Exercise this protocol boundary independently.
 		for key, p := range f.c.state.Human.Passkeys {
 			p.Revoked = true
 			f.c.state.Human.Passkeys[key] = p

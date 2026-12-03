@@ -171,14 +171,12 @@ func (c *Controller) executeRestore(ctx context.Context, op *Operation, onEvent 
 		return err
 	}
 	operation := model.ResourceContext{Credentials: credentials, OperationID: op.ID, OnEvent: onEvent, PackageDigest: op.ResourceSpec.PackageDigest}
-	// Propagate failure before performing the next recovery side effect.
 	if err = c.restoreResourceFromFile(ctx, op.Name, spoolPath, size, operation); err != nil {
 		return err
 	}
 	c.mu.Lock()
 	backup := c.state.Backups[op.RestoreBackupID]
 	c.mu.Unlock()
-	// Advance only after the required recovery invariant holds.
 	if backup.Evidence != nil {
 		verifier, ok := c.opts.ResourceManager.(model.DatabaseRecoveryManager)
 		// Reject this request: Native restore verification unavailable.
@@ -186,7 +184,6 @@ func (c *Controller) executeRestore(ctx context.Context, op *Operation, onEvent 
 			return model.Err("RECOVERY_VERIFY", "Native restore verification unavailable")
 		}
 		observed, err := verifier.Evidence(ctx, op.Name, operation)
-		// Propagate failure before performing the next recovery side effect.
 		if err != nil {
 			return err
 		}

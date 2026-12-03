@@ -32,14 +32,12 @@ func (s *session) requestHumanApproval(method, path string, body, result any) er
 	}
 	// Keep the final operation output separate from the human-facing review locator.
 	if approval.Status == "pending" {
-		// Propagate failure rather than continuing with incomplete or unverified state.
 		if _, err := fmt.Fprintf(s.errOut, "Human approval request: %s\nBrowser: %s/approve?request=%s\nOwner: hostlier approve %s --key KEY_FILE\nResume: hostlier approval %s --watch\n", approval.Code, s.serverTarget, approval.ID, approval.Code, approval.ID); err != nil {
 			return err
 		}
 	}
 	// Advance only from the expected retained protocol state.
 	if approval.Status == "pending" && s.flags["key"] != "" {
-		// Propagate failure rather than continuing with incomplete or unverified state.
 		if err := s.signHumanApproval(approval.ID); err != nil {
 			return err
 		}
@@ -55,7 +53,6 @@ func (s *session) awaitHumanApproval(approval approvalStatus, result any) error 
 		// Only verified approval or a completed idempotent receipt permits execution retrieval.
 		if approval.Status == "approved" || approval.Status == "completed" {
 			err := s.remote.Request(s.ctx, "POST", path+"/execute", map[string]any{}, result)
-			// Apply this check before granting authority or advancing protocol state.
 			if planningErrorCode(err) == "CONNECTION" {
 				return s.remote.Request(s.ctx, "POST", path+"/execute", map[string]any{}, result)
 			}
@@ -98,7 +95,6 @@ func (s *session) approval() error {
 
 // security manages hardware public keys through explicit local administration.
 func (s *session) security() error {
-	// Apply this check before granting authority or advancing protocol state.
 	if s.sub == "status" {
 		return s.getPrint("/v1/human/status")
 	}
@@ -112,27 +108,22 @@ func (s *session) security() error {
 	// Bootstrap a browser passkey with explicit server-administrator authority.
 	case "passkey":
 		return s.passkeyEnrollment()
-	// Handle only this explicit protocol outcome.
 	case "enroll":
 		// Reject the request before side effects: Usage: security enroll --public-key FILE --name NAME --socket PATH.
 		if s.flags["public-key"] == "" || s.flags["name"] == "" {
 			return model.Err("ARGUMENTS", "Usage: security enroll --public-key FILE --name NAME --socket PATH")
 		}
 		public, err := os.ReadFile(s.flags["public-key"])
-		// Propagate failure rather than continuing with incomplete or unverified state.
 		if err != nil {
 			return err
 		}
 		body = map[string]string{"name": s.flags["name"], "publicKey": string(public)}
-	// Handle only this explicit protocol outcome.
 	case "revoke":
 		body = map[string]string{"fingerprint": s.flags["fingerprint"]}
-	// Handle only this explicit protocol outcome.
 	default:
 		return model.Err("ARGUMENTS", "Usage: security status|enroll|revoke; security keygen --key FILE")
 	}
 	var result any
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err := s.request("POST", "/v1/human/"+s.sub, body, &result); err != nil {
 		return err
 	}

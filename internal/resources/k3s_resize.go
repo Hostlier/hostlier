@@ -60,7 +60,6 @@ func (m *K3sManager) Resize(ctx context.Context, next model.ResourceSpec, c mode
 		return model.Resource{}, err
 	}
 	state, err := m.read()
-	// Require successful resource observation before advancing maintenance.
 	if err != nil {
 		return model.Resource{}, err
 	}

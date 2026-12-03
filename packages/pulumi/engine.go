@@ -45,16 +45,13 @@ func stackName(e iac.Execution) string {
 
 // workspace uses an explicitly supplied command and never inherits controller credentials.
 func workspace(ctx context.Context, e iac.Execution) (auto.Workspace, error) {
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err := version(ctx, e); err != nil {
 		return nil, err
 	}
 	env := map[string]string{"PULUMI_BACKEND_URL": "file://" + e.Backend, "PULUMI_HOME": filepath.Join(e.Workspace, "home"), "PULUMI_SKIP_UPDATE_CHECK": "true", "PULUMI_DISABLE_AUTOMATIC_PLUGIN_ACQUISITION": "true", "GOROOT": filepath.Join(e.Installed.Bundle.Root, "goroot"), "GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off", "GOENV": "off"}
-	// Process only the explicitly declared identities or bindings for this operation.
 	for k, v := range e.Environment {
 		env[k] = v
 	}
-	// Reject an identity or visibility mismatch before publishing the operation result.
 	if _, ok := env["PULUMI_CONFIG_PASSPHRASE"]; !ok {
 		return nil, errors.New("backend passphrase secret required")
 	}
@@ -63,38 +60,30 @@ func workspace(ctx context.Context, e iac.Execution) (auto.Workspace, error) {
 
 // stack selects the owner's checkpoint and writes only disposable stack configuration.
 func stack(ctx context.Context, e iac.Execution, create bool) (auto.Stack, error) {
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err := restoreEncryptionSalt(e); err != nil {
 		return auto.Stack{}, err
 	}
 	ws, err := workspace(ctx, e)
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return auto.Stack{}, err
 	}
 	var s auto.Stack
-	// Reject an identity or visibility mismatch before publishing the operation result.
 	revision, revisionErr := (Engine{}).Revision(e)
-	// Stop this phase when private storage or native execution cannot be verified.
 	if revisionErr != nil {
 		return auto.Stack{}, revisionErr
 	}
-	// Reject an identity or visibility mismatch before publishing the operation result.
 	if create && revision == "absent" {
 		s, err = auto.NewStack(ctx, stackName(e), ws)
 	} else {
 		s, err = auto.SelectStack(ctx, stackName(e), ws)
 	}
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return s, errors.New("pulumi stack unavailable")
 	}
 	config := auto.ConfigMap{}
-	// Process only the explicitly declared identities or bindings for this operation.
 	for k, v := range e.Variables {
 		config[k] = auto.ConfigValue{Value: v}
 	}
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err = s.SetAllConfig(ctx, config); err != nil {
 		return s, errors.New("pulumi configuration failed")
 	}
@@ -117,13 +106,11 @@ func (Engine) Plan(ctx context.Context, e iac.Execution) ([]byte, []string, erro
 		planExec.Backend = previewBackend
 	}
 	s, err := stack(ctx, planExec, true)
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return nil, nil, err
 	}
 	path := filepath.Join(e.Workspace, "saved-plan.json")
 	result, err := s.Preview(ctx, optpreview.Plan(path))
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return nil, nil, errors.New("pulumi constrained preview failed")
 	}
@@ -136,17 +123,14 @@ func (Engine) Plan(ctx context.Context, e iac.Execution) ([]byte, []string, erro
 // Apply supplies the saved update plan; enforcement is incremental, not transactional.
 func (Engine) Apply(ctx context.Context, e iac.Execution, saved []byte) error {
 	s, err := stack(ctx, e, true)
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return err
 	}
 	path := filepath.Join(e.Workspace, "saved-plan.json")
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err = os.WriteFile(path, saved, 0600); err != nil {
 		return err
 	}
 	_, err = s.Up(ctx, optup.Plan(path))
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return errors.New("pulumi constrained update failed; effects may be partial")
 	}
@@ -157,23 +141,18 @@ func (Engine) Apply(ctx context.Context, e iac.Execution, saved []byte) error {
 func (Engine) Outputs(ctx context.Context, e iac.Execution) (iac.Outputs, error) {
 	out := iac.Outputs{Public: map[string]string{}, Private: map[string]string{}}
 	s, err := stack(ctx, e, false)
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return out, err
 	}
 	values, err := s.Outputs(ctx)
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return out, errors.New("pulumi output read failed")
 	}
-	// Process only the explicitly declared identities or bindings for this operation.
 	for name, value := range values {
 		encoded, err := encode(value.Value)
-		// Stop this phase when private storage or native execution cannot be verified.
 		if err != nil {
 			return out, err
 		}
-		// Reject an identity or visibility mismatch before publishing the operation result.
 		if value.Secret {
 			out.Private[name] = encoded
 		} else {
@@ -185,7 +164,6 @@ func (Engine) Outputs(ctx context.Context, e iac.Execution) (iac.Outputs, error)
 
 // encode retains native strings and serializes structured binding values explicitly.
 func encode(value any) (string, error) {
-	// Reject an identity or visibility mismatch before publishing the operation result.
 	if s, ok := value.(string); ok {
 		return s, nil
 	}
@@ -198,26 +176,20 @@ func (Engine) Revision(e iac.Execution) (string, error) {
 	root := filepath.Join(e.Backend, ".pulumi", "stacks")
 	sum := sha256.New()
 	found := false
-	// Validate each entry without exposing private values to the public protocol.
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
-		// Stop this phase when private storage or native execution cannot be verified.
 		if os.IsNotExist(walkErr) {
 			return nil
 		}
-		// Stop this phase when private storage or native execution cannot be verified.
 		if walkErr != nil {
 			return walkErr
 		}
-		// Reject an identity or visibility mismatch before publishing the operation result.
 		if entry.IsDir() {
 			return nil
 		}
-		// Reject an identity or visibility mismatch before publishing the operation result.
 		if entry.Name() != stackName(e)+".json" && entry.Name() != stackName(e)+".json.gz" {
 			return nil
 		}
 		raw, err := os.ReadFile(path)
-		// Stop this phase when private storage or native execution cannot be verified.
 		if err != nil {
 			return err
 		}
@@ -225,11 +197,9 @@ func (Engine) Revision(e iac.Execution) (string, error) {
 		found = true
 		return nil
 	})
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return "", err
 	}
-	// Reject an identity or visibility mismatch before publishing the operation result.
 	if !found {
 		return "absent", nil
 	}
@@ -239,11 +209,9 @@ func (Engine) Revision(e iac.Execution) (string, error) {
 // version verifies the actual executable before exposing a fixed Automation API version contract.
 func version(ctx context.Context, e iac.Execution) error {
 	raw, err := e.Installed.Bundle.Run(ctx, "pulumi", []string{"version"}, filepath.Join(e.Workspace, "program"), map[string]string{"PULUMI_SKIP_UPDATE_CHECK": "true"})
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return err
 	}
-	// Reject an identity or visibility mismatch before publishing the operation result.
 	if strings.TrimSpace(string(raw)) != "v3.142.0" {
 		return errors.New("unsupported pinned pulumi version")
 	}
@@ -254,17 +222,13 @@ func version(ctx context.Context, e iac.Execution) error {
 // Recreating a workspace with a new salt would make the approved saved plan undecryptable.
 func restoreEncryptionSalt(e iac.Execution) error {
 	root := filepath.Join(e.Backend, ".pulumi", "stacks")
-	// Validate each entry without exposing private values to the public protocol.
 	return filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
-		// Stop this phase when private storage or native execution cannot be verified.
 		if os.IsNotExist(walkErr) {
 			return nil
 		}
-		// Stop this phase when private storage or native execution cannot be verified.
 		if walkErr != nil {
 			return walkErr
 		}
-		// Reject an identity or visibility mismatch before publishing the operation result.
 		if entry.IsDir() || (entry.Name() != stackName(e)+".json" && entry.Name() != stackName(e)+".json.gz") {
 			return nil
 		}
@@ -289,7 +253,6 @@ func restoreEncryptionSalt(e iac.Execution) error {
 		} else {
 			raw, err = os.ReadFile(path)
 		}
-		// Stop this phase when private storage or native execution cannot be verified.
 		if err != nil {
 			return err
 		}
@@ -305,12 +268,10 @@ func restoreEncryptionSalt(e iac.Execution) error {
 				} `json:"Latest"`
 			} `json:"checkpoint"`
 		}
-		// Reject an identity or visibility mismatch before publishing the operation result.
 		if json.Unmarshal(raw, &checkpoint) != nil {
 			return errors.New("invalid native pulumi checkpoint")
 		}
 		provider := checkpoint.Checkpoint.Latest.Secrets
-		// Reject an identity or visibility mismatch before publishing the operation result.
 		if provider.Type != "passphrase" || provider.State.Salt == "" {
 			return errors.New("unsupported native secrets provider")
 		}

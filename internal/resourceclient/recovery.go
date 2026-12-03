@@ -23,7 +23,6 @@ func (m *Manager) Fence(ctx context.Context, name string, fenced bool, c model.R
 // namedApproved preserves reviewed executable identity for recovery and lifecycle mutations.
 func (m *Manager) namedApproved(ctx context.Context, name string, r resourceprotocol.Request, pin string) (resourceprotocol.Response, error) {
 	engine, err := m.engine(name)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return resourceprotocol.Response{}, err
 	}

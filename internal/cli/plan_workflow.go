@@ -60,7 +60,6 @@ func (s *session) reviewPlanAttempt(flow planFlow) (operationReceipt, error) {
 		}
 	}
 	var plan map[string]any
-	// Require the controller to accept this request before advancing the command workflow.
 	if err := s.prepareReviewedPlan(flow, &plan); err != nil {
 		return accepted, err
 	}

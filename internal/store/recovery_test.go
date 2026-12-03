@@ -14,12 +14,10 @@ func TestLegacyMigrationAndRecovery(t *testing.T) {
 	dir := t.TempDir()
 	state := map[string]any{}
 	s, err := Open(dir, &state)
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		t.Fatal(err)
 	}
 	cipher, err := s.Encrypt("original-private-value")
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,16 +27,13 @@ func TestLegacyMigrationAndRecovery(t *testing.T) {
 	data, _ := json.Marshal(legacy)
 	os.WriteFile(filepath.Join(dir, "state.json"), data, 0600)
 	s, err = Open(dir, &state)
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Validate the precondition before accepting protected state.
 	if state["eventSequence"] != float64(42) {
 		t.Fatal(state)
 	}
 	s.Close()
-	// Validate the precondition before accepting protected state.
 	if _, err = os.Stat(filepath.Join(dir, "state.json")); err != nil {
 		t.Fatal("migration removed source", err)
 	}
@@ -46,17 +41,14 @@ func TestLegacyMigrationAndRecovery(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "packages", "example"), []byte("binary-contents"), 0700)
 	os.WriteFile(filepath.Join(dir, "adapter.json"), []byte("adapter-ownership"), 0600)
 	bundle := filepath.Join(t.TempDir(), "controller.tar")
-	// Propagate failures before publishing recovery state.
 	if err = Export(dir, bundle, ""); err != nil {
 		t.Fatal(err)
 	}
 	destination := filepath.Join(t.TempDir(), "restored")
-	// Propagate failures before publishing recovery state.
 	if err = Restore(bundle, destination); err != nil {
 		t.Fatal(err)
 	}
 	assertRecovered(t, destination, cipher)
-	// Propagate failures before publishing recovery state.
 	if err = Restore(bundle, destination); err == nil {
 		t.Fatal("overwrote destination")
 	}
@@ -67,22 +59,18 @@ func assertRecovered(t *testing.T, dir, cipher string) {
 	t.Helper()
 	state := map[string]any{}
 	s, err := Open(dir, &state)
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
 	plain, err := s.Decrypt(cipher)
-	// Propagate failures before publishing recovery state.
 	if err != nil || plain != "original-private-value" {
 		t.Fatal(plain, err)
 	}
-	// Validate the precondition before accepting protected state.
 	if state["workflowNamespace"] != "namespace-original" || state["eventSequence"] != float64(42) {
 		t.Fatal(state)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "packages", "example"))
-	// Propagate failures before publishing recovery state.
 	if err != nil || string(data) != "binary-contents" {
 		t.Fatal(string(data), err)
 	}
@@ -93,24 +81,20 @@ func TestRecoveryRefusesWriterCorruptionAndSymlinks(t *testing.T) {
 	dir := t.TempDir()
 	state := map[string]any{}
 	s, err := Open(dir, &state)
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		t.Fatal(err)
 	}
 	bundle := filepath.Join(t.TempDir(), "controller.tar")
-	// Propagate failures before publishing recovery state.
 	if err = Export(dir, bundle, ""); err == nil {
 		t.Fatal("backup allowed existing writer")
 	}
 	s.Close()
 	os.WriteFile(bundle, []byte("corrupt"), 0600)
-	// Propagate failures before publishing recovery state.
 	if err = Restore(bundle, filepath.Join(t.TempDir(), "target")); err == nil {
 		t.Fatal("corruption accepted")
 	}
 	os.Remove(bundle)
 	os.Symlink(filepath.Join(dir, "secret.key"), filepath.Join(dir, "bad-link"))
-	// Propagate failures before publishing recovery state.
 	if err = Export(dir, bundle, ""); err == nil {
 		t.Fatal("symlink accepted")
 	}
@@ -121,7 +105,6 @@ func TestMigrationWrongKeyRemainsIncomplete(t *testing.T) {
 	dir := t.TempDir()
 	state := map[string]any{}
 	s, err := Open(dir, &state)
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,14 +115,12 @@ func TestMigrationWrongKeyRemainsIncomplete(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "state.json"), data, 0600)
 	key, _ := os.ReadFile(filepath.Join(dir, "secret.key"))
 	os.WriteFile(filepath.Join(dir, "secret.key"), make([]byte, 32), 0600)
-	// Validate the precondition before accepting protected state.
 	if bad, err := Open(dir, &state); err == nil {
 		bad.Close()
 		t.Fatal("wrong key accepted")
 	}
 	os.WriteFile(filepath.Join(dir, "secret.key"), key, 0600)
 	s, err = Open(dir, &state)
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		t.Fatal(err)
 	}

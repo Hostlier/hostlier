@@ -39,7 +39,6 @@ func (c *Controller) apiPairing(r *http.Request, p []string, actor string) (any,
 // pairingTokens creates an expiring one-time enrollment token for administrator delivery.
 func (c *Controller) pairingTokens(r *http.Request, p []string) (any, error) {
 	var b pairingNameRequest
-	// Reject malformed JSON and unrecognized request fields before using caller input.
 	if err := decode(r, &b); err != nil {
 		return nil, err
 	}
@@ -57,7 +56,6 @@ func (c *Controller) pairingTokens(r *http.Request, p []string) (any, error) {
 // pairingRedeem consumes a valid one-time token and returns a new client credential.
 func (c *Controller) pairingRedeem(r *http.Request, p []string) (any, error) {
 	var b pairingRedeemRequest
-	// Reject malformed JSON and unrecognized request fields before using caller input.
 	if err := decode(r, &b); err != nil {
 		return nil, err
 	}
@@ -78,7 +76,6 @@ func (c *Controller) pairingRedeem(r *http.Request, p []string) (any, error) {
 // pairingRequests creates a bounded pending challenge with distinct approval and polling secrets.
 func (c *Controller) pairingRequests(r *http.Request, p []string) (any, error) {
 	var b pairingNameRequest
-	// Reject malformed JSON and unrecognized request fields before using caller input.
 	if err := decode(r, &b); err != nil {
 		return nil, err
 	}
@@ -99,7 +96,6 @@ func (c *Controller) pairingRequests(r *http.Request, p []string) (any, error) {
 // pairingInspect reveals the requested identity or approves a valid challenge.
 func (c *Controller) pairingInspect(r *http.Request, p []string) (any, error) {
 	var b pairingCodeRequest
-	// Reject malformed JSON and unrecognized request fields before using caller input.
 	if err := decode(r, &b); err != nil {
 		return nil, err
 	}
@@ -127,7 +123,6 @@ func (c *Controller) pairingInspect(r *http.Request, p []string) (any, error) {
 // pairingPoll requires the private polling secret before consuming approved enrollment.
 func (c *Controller) pairingPoll(r *http.Request, p []string) (any, error) {
 	var b pairingPollRequest
-	// Reject malformed JSON and unrecognized request fields before using caller input.
 	if err := decode(r, &b); err != nil {
 		return nil, err
 	}
@@ -153,7 +148,6 @@ func (c *Controller) pairingPoll(r *http.Request, p []string) (any, error) {
 // pairingCancel revokes an existing enrollment challenge without revealing its secrets.
 func (c *Controller) pairingCancel(r *http.Request, p []string) (any, error) {
 	var b pairingIDRequest
-	// Reject malformed JSON and unrecognized request fields before using caller input.
 	if err := decode(r, &b); err != nil {
 		return nil, err
 	}

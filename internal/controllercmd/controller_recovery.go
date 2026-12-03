@@ -27,7 +27,6 @@ func (s *session) controllerRecovery() error {
 	switch s.sub {
 	// Select the explicitly requested recovery operation.
 	case "backup":
-		// Validate the precondition before accepting protected state.
 		if s.flags["output"] == "" {
 			return fmt.Errorf("controller backup requires --output FILE")
 		}
@@ -40,7 +39,6 @@ func (s *session) controllerRecovery() error {
 		}
 	// Select the explicitly requested recovery operation.
 	case "restore":
-		// Validate the precondition before accepting protected state.
 		if s.flags["source-stopped"] != "true" {
 			return fmt.Errorf("restore requires --source-stopped after stopping the original controller")
 		}
@@ -51,7 +49,6 @@ func (s *session) controllerRecovery() error {
 		if cleanup != nil {
 			defer cleanup()
 		}
-		// Propagate failures before publishing recovery state.
 		if err := store.Restore(tarPath, dir); err != nil {
 			return err
 		}

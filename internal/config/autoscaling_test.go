@@ -7,7 +7,6 @@ import (
 
 // TestAutoscalingRejectsUnsafeDelegation checks policy guards before runtime mutation.
 func TestAutoscalingRejectsUnsafeDelegation(t *testing.T) {
-	// Exercise each independent policy or recovery case with its own fixture state.
 	for _, bad := range []string{"zero", "bounds", "request", "storage", "group", "cpu", "oversizedRequest"} {
 		// Each subtest owns independent durable state and Kubernetes identities.
 		t.Run(bad, func(t *testing.T) {
@@ -36,7 +35,6 @@ func TestAutoscalingRejectsUnsafeDelegation(t *testing.T) {
 			case "oversizedRequest":
 				p.Requests.CPU = "1"
 			}
-			// Require the rejected or faulted operation to fail instead of silently granting authority.
 			if _, err := ValidateProject(p); err == nil {
 				t.Fatal("unsafe policy accepted", bad)
 			}

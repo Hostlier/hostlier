@@ -44,7 +44,6 @@ func (s *session) tunnelCommand() error {
 			return model.Err("ARGUMENTS", "Tunnel name required")
 		}
 		var result any
-		// Propagate the failed prerequisite before reporting success or serving traffic.
 		if err := s.request("DELETE", "/v1/tunnels/"+url.PathEscape(s.target), nil, &result); err != nil {
 			return err
 		}
@@ -74,13 +73,11 @@ func (s *session) tunnelInput() (map[string]any, error) {
 		return nil, model.Err("ARGUMENTS", "Use fused-bridge tunnel setup for local targets and connector configuration")
 	}
 	duration, err := tunnelDuration(s.flags["for"])
-	// Propagate the failed prerequisite before reporting success or serving traffic.
 	if err != nil {
 		return nil, err
 	}
 
 	connections, err := tunnelConnectionCount(s.flags["connections"])
-	// Propagate the failed prerequisite before reporting success or serving traffic.
 	if err != nil {
 		return nil, err
 	}

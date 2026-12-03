@@ -13,7 +13,6 @@ func (m *Manager) Status(ctx context.Context, name string) (model.Resource, erro
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	item, err := m.find(name)
-	// Require an existing resource record before operating on engine state.
 	if err != nil {
 		return model.Resource{}, err
 	}
@@ -23,7 +22,6 @@ func (m *Manager) Status(ctx context.Context, name string) (model.Resource, erro
 		item.Status = "deleted"
 		return item.Resource, nil
 	}
-	// Require a verified owned container before changing or reporting its state.
 	if err != nil {
 		return model.Resource{}, err
 	}
@@ -42,11 +40,9 @@ func (m *Manager) Connection(ctx context.Context, name string, c model.ResourceC
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	item, err := m.find(name)
-	// Require an existing resource record before operating on engine state.
 	if err != nil {
 		return nil, err
 	}
-	// Validate engine credentials before issuing authenticated commands.
 	if err = validateCredentials(item.Type, c); err != nil {
 		return nil, err
 	}
@@ -75,7 +71,6 @@ func (m *Manager) Action(ctx context.Context, name, action string, operation mod
 		return model.Err("RESOURCE_ACTION", "Unsupported resource action")
 	}
 	state, err := m.read()
-	// Require valid persisted resource state before looking up or changing records.
 	if err != nil {
 		return err
 	}
@@ -89,7 +84,6 @@ func (m *Manager) Action(ctx context.Context, name, action string, operation mod
 		return model.Err("RECOVERY_FENCE", "Database is reserved by a recovery workflow")
 	}
 	current, err := m.inspect(ctx, name)
-	// Require a verified owned container before changing or reporting its state.
 	if err != nil && !(action == "delete" && code(err, "HTTP_404")) {
 		return err
 	}
@@ -105,12 +99,10 @@ func (m *Manager) Logs(ctx context.Context, name string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	current, err := m.inspect(ctx, name)
-	// Require a verified owned container before changing or reporting its state.
 	if err != nil {
 		return "", err
 	}
 	data, err := m.api(ctx, "GET", "/containers/"+current.ID+"/logs?stdout=true&stderr=true&tail=100", nil, nil)
-	// Require the owned Docker API request to complete before using its result.
 	if err != nil {
 		return "", err
 	}
@@ -133,14 +125,11 @@ func (m *Manager) deleteResource(ctx context.Context, name string, current conta
 
 	// Delete a workload container only when an existing identity was observed.
 	if current.ID != "" {
-		// Require the owned Docker API request to complete before using its result.
 		if _, err = m.api(ctx, "DELETE", "/containers/"+current.ID+"?force=true", nil, nil); err != nil {
 			return err
 		}
 	}
-	// Advance only after the required recovery invariant holds.
 	if item.RecoveryFence != "" {
-		// Propagate failure before performing the next recovery side effect.
 		if err = m.deleteRecoveryNetwork(ctx, m.network(name)+"-recovery", name); err != nil {
 			return err
 		}
@@ -164,7 +153,6 @@ func (m *Manager) purgeResource(ctx context.Context, name string, item record) e
 
 	var volume struct{ Labels map[string]string }
 	_, err = m.api(ctx, "GET", "/volumes/"+url.PathEscape(item.Volume), nil, &volume)
-	// Require the owned Docker API request to complete before using its result.
 	if err != nil && !code(err, "HTTP_404") {
 		return err
 	}
@@ -174,12 +162,10 @@ func (m *Manager) purgeResource(ctx context.Context, name string, item record) e
 		if !m.owned(volume.Labels, name) {
 			return model.Err("RESOURCE_OWNERSHIP", "Refusing to purge unowned volume")
 		}
-		// Require the owned Docker API request to complete before using its result.
 		if _, err = m.api(ctx, "DELETE", "/volumes/"+url.PathEscape(item.Volume), nil, nil); err != nil {
 			return err
 		}
 	}
-	// Require the owned Docker API request to complete before using its result.
 	if _, err = m.api(ctx, "DELETE", "/networks/"+url.PathEscape(item.Network), nil, nil); err != nil && !code(err, "HTTP_404") {
 		return err
 	}
@@ -198,7 +184,6 @@ func (m *Manager) changeResourceState(ctx context.Context, name, action string, 
 
 	// Start the engine unless the requested final state is stopped.
 	if action != "stop" {
-		// Validate engine credentials before issuing authenticated commands.
 		if err = validateCredentials(item.Type, operation.Credentials); err != nil {
 			return err
 		}
@@ -208,7 +193,6 @@ func (m *Manager) changeResourceState(ctx context.Context, name, action string, 
 	if action != "start" {
 		suffix = "?t=30"
 	}
-	// Require the owned Docker API request to complete before using its result.
 	if _, err = m.api(ctx, "POST", "/containers/"+current.ID+"/"+action+suffix, nil, nil); err != nil {
 		return err
 	}

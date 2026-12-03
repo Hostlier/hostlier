@@ -106,16 +106,13 @@ func (c *Controller) updateFusedConfig(r *http.Request, actor string) (any, erro
 func (c *Controller) fusedMutation(r *http.Request, action, name, actor string) (any, error) {
 	// Reject invalid protocol state before advancing the connection.
 	switch action {
-	// Handle only this explicitly supported connection action.
 	case "connect":
 		return c.beginFused(r, name, actor)
-	// Handle only this explicitly supported connection action.
 	case "complete":
 		return c.completeFusedRelay(r, name, actor)
 	// Refresh rotates credentials for an existing authorized connection.
 	case "refresh":
 		return c.refreshFused(r, name)
-	// Handle only this explicitly supported connection action.
 	case "token":
 		return c.fusedRuntimeToken(r, name, actor)
 	// App-bound grants publish only versions admitted by their original consent ceiling.
@@ -142,12 +139,10 @@ func (c *Controller) fusedStatuses(r *http.Request) (any, error) {
 // saveFusedPrivate encrypts credentials before changing the durable record.
 func (c *Controller) saveFusedPrivate(v *FusedOAuthConnection, private fusedOAuthPrivate) error {
 	data, err := json.Marshal(private)
-	// Propagate failure before publishing any connection state.
 	if err != nil {
 		return err
 	}
 	ciphertext, err := c.store.Encrypt(string(data))
-	// Propagate failure before publishing any connection state.
 	if err != nil {
 		return err
 	}
@@ -164,7 +159,6 @@ func (c *Controller) loadFusedPrivate(name string) (*FusedOAuthConnection, fused
 		return nil, private, model.Err("NOT_FOUND", "Fused connection not found")
 	}
 	raw, err := c.store.Decrypt(v.Ciphertext)
-	// Propagate failure before publishing any connection state.
 	if err != nil {
 		return nil, private, err
 	}
@@ -175,7 +169,6 @@ func (c *Controller) loadFusedPrivate(name string) (*FusedOAuthConnection, fused
 // beginFused binds an owner-approved authorization attempt to the controller's canonical callback.
 func (c *Controller) beginFused(r *http.Request, name, actor string) (any, error) {
 	var input fusedConnectInput
-	// Propagate failure before publishing any connection state.
 	if err := decode(r, &input); err != nil {
 		return nil, err
 	}
@@ -199,7 +192,6 @@ func (c *Controller) beginFused(r *http.Request, name, actor string) (any, error
 		return nil, model.Err("CONFLICT", "Fused connection exists; disconnect it first")
 	}
 	metadata, err := engineoauth.Discover(r.Context(), input.EngineURL)
-	// Propagate failure before publishing any connection state.
 	if err != nil {
 		return nil, model.Err("FUSED_OAUTH", err.Error())
 	}
@@ -218,7 +210,6 @@ func (c *Controller) beginFused(r *http.Request, name, actor string) (any, error
 	state := random() + random()
 	private.StateHash = verifier(state)
 	pending := &FusedOAuthConnection{EngineURL: metadata.Issuer, Status: "pending", ExpiresAt: c.opts.Now().Add(10 * time.Minute)}
-	// Propagate failure before publishing any connection state.
 	if err = c.saveFusedPrivate(pending, private); err != nil {
 		return nil, err
 	}
@@ -241,12 +232,10 @@ func fusedTokenForm(private fusedOAuthPrivate) url.Values {
 
 // refreshFused rotates the encrypted OAuth credential before any later operation can use it.
 func (c *Controller) refreshFused(r *http.Request, name string) (any, error) {
-	// Propagate failure before publishing any connection state.
 	if err := emptyBody(r); err != nil {
 		return nil, err
 	}
 	v, private, err := c.loadFusedPrivate(name)
-	// Propagate failure before publishing any connection state.
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +247,6 @@ func (c *Controller) refreshFused(r *http.Request, name string) (any, error) {
 	if v.Status != "connected" || private.Tokens.RefreshToken == "" {
 		return nil, model.Err("FUSED_OAUTH", "Reconnect this Engine to authorize access")
 	}
-	// Propagate failure before publishing any connection state.
 	if err = c.rotateFused(r, v, &private); err != nil {
 		return nil, err
 	}
@@ -271,7 +259,6 @@ func (c *Controller) rotateFused(r *http.Request, v *FusedOAuthConnection, priva
 	form.Set("grant_type", "refresh_token")
 	form.Set("refresh_token", private.Tokens.RefreshToken)
 	tokens, err := engineoauth.Exchange(r.Context(), private.Metadata.TokenEndpoint, form)
-	// Propagate failure before publishing any connection state.
 	if err != nil {
 		return model.Err("FUSED_OAUTH", err.Error()+"; reconnect if authorization expired or was revoked")
 	}
@@ -284,7 +271,6 @@ func (c *Controller) rotateFused(r *http.Request, v *FusedOAuthConnection, priva
 		return model.Err("FUSED_OAUTH", "Invalid app-deployment refresh response")
 	}
 	private.Tokens = tokens
-	// Propagate failure before publishing any connection state.
 	if err = c.saveFusedPrivate(v, *private); err != nil {
 		return err
 	}
@@ -294,12 +280,10 @@ func (c *Controller) rotateFused(r *http.Request, v *FusedOAuthConnection, priva
 
 // disconnectFused revokes the management grant before forgetting local credentials.
 func (c *Controller) disconnectFused(r *http.Request, name string) (any, error) {
-	// Propagate failure before publishing any connection state.
 	if err := emptyBody(r); err != nil {
 		return nil, err
 	}
 	v, private, err := c.loadFusedPrivate(name)
-	// Propagate failure before publishing any connection state.
 	if err != nil {
 		return nil, err
 	}
@@ -321,7 +305,6 @@ func (c *Controller) disconnectFused(r *http.Request, name string) (any, error) 
 			token = private.Tokens.AccessToken
 		}
 		form.Set("token", token)
-		// Propagate failure before publishing any connection state.
 		if err = engineoauth.Request(r.Context(), "POST", private.Metadata.RevocationEndpoint, "", "application/x-www-form-urlencoded", strings.NewReader(form.Encode()), nil); err != nil {
 			return nil, model.Err("FUSED_OAUTH", err.Error())
 		}

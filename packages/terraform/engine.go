@@ -36,18 +36,15 @@ func run(ctx context.Context, e iac.Execution, args ...string) ([]byte, error) {
 
 // setup configures only the stable host-selected local backend and known variables.
 func setup(ctx context.Context, e iac.Execution) error {
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err := version(ctx, e); err != nil {
 		return err
 	}
 	backend := map[string]any{"terraform": map[string]any{"backend": map[string]any{"local": map[string]string{"path": filepath.Join(e.Backend, "terraform.tfstate")}}}}
 	raw, _ := json.Marshal(backend)
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err := os.WriteFile(filepath.Join(e.Workspace, "program", "hostlier_backend_override.tf.json"), raw, 0600); err != nil {
 		return err
 	}
 	raw, _ = json.Marshal(e.Variables)
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err := os.WriteFile(filepath.Join(e.Workspace, "program", "hostlier.auto.tfvars.json"), raw, 0600); err != nil {
 		return err
 	}
@@ -57,21 +54,17 @@ func setup(ctx context.Context, e iac.Execution) error {
 
 // Plan saves a native execution artifact and derives counts without exposing resource values.
 func (Engine) Plan(ctx context.Context, e iac.Execution) ([]byte, []string, error) {
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err := setup(ctx, e); err != nil {
 		return nil, nil, err
 	}
-	// Stop this phase when private storage or native execution cannot be verified.
 	if _, err := run(ctx, e, "plan", "-input=false", "-no-color", "-out=hostlier.plan"); err != nil {
 		return nil, nil, err
 	}
 	raw, err := run(ctx, e, "show", "-json", "hostlier.plan")
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return nil, nil, err
 	}
 	summary, err := summarize(raw)
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return nil, nil, err
 	}
@@ -81,11 +74,9 @@ func (Engine) Plan(ctx context.Context, e iac.Execution) ([]byte, []string, erro
 
 // Apply supplies the approved saved plan and never asks Terraform to construct a replacement.
 func (Engine) Apply(ctx context.Context, e iac.Execution, saved []byte) error {
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err := setup(ctx, e); err != nil {
 		return err
 	}
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err := os.WriteFile(filepath.Join(e.Workspace, "program", "hostlier.plan"), saved, 0600); err != nil {
 		return err
 	}
@@ -102,28 +93,22 @@ type nativeOutput struct {
 // Outputs reads recorded native state and never refreshes or changes infrastructure.
 func (Engine) Outputs(ctx context.Context, e iac.Execution) (iac.Outputs, error) {
 	out := iac.Outputs{Public: map[string]string{}, Private: map[string]string{}}
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err := setup(ctx, e); err != nil {
 		return out, err
 	}
 	raw, err := run(ctx, e, "output", "-json")
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return out, err
 	}
 	var values map[string]nativeOutput
-	// Reject an identity or visibility mismatch before publishing the operation result.
 	if json.Unmarshal(raw, &values) != nil {
 		return out, errors.New("invalid terraform outputs")
 	}
-	// Process only the explicitly declared identities or bindings for this operation.
 	for name, value := range values {
 		encoded, err := outputValue(value.Value)
-		// Stop this phase when private storage or native execution cannot be verified.
 		if err != nil {
 			return out, err
 		}
-		// Reject an identity or visibility mismatch before publishing the operation result.
 		if value.Sensitive {
 			out.Private[name] = encoded
 		} else {
@@ -135,7 +120,6 @@ func (Engine) Outputs(ctx context.Context, e iac.Execution) (iac.Outputs, error)
 
 // outputValue preserves strings and explicitly JSON-encodes structured native outputs.
 func outputValue(value any) (string, error) {
-	// Reject an identity or visibility mismatch before publishing the operation result.
 	if s, ok := value.(string); ok {
 		return s, nil
 	}
@@ -146,11 +130,9 @@ func outputValue(value any) (string, error) {
 // Revision hashes the durable native checkpoint to invalidate stale saved plans.
 func (Engine) Revision(e iac.Execution) (string, error) {
 	raw, err := os.ReadFile(filepath.Join(e.Backend, "terraform.tfstate"))
-	// Stop this phase when private storage or native execution cannot be verified.
 	if os.IsNotExist(err) {
 		return "absent", nil
 	}
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return "", err
 	}
@@ -161,14 +143,12 @@ func (Engine) Revision(e iac.Execution) (string, error) {
 // version requires the explicitly supported pinned native plan-format runtime.
 func version(ctx context.Context, e iac.Execution) error {
 	raw, err := run(ctx, e, "version", "-json")
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return err
 	}
 	var v struct {
 		Version string `json:"terraform_version"`
 	}
-	// Reject an identity or visibility mismatch before publishing the operation result.
 	if json.Unmarshal(raw, &v) != nil || v.Version != "1.9.8" {
 		return errors.New("unsupported pinned terraform version")
 	}

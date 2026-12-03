@@ -32,7 +32,6 @@ type fakeClient struct {
 // Request supports request in the integration fixture.
 func (f *fakeClient) Request(_ context.Context, method, path string, body, result any) error {
 	handled, c, err := f.approval.respond(method, path, body, result)
-	// Select the fixture behavior required to exercise this boundary.
 	if handled {
 		return err
 	}
@@ -40,11 +39,9 @@ func (f *fakeClient) Request(_ context.Context, method, path string, body, resul
 	f.calls = append(f.calls, c)
 	var value any = map[string]any{}
 	var e error
-	// Fail immediately if fixture setup or execution fails.
 	if f.reply != nil {
 		value, e = f.reply(c)
 	} else {
-		// Fail immediately if fixture setup or execution fails.
 		switch {
 		// Return the deployment-plan fixture expected by approval tests.
 		case path == "/v1/plans":
@@ -57,11 +54,9 @@ func (f *fakeClient) Request(_ context.Context, method, path string, body, resul
 			value = map[string]any{"name": "key", "revision": "1"}
 		}
 	}
-	// Fail immediately if fixture setup or execution fails.
 	if e != nil {
 		return e
 	}
-	// Fail immediately if fixture setup or execution fails.
 	if result != nil {
 		data, _ := json.Marshal(value)
 		return json.Unmarshal(data, result)
@@ -74,7 +69,6 @@ func project(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	data := "version: 1\nname: fixture\nimage: hostlier.local/artifacts@sha256:" + strings.Repeat("a", 64) + "\nport: 80\nroute: fixture.example.com\n"
-	// Fail immediately if fixture setup or execution fails.
 	if e := os.WriteFile(filepath.Join(dir, ".hostlier"), []byte(data), 0600); e != nil {
 		t.Fatal(e)
 	}
@@ -124,7 +118,6 @@ func TestResourceExportUsesOwnerOnlyNewFileAndNeverPrintsData(t *testing.T) {
 		return nil, errors.New("unexpected export call: " + c.method + " " + c.path)
 	}}
 	output, err := invoke([]string{"resource", "export", "backup-id", "--output", "database.dump"}, "", Options{Client: f, CWD: dir})
-	// Fail immediately if fixture setup or execution fails.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +161,6 @@ func TestRestoreRequiresApprovalAndCarriesBackupIdentity(t *testing.T) {
 	if len(f.calls) != 0 {
 		t.Fatal("noninteractive restore called controller")
 	}
-	// Fail immediately if fixture setup or execution fails.
 	if _, err := invoke(args, "", Options{Client: f, Prompt: func(string, bool) (string, error) { return "yes", nil }}); err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +183,6 @@ func TestCancellingAcceptedLifecycleOnlyStopsWaiting(t *testing.T) {
 	defer cancel()
 	// Cancel the context after the accepted operation begins polling.
 	f := &fakeClient{reply: func(c call) (any, error) {
-		// Fail immediately if fixture setup or execution fails.
 		if c.method == "POST" {
 			return map[string]string{"operationId": "durable-operation"}, nil
 		}
@@ -212,7 +203,6 @@ func TestSupersededOperationIsTerminal(t *testing.T) {
 	defer cancel()
 	// Return a superseded operation to verify terminal failure handling.
 	f := &fakeClient{reply: func(c call) (any, error) {
-		// Fail immediately if fixture setup or execution fails.
 		if c.method == "POST" {
 			return map[string]string{"operationId": "old-operation"}, nil
 		}
@@ -240,7 +230,6 @@ func assertDeployPlanDecision(t *testing.T, f *fakeClient, options Options) {
 	}
 	// Approve the newly displayed plan through the injected prompt.
 	options.Prompt = func(string, bool) (string, error) { return "yes", nil }
-	// Fail immediately if fixture setup or execution fails.
 	if _, e := invoke([]string{"deploy", "--detach"}, "", options); e != nil {
 		t.Fatal(e)
 	}
@@ -254,7 +243,6 @@ func assertDeployPlanDecision(t *testing.T, f *fakeClient, options Options) {
 // TestPlanOverrideDoesNotApply verifies plan override does not apply.
 func TestPlanOverrideDoesNotApply(t *testing.T) {
 	f := &fakeClient{}
-	// Fail immediately if fixture setup or execution fails.
 	if _, e := invoke([]string{"plan", "--route", "example.com/reports"}, "", Options{CWD: project(t), Client: f}); e != nil {
 		t.Fatal(e)
 	}
@@ -273,7 +261,6 @@ func TestPlanOverrideDoesNotApply(t *testing.T) {
 func TestSecretExactInputAndValidation(t *testing.T) {
 	f := &fakeClient{}
 	output, e := invoke([]string{"secret", "set", "key", "--stdin"}, "sensitive\nmultiline\n", Options{Client: f})
-	// Fail immediately if fixture setup or execution fails.
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -319,16 +306,13 @@ func TestStalePlanNeedsNewApprovalAndTransportRetryRetainsID(t *testing.T) {
 	var previous any
 	// Simulate a stale plan and ambiguous transport failure with durable replay.
 	f := &fakeClient{reply: func(c call) (any, error) {
-		// Fail immediately if fixture setup or execution fails.
 		if c.path == "/v1/plans" {
 			return map[string]string{"id": "plan", "fingerprint": "fp"}, nil
 		}
 		attempt++
-		// Fail immediately if fixture setup or execution fails.
 		if attempt == 1 {
 			return nil, model.Err("STALE_PLAN", "Changed")
 		}
-		// Fail immediately if fixture setup or execution fails.
 		if attempt == 2 {
 			previous = c.body
 			return nil, model.Err("CONNECTION", "Lost response")
@@ -343,7 +327,6 @@ func TestStalePlanNeedsNewApprovalAndTransportRetryRetainsID(t *testing.T) {
 	}}
 	// Approve each reviewed plan while counting refresh prompts.
 	_, e := invoke([]string{"deploy", "--detach"}, "", Options{CWD: project(t), Client: f, Prompt: func(string, bool) (string, error) { prompts++; return "yes", nil }})
-	// Fail immediately if fixture setup or execution fails.
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -357,14 +340,12 @@ func TestStalePlanNeedsNewApprovalAndTransportRetryRetainsID(t *testing.T) {
 func TestRequestPairingNeverPrintsRequestSecret(t *testing.T) {
 	// Return a pending challenge and eventual credential for enrollment polling.
 	f := &fakeClient{reply: func(c call) (any, error) {
-		// Fail immediately if fixture setup or execution fails.
 		if c.path == "/v1/pairing/requests" {
 			return map[string]any{"requestId": "id", "requestSecret": "request-secret", "code": "approval-code", "expiresAt": time.Now().Add(time.Minute).UnixMilli()}, nil
 		}
 		return map[string]string{"status": "complete", "clientId": "client", "token": "credential-secret"}, nil
 	}}
 	output, e := invoke([]string{"connect", "https://controller.example.com", "--request", "--name", "test"}, "", Options{Home: t.TempDir(), Client: f, PollInterval: time.Millisecond})
-	// Fail immediately if fixture setup or execution fails.
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -395,7 +376,6 @@ func TestProfileNameValidatedBeforeEnrollment(t *testing.T) {
 func TestResourceCreationRequiresCurrentInteractivePlanApproval(t *testing.T) {
 	// Return a resource plan followed by its accepted operation receipt.
 	f := &fakeClient{reply: func(c call) (any, error) {
-		// Fail immediately if fixture setup or execution fails.
 		if c.path == "/v1/resource-plans" {
 			return map[string]any{"id": "resource-plan", "fingerprint": "resource-fingerprint", "changes": []string{"Create private postgres resource"}}, nil
 		}
@@ -427,20 +407,17 @@ func assertLifecycleWaiting(t *testing.T, arguments []string) {
 	polls := 0
 	// Return running snapshots until the third lifecycle poll succeeds.
 	f := &fakeClient{reply: func(c call) (any, error) {
-		// Fail immediately if fixture setup or execution fails.
 		if c.method == "POST" {
 			return map[string]string{"operationId": "lifecycle"}, nil
 		}
 		polls++
 		status := "running"
-		// Fail immediately if fixture setup or execution fails.
 		if polls >= 3 {
 			status = "succeeded"
 		}
 		return map[string]string{"status": status}, nil
 	}}
 	output, err := invoke(arguments, "", Options{Client: f, PollInterval: time.Millisecond})
-	// Fail immediately if fixture setup or execution fails.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -449,7 +426,6 @@ func assertLifecycleWaiting(t *testing.T, arguments []string) {
 		t.Fatalf("returned before terminal state: polls=%d output=%s", polls, output)
 	}
 	polls = 0
-	// Fail immediately if fixture setup or execution fails.
 	if _, err = invoke(append(append([]string{}, arguments...), "--detach"), "", Options{Client: f}); err != nil {
 		t.Fatal(err)
 	}
@@ -465,7 +441,6 @@ func assertFailedLifecycle(t *testing.T, f *fakeClient, arguments []string) {
 	t.Helper()
 	// Return a failed terminal operation after accepting its lifecycle request.
 	f.reply = func(c call) (any, error) {
-		// Fail immediately if fixture setup or execution fails.
 		if c.method == "POST" {
 			return map[string]string{"operationId": "failed-lifecycle"}, nil
 		}
@@ -492,7 +467,6 @@ func assertResourcePlanDecision(t *testing.T, f *fakeClient, options Options, ar
 	}
 	// Approve the subsequent resource plan explicitly.
 	options.Prompt = func(string, bool) (string, error) { return "yes", nil }
-	// Fail immediately if fixture setup or execution fails.
 	if _, err := invoke(args, "", options); err != nil {
 		t.Fatal(err)
 	}

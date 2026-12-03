@@ -64,27 +64,22 @@ type authorizationRequest struct {
 
 // apiAuthorizations permits creation through owner approval or a live all-access credential.
 func (c *Controller) apiAuthorizations(r *http.Request, p []string, actor string) (any, error) {
-	// Apply this check before granting authority or advancing protocol state.
 	if matches(r, p, "GET", 3, "self") {
 		return map[string]any{"active": c.hasLiveAuthorization(actor), "clientId": actor}, nil
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if matches(r, p, "GET", 2, "") {
 		grants, err := collectionMap[*Authorization](r.Context(), c.store, "authorizations", store.CollectionQuery{})
 		return map[string]any{"authorizations": grants}, err
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if matches(r, p, "POST", 2, "") {
 		return c.createAuthorization(r)
 	}
 	// Revoke only the retained grant named by an independently approved request.
 	if matches(r, p, "POST", 4, "revoke") {
-		// Propagate failure rather than continuing with incomplete or unverified state.
 		if err := emptyBody(r); err != nil {
 			return nil, err
 		}
 		grant := c.state.Authorizations[p[2]]
-		// Apply this check before granting authority or advancing protocol state.
 		if grant == nil {
 			return endpointNotFound()
 		}
@@ -104,7 +99,6 @@ func (c *Controller) createAuthorization(r *http.Request) (any, error) {
 		return nil, model.Err("HUMAN_VERIFICATION", "Owner approval or an all-access credential is required to grant authority")
 	}
 	var input authorizationRequest
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err := decode(r, &input); err != nil {
 		return nil, err
 	}
@@ -121,13 +115,11 @@ func (c *Controller) createAuthorization(r *http.Request) (any, error) {
 			input.Scope = "actions"
 		}
 	}
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err := c.validateAuthorization(input); err != nil {
 		return nil, err
 	}
 	// Evaluate each retained grant without expanding its signed scope.
 	for id, old := range c.state.Authorizations {
-		// Apply this check before granting authority or advancing protocol state.
 		if old.ExpiresAt != 0 && old.ExpiresAt+int64(24*time.Hour/time.Millisecond) < c.opts.Now().UnixMilli() {
 			delete(c.state.Authorizations, id)
 		}
@@ -201,12 +193,10 @@ func (c *Controller) validateAuthorizationHost(host string) error {
 
 // authorizationLive checks immediate revocation, expiry, device and approver-key authority.
 func (c *Controller) authorizationLive(grant *Authorization) bool {
-	// Fail closed when the required identity, scope or format does not match.
 	if grant == nil || grant.Revoked || !c.authorizationUnexpired(grant) {
 		return false
 	}
 	device := c.state.Clients[grant.Device]
-	// Fail closed when the required identity, scope or format does not match.
 	if device == nil || device.Revoked || !c.deviceEmailAllowed(device) {
 		return false
 	}
@@ -228,13 +218,11 @@ func (c *Controller) applyAuthorization(a *HumanApproval, request humanRequest) 
 		return
 	}
 	plan, host, ok := c.scopedPlan(a, request)
-	// Apply this check before granting authority or advancing protocol state.
 	if !ok {
 		return
 	}
 	// Evaluate each retained grant without expanding its signed scope.
 	for _, grant := range c.state.Authorizations {
-		// Apply this check before granting authority or advancing protocol state.
 		if !c.grantMatches(grant, a.Actor, host, plan.Spec.Name) || !grantAllowsPlan(grant, plan, request) {
 			continue
 		}
@@ -295,20 +283,17 @@ func (c *Controller) approveWithGrant(a *HumanApproval, grant *Authorization) {
 // planFromApproval extracts the retained plan from a plan-apply approval without filtering capabilities.
 func (c *Controller) planFromApproval(a *HumanApproval, request humanRequest) (Plan, string, bool) {
 	host, inner, isHost := model.FleetPath(request.Path)
-	// Apply this check before granting authority or advancing protocol state.
 	if !isHost {
 		host = "local"
 		inner = request.Path
 	}
 	parts := strings.Split(strings.Trim(inner, "/"), "/")
-	// Apply this check before granting authority or advancing protocol state.
 	if request.Method != "POST" || len(parts) != 4 || parts[1] != "plans" || parts[3] != "apply" {
 		return Plan{}, host, false
 	}
 	var review struct {
 		Plan Plan `json:"plan"`
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if json.Unmarshal(a.Review, &review) != nil || review.Plan.ID == "" {
 		return Plan{}, host, false
 	}
@@ -328,7 +313,6 @@ func (c *Controller) scopedPlan(a *HumanApproval, request humanRequest) (Plan, s
 func allowedPlanSecrets(plan Plan, allowed []string) bool {
 	// Require every referenced secret to fall inside the signed scope.
 	for _, ref := range plan.SecretRefs {
-		// Fail closed when the required identity, scope or format does not match.
 		if !containsName(allowed, ref.Name) {
 			return false
 		}
@@ -338,9 +322,7 @@ func allowedPlanSecrets(plan Plan, allowed []string) bool {
 
 // containsName performs exact identity matching with no glob or prefix expansion.
 func containsName(values []string, name string) bool {
-	// Validate each entry before accepting the complete collection.
 	for _, value := range values {
-		// Apply this check before granting authority or advancing protocol state.
 		if value == name {
 			return true
 		}
@@ -352,7 +334,6 @@ func containsName(values []string, name string) bool {
 func (c *Controller) hasLiveAuthorization(actor string) bool {
 	// Evaluate each retained grant without expanding its signed scope.
 	for _, grant := range c.state.Authorizations {
-		// Apply this check before granting authority or advancing protocol state.
 		if grant.Device == actor && c.authorizationLive(grant) && grant.hasRemainingUse() {
 			return true
 		}

@@ -17,7 +17,6 @@ import (
 func TestPlanIsReadOnlyAndRejectsUnsupportedChanges(t *testing.T) {
 	dir := t.TempDir()
 	manager, err := New(Options{StateDir: dir})
-	// Require the selected resource backend to initialize successfully.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +75,6 @@ func TestLiveDockerResourceProtocolsAndPersistence(t *testing.T) {
 			defer cancel()
 			// Retain diagnostic context while keeping fixture credentials private.
 			generic, err := New(Options{StateDir: t.TempDir(), HealthTimeout: 2 * time.Minute, OnDiagnostic: func(value string) { t.Log("protected maintenance diagnostics:", value) }})
-			// Require the selected resource backend to initialize successfully.
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -123,7 +121,6 @@ func TestLiveDockerResourceProtocolsAndPersistence(t *testing.T) {
 // TestRestoreRefusesMissingAcceptedOperation checks that unapproved restore fails before resource lookup.
 func TestRestoreRefusesMissingAcceptedOperation(t *testing.T) {
 	generic, err := New(Options{StateDir: t.TempDir()})
-	// Require the selected resource backend to initialize successfully.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +137,6 @@ func checkDockerResourceIsolation(t *testing.T, ctx context.Context, manager *Ma
 	t.Helper()
 	var err error
 	inspected, err := manager.inspect(ctx, name)
-	// Require a verified owned container before changing or reporting its state.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,17 +157,13 @@ func checkDockerResourceIsolation(t *testing.T, ctx context.Context, manager *Ma
 // dockerFixtureCommands Builds authenticated native fixture write and read commands.
 func dockerFixtureCommands(kind string, credentials model.ResourceCredentials) (write, read, env []string) {
 	env = authEnv(kind, credentials)
-	// Select the native behavior for the requested engine or lifecycle operation.
 	switch kind {
-	// Use PostgreSQL native commands and its authenticated database configuration.
 	case "postgres":
 		write = []string{"psql", "-h", "127.0.0.1", "-U", credentials.Username, "-d", "app", "-v", "ON_ERROR_STOP=1", "-c", "CREATE TABLE fixture_data (value text); INSERT INTO fixture_data VALUES ('persisted-value')"}
 		read = []string{"psql", "-h", "127.0.0.1", "-U", credentials.Username, "-d", "app", "-Atc", "SELECT value FROM fixture_data"}
-	// Use Redis native commands and its authenticated persistence configuration.
 	case "redis":
 		write = []string{"redis-cli", "--user", credentials.Username, "SET", "fixture-key", "persisted-value"}
 		read = []string{"redis-cli", "--user", credentials.Username, "GET", "fixture-key"}
-	// Use Neo4j native commands and its authenticated database configuration.
 	case "neo4j":
 		write = []string{"cypher-shell", "-a", "bolt://127.0.0.1:7687", "-u", credentials.Username, "CREATE (:Fixture {value: 'persisted-value'});"}
 		read = []string{"cypher-shell", "-a", "bolt://127.0.0.1:7687", "-u", credentials.Username, "MATCH (n:Fixture) RETURN n.value;"}

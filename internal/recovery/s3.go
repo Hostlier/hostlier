@@ -111,7 +111,6 @@ func (s *S3) List(ctx context.Context) ([]string, error) {
 	// Pagination is bounded to keep an untrusted bucket from exhausting controller memory.
 	for pager.HasMorePages() {
 		pages++
-		// Advance only after the required recovery invariant holds.
 		if pages > 10 {
 			return nil, errors.New("recovery listing limit exceeded")
 		}
@@ -123,7 +122,6 @@ func (s *S3) List(ctx context.Context) ([]string, error) {
 		// Ignore objects outside Hostlier's exact immutable identity format.
 		for _, item := range page.Contents {
 			key := strings.TrimSuffix(strings.TrimPrefix(aws.ToString(item.Key), s.Prefix), ".hbk")
-			// Propagate failure before performing the next recovery side effect.
 			if path, err := s.key(key); err == nil && path == aws.ToString(item.Key) {
 				keys = append(keys, key)
 			}

@@ -75,7 +75,6 @@ func readControllerUpdate(dir string) (controllerUpdateRecord, error) {
 		return record, model.Err("UPDATE_STATE", "Unsafe controller update record")
 	}
 	raw, err := os.ReadFile(path)
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return record, err
 	}
@@ -93,7 +92,6 @@ func readControllerUpdate(dir string) (controllerUpdateRecord, error) {
 // saveControllerUpdate commits a complete record before scheduling external work.
 func saveControllerUpdate(dir string, record controllerUpdateRecord) error {
 	raw, err := json.Marshal(record)
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return err
 	}
@@ -103,7 +101,6 @@ func saveControllerUpdate(dir string, record controllerUpdateRecord) error {
 // maintenanceAtomic publishes only flushed owner-only metadata.
 func maintenanceAtomic(path string, raw []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".receipt-")
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return err
 	}
@@ -117,7 +114,6 @@ func maintenanceAtomic(path string, raw []byte) error {
 		return err
 	}
 	d, err := os.Open(filepath.Dir(path))
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return err
 	}
@@ -146,7 +142,6 @@ func writeMaintenanceFile(f *os.File, raw []byte) error {
 // maintenanceHash verifies actual staged or installed executable bytes.
 func maintenanceHash(path string) (string, error) {
 	info, err := os.Lstat(path)
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return "", err
 	}
@@ -155,7 +150,6 @@ func maintenanceHash(path string) (string, error) {
 		return "", model.Err("UPDATE_STATE", "Controller executable must be a regular file")
 	}
 	f, err := os.Open(path)
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return "", err
 	}
@@ -171,13 +165,11 @@ func maintenanceHash(path string) (string, error) {
 // copyMaintenanceRunner keeps the initiating executable available after replacement.
 func copyMaintenanceRunner(source, dir string) error {
 	input, err := os.Open(source)
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return err
 	}
 	defer input.Close()
 	output, err := os.OpenFile(filepath.Join(dir, "runner"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0700)
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return err
 	}

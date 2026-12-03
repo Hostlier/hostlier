@@ -19,7 +19,6 @@ var fusedUUID = regexp.MustCompile(`^[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-
 // fusedRuntimeToken creates one named family credential directly into an encrypted secret revision.
 func (c *Controller) fusedRuntimeToken(r *http.Request, name, actor string) (any, error) {
 	var input fusedRuntimeTokenInput
-	// Propagate failure before publishing any connection state.
 	if err := decode(r, &input); err != nil {
 		return nil, err
 	}
@@ -32,7 +31,6 @@ func (c *Controller) fusedRuntimeToken(r *http.Request, name, actor string) (any
 		return nil, model.Err("CONFLICT", "Secret already exists; choose a new runtime-token secret")
 	}
 	v, private, err := c.usableFused(r, name)
-	// Propagate failure before publishing any connection state.
 	if err != nil {
 		return nil, err
 	}
@@ -43,7 +41,6 @@ func (c *Controller) fusedRuntimeToken(r *http.Request, name, actor string) (any
 		ID    string `json:"id"`
 	}
 	endpoint := v.EngineURL + "/workspace/app-tokens?app_family_id=" + url.QueryEscape(input.FamilyID)
-	// Propagate failure before publishing any connection state.
 	if err = engineoauth.Request(r.Context(), "POST", endpoint, private.Tokens.AccessToken, "application/json", strings.NewReader(string(body)), &response); err != nil {
 		return nil, model.Err("FUSED_OAUTH", err.Error()+"; inspect Engine token list before retrying")
 	}
@@ -52,7 +49,6 @@ func (c *Controller) fusedRuntimeToken(r *http.Request, name, actor string) (any
 		return nil, model.Err("FUSED_OAUTH", "Engine did not return a runtime token")
 	}
 	ciphertext, err := c.store.Encrypt(response.Token)
-	// Propagate failure before publishing any connection state.
 	if err != nil {
 		return nil, err
 	}

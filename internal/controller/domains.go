@@ -22,7 +22,6 @@ func (c *Controller) validateDomains(domains []string) error {
 			}
 		}
 	}
-	// Inspect accepted operations as well as active state before allowing conflicting work.
 	for _, op := range c.state.Operations {
 		// Keep domains reserved by accepted or recoverable deployments.
 		if reservedPublicOperation(op) {

@@ -65,7 +65,6 @@ func (m *enrollmentMailFixture) Send(_ context.Context, message emailauth.Messag
 func deviceFixture(t *testing.T, c *Controller) (*client.Client, string, string, *fixtureTransport) {
 	t.Helper()
 	public, private, err := ed25519.GenerateKey(rand.Reader)
-	// Stop when fixture setup or the exercised operation fails.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +75,6 @@ func deviceFixture(t *testing.T, c *Controller) (*client.Client, string, string,
 	c.state.Clients[id].PublicKey = base64.RawStdEncoding.EncodeToString(public)
 	c.mu.Unlock()
 	api, err := client.New(client.Options{URL: "https://controller.example.com", Token: client.EncodeDeviceCredential(token, private)})
-	// Stop when fixture setup or the exercised operation fails.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +88,6 @@ func TestEmailControllerEnrollmentAndSignedReconnect(t *testing.T) {
 	f := newHumanFixture(t)
 	mail := &enrollmentMailFixture{}
 	service, err := emailauth.New([]string{"owner@example.com"}, mail, "controller.example.com")
-	// Stop when fixture setup or the exercised operation fails.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +97,6 @@ func TestEmailControllerEnrollmentAndSignedReconnect(t *testing.T) {
 	id := receipt["id"].(string)
 	proof := emailauth.Proof{ID: id, Code: mail.message.Code, Signature: base64.RawStdEncoding.EncodeToString(ed25519.Sign(private, emailauth.EnrollmentMessage(service.Realm, id)))}
 	status, credential := humanHTTP(t, f.c, false, "POST", "/v1/email/verify", proof, "", "")
-	// Stop when fixture setup or the exercised operation fails.
 	if status != 200 {
 		t.Fatal(status, credential)
 	}
@@ -111,14 +107,12 @@ func TestEmailControllerEnrollmentAndSignedReconnect(t *testing.T) {
 		t.Fatal("stolen bearer alone authenticated")
 	}
 	api, err := client.New(client.Options{URL: "https://controller.example.com", Token: client.EncodeDeviceCredential(token, private)})
-	// Stop when fixture setup or the exercised operation fails.
 	if err != nil {
 		t.Fatal(err)
 	}
 	transport := &fixtureTransport{handler: f.c.Handler()}
 	api.HTTP = &http.Client{Transport: transport}
 	var result any
-	// Stop when fixture setup or the exercised operation fails.
 	if err = api.Request(context.Background(), "GET", "/v1/clients", nil, &result); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +142,6 @@ func grantFixture(t *testing.T, f *humanFixture, device string, maxUses int) *Au
 	t.Helper()
 	a := f.propose(t, "POST", "/v1/authorizations", map[string]any{"device": device, "host": "local", "apps": []string{"api"}, "secrets": []string{"allowed-secret"}, "scope": "deploy", "durationSeconds": 3600, "maxUses": maxUses})
 	status, result := approveFixtureRequest(t, f, a)
-	// Stop when fixture setup or the exercised operation fails.
 	if status != 200 {
 		t.Fatal(status, result)
 	}
@@ -160,7 +153,6 @@ func scopedProposalFixture(t *testing.T, f *humanFixture, api *client.Client, ac
 	t.Helper()
 	id := random()
 	plan := &Plan{ID: id, Actor: actor, Fingerprint: "fingerprint-" + id, Generation: f.c.state.Generation, ExpiresAt: time.Now().Add(time.Minute).UnixMilli(), Spec: model.Project{Name: name}}
-	// Select the fixture behavior required to exercise this boundary.
 	if secret != "" {
 		plan.SecretRefs = map[string]SecretRef{"allowed-secret": {Name: secret, Revision: "1"}}
 	}
@@ -169,7 +161,6 @@ func scopedProposalFixture(t *testing.T, f *humanFixture, api *client.Client, ac
 	f.c.mu.Unlock()
 	var result map[string]any
 	err := api.Request(context.Background(), "POST", "/v1/approvals", map[string]any{"method": "POST", "path": "/v1/plans/" + id + "/apply", "body": map[string]any{"approved": true, "fingerprint": plan.Fingerprint, "requestId": random()}}, &result)
-	// Stop when fixture setup or the exercised operation fails.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,13 +172,11 @@ func TestAuthorizationScopesRejectPrivilegeExpansion(t *testing.T) {
 	f := newHumanFixture(t)
 	api, actor, _, _ := deviceFixture(t, f.c)
 	grant := grantFixture(t, f, actor, 2)
-	// Exercise every case independently, including denied inputs.
 	for _, input := range []struct {
 		name, secret string
 		approved     bool
 	}{{"other-app", "", false}, {"api", "unrelated-secret", false}, {"api", "allowed-secret", true}, {"api", "", true}, {"api", "", false}} {
 		a := scopedProposalFixture(t, f, api, actor, input.name, input.secret)
-		// Stop when fixture setup or the exercised operation fails.
 		if (a["status"] == "approved") != input.approved {
 			t.Fatal(input, a)
 		}
@@ -196,7 +185,6 @@ func TestAuthorizationScopesRejectPrivilegeExpansion(t *testing.T) {
 	if grant.Uses != 2 {
 		t.Fatal("use budget incorrect", grant.Uses)
 	}
-	// Exercise every case independently, including denied inputs.
 	for _, path := range []string{"/v1/secrets/key", "/v1/hosts", "/v1/authorizations", "/v1/resources/db/action"} {
 		var result map[string]any
 		err := api.Request(context.Background(), "POST", "/v1/approvals", map[string]any{"method": "POST", "path": path, "body": map[string]any{}}, &result)
@@ -209,7 +197,6 @@ func TestAuthorizationScopesRejectPrivilegeExpansion(t *testing.T) {
 
 // TestAuthorizationExpiryRevocationAndKeyLoss invalidate outstanding automatic approvals at execution time.
 func TestAuthorizationExpiryRevocationAndKeyLoss(t *testing.T) {
-	// Exercise every case independently, including denied inputs.
 	for _, reason := range []string{"expired", "revoked", "key"} {
 		// Isolate this case so credentials and mutable state cannot leak between scenarios.
 		t.Run(reason, func(t *testing.T) {
@@ -217,19 +204,15 @@ func TestAuthorizationExpiryRevocationAndKeyLoss(t *testing.T) {
 			api, actor, _, _ := deviceFixture(t, f.c)
 			grant := grantFixture(t, f, actor, 2)
 			a := scopedProposalFixture(t, f, api, actor, "api", "")
-			// Stop when fixture setup or the exercised operation fails.
 			if a["status"] != "approved" {
 				t.Fatal(a)
 			}
 			// Keep distinct protocol outcomes on explicit execution paths.
 			switch reason {
-			// Handle only this explicit protocol outcome.
 			case "expired":
 				grant.ExpiresAt = 1
-			// Handle only this explicit protocol outcome.
 			case "revoked":
 				grant.Revoked = true
-			// Handle only this explicit protocol outcome.
 			case "key":
 				key := f.c.state.Human.Keys[grant.KeyFingerprint]
 				key.Revoked = true

@@ -14,26 +14,18 @@ func grpcPolicyEndpoint() model.Endpoint {
 // TestGRPCPolicyRejectsAmbiguousAndUnenforceablePermissions covers the real configuration boundary.
 func TestGRPCPolicyRejectsAmbiguousAndUnenforceablePermissions(t *testing.T) {
 	cases := map[string]func(*model.Endpoint){
-		// Exercise this invalid declaration independently of the valid fixture.
-		"HTTP upstream": func(e *model.Endpoint) { e.Protocol = "http" },
-		// Exercise this invalid declaration independently of the valid fixture.
-		"private listener": func(e *model.Endpoint) { e.Exposure = "private" },
-		// Exercise this invalid declaration independently of the valid fixture.
-		"empty policy": func(e *model.Endpoint) { e.GRPC.Services = nil },
-		// Exercise this invalid declaration independently of the valid fixture.
+		"HTTP upstream":     func(e *model.Endpoint) { e.Protocol = "http" },
+		"private listener":  func(e *model.Endpoint) { e.Exposure = "private" },
+		"empty policy":      func(e *model.Endpoint) { e.GRPC.Services = nil },
 		"service injection": func(e *model.Endpoint) { e.GRPC.Services["bad;service"] = e.GRPC.Services["engine.v1.EngineService"] },
-		// Exercise this invalid declaration independently of the valid fixture.
 		"wildcard method": func(e *model.Endpoint) {
 			s := e.GRPC.Services["engine.v1.EngineService"]
 			s.Methods["*"] = model.GRPCMethodPolicy{}
 		},
-		// Exercise this invalid declaration independently of the valid fixture.
 		"empty methods": func(e *model.Endpoint) { e.GRPC.Services["empty.Service"] = model.GRPCServicePolicy{} },
-		// Exercise this invalid declaration independently of the valid fixture.
 		"negative timeout": func(e *model.Endpoint) {
 			e.GRPC.Services["bad.Service"] = model.GRPCServicePolicy{IdleTimeoutSeconds: -1, Methods: map[string]model.GRPCMethodPolicy{"Call": {}}}
 		},
-		// Exercise this invalid declaration independently of the valid fixture.
 		"outside scope": func(e *model.Endpoint) { e.Route += "/fused.bridge.v1.BridgeService" },
 	}
 	// Each malformed policy is isolated from the other mutations.

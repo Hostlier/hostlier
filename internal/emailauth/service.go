@@ -55,19 +55,15 @@ type Service struct {
 
 // New requires explicit owner-approved mailbox addresses and a configured delivery backend.
 func New(emails []string, sender Sender, controller string) (*Service, error) {
-	// Stop before this invalid or unavailable state can reach the next protocol step.
 	if sender == nil || len(emails) == 0 || len(emails) > 100 {
 		return nil, fmt.Errorf("email enrollment requires a sender and 1–100 allowed addresses")
 	}
 	service := &Service{Sender: sender, Allowed: map[string]bool{}, Controller: controller, Realm: randomID(), Now: time.Now, key: make([]byte, 32), challenges: map[string]*challenge{}, recipients: map[string]budget{}}
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if _, err := rand.Read(service.key); err != nil {
 		return nil, err
 	}
-	// Validate each entry before accepting the complete collection.
 	for _, value := range emails {
 		address, err := Address(value)
-		// Propagate failure rather than continuing with incomplete or unverified state.
 		if err != nil {
 			return nil, err
 		}
@@ -79,7 +75,6 @@ func New(emails []string, sender Sender, controller string) (*Service, error) {
 // randomID generates an unguessable enrollment identity.
 func randomID() string {
 	value := make([]byte, 32)
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if _, err := rand.Read(value); err != nil {
 		panic(err)
 	}
@@ -92,7 +87,6 @@ func EnrollmentMessage(realm, id string) []byte { return emailprotocol.Enrollmen
 // PublicKey accepts one canonical Ed25519 device public key.
 func PublicKey(value string) (ed25519.PublicKey, error) {
 	raw, err := base64.RawStdEncoding.DecodeString(value)
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil || len(raw) != ed25519.PublicKeySize {
 		return nil, fmt.Errorf("invalid device public key")
 	}
@@ -109,7 +103,6 @@ func (s *Service) digest(id, email, code string) []byte {
 // takeBudget counts every attempted operation, including successful and unknown-recipient requests.
 func (s *Service) takeBudget(value *budget, window time.Duration, limit int) bool {
 	now := s.Now()
-	// Apply this check before granting authority or advancing protocol state.
 	if now.Sub(value.Start) >= window {
 		*value = budget{Start: now}
 	}
@@ -122,31 +115,25 @@ func (s *Service) Begin(ctx context.Context, request Request) (Receipt, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	receipt := Receipt{ID: randomID(), Realm: s.Realm, ExpiresAt: s.Now().Add(5 * time.Minute).UnixMilli()}
-	// Apply this check before granting authority or advancing protocol state.
 	if !s.takeBudget(&s.sends, time.Minute, 20) {
 		return receipt, fmt.Errorf("enrollment throttled")
 	}
 	address, err := Address(request.Email)
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil {
 		return receipt, fmt.Errorf("invalid enrollment request")
 	}
 	request.Email = address
 	key, err := PublicKey(request.PublicKey)
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil || request.Name == "" || len(request.Name) > 100 {
 		return receipt, fmt.Errorf("invalid enrollment request")
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if !s.Allowed[address] {
 		return receipt, nil
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if !s.reserveRecipient(address) {
 		return receipt, nil
 	}
 	number, err := rand.Int(rand.Reader, big.NewInt(1000000))
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil {
 		return receipt, err
 	}
@@ -158,7 +145,6 @@ func (s *Service) Begin(ctx context.Context, request Request) (Receipt, error) {
 	s.mu.Unlock()
 	err = s.Sender.Send(ctx, message)
 	s.mu.Lock()
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil {
 		delete(s.challenges, receipt.ID)
 	} else {
@@ -171,11 +157,9 @@ func (s *Service) Begin(ctx context.Context, request Request) (Receipt, error) {
 func (s *Service) reserveRecipient(email string) bool {
 	now := s.Now()
 	rate := s.recipients[email]
-	// Apply this check before granting authority or advancing protocol state.
 	if now.Sub(rate.Start) >= time.Hour {
 		rate = budget{Start: now}
 	}
-	// Fail closed when the required identity, scope or format does not match.
 	if rate.Count >= 3 || now.Sub(rate.Last) < time.Minute {
 		return false
 	}
@@ -184,7 +168,6 @@ func (s *Service) reserveRecipient(email string) bool {
 	s.recipients[email] = rate
 	// Expire retained entries to keep protocol memory bounded.
 	for id, entry := range s.challenges {
-		// Apply this check before granting authority or advancing protocol state.
 		if entry.Request.Email == email || !now.Before(entry.Expires) {
 			delete(s.challenges, id)
 		}
@@ -197,17 +180,14 @@ func (s *Service) Verify(proof Proof) (Request, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	invalid := fmt.Errorf("invalid or expired enrollment code")
-	// Apply this check before granting authority or advancing protocol state.
 	if !s.takeBudget(&s.guesses, time.Minute, 20) {
 		return Request{}, invalid
 	}
 	entry := s.challenges[proof.ID]
-	// Apply this check before granting authority or advancing protocol state.
 	if entry == nil {
 		return Request{}, invalid
 	}
 	entry.Attempts++
-	// Apply this check before granting authority or advancing protocol state.
 	if !entry.Ready || !s.Now().Before(entry.Expires) || entry.Attempts > 5 {
 		delete(s.challenges, proof.ID)
 		return Request{}, invalid
@@ -215,11 +195,9 @@ func (s *Service) Verify(proof Proof) (Request, error) {
 	key, _ := PublicKey(entry.Request.PublicKey)
 	signature, _ := base64.RawStdEncoding.DecodeString(proof.Signature)
 	valid := hmac.Equal(entry.Digest, s.digest(proof.ID, entry.Request.Email, proof.Code)) && ed25519.Verify(key, EnrollmentMessage(s.Realm, proof.ID), signature)
-	// Apply this check before granting authority or advancing protocol state.
 	if valid || entry.Attempts >= 5 {
 		delete(s.challenges, proof.ID)
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if !valid {
 		return Request{}, invalid
 	}

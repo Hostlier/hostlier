@@ -26,7 +26,6 @@ type eventRequester struct {
 // Request records durable acceptance and compatibility reads while rejecting accidental server cancellation requests.
 func (r *eventRequester) Request(_ context.Context, method, path string, body any, result any) error {
 	handled, call, err := r.approval.respond(method, path, body, result)
-	// Select the fixture behavior required to exercise this boundary.
 	if handled {
 		return err
 	}

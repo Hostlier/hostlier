@@ -22,7 +22,6 @@ func (m *Manager) helper(ctx context.Context, item record, entrypoint, command [
 		ID string `json:"Id"`
 	}
 	body := map[string]any{"Image": item.Spec.Image, "Hostname": "localhost", "Labels": m.labels(item.Name), "Entrypoint": entrypoint, "Cmd": command, "User": fmt.Sprintf("%d:%d", uid, uid), "HostConfig": map[string]any{"NetworkMode": "none", "Mounts": []any{map[string]string{"Type": "volume", "Source": item.Volume, "Target": "/data"}}}}
-	// Require the owned Docker API request to complete before using its result.
 	if _, err := m.api(ctx, "POST", "/containers/create?name="+name, body, &created); err != nil {
 		return nil, err
 	}
@@ -34,12 +33,10 @@ func (m *Manager) helper(ctx context.Context, item record, entrypoint, command [
 			return nil, err
 		}
 	}
-	// Require the owned Docker API request to complete before using its result.
 	if _, err := m.api(ctx, "POST", "/containers/"+created.ID+"/start", nil, nil); err != nil {
 		return nil, err
 	}
 	var status struct{ StatusCode int }
-	// Require the owned Docker API request to complete before using its result.
 	if _, err := m.api(ctx, "POST", "/containers/"+created.ID+"/wait?condition=not-running", nil, &status); err != nil {
 		return nil, err
 	}
@@ -70,7 +67,6 @@ func (m *Manager) removeMaintenanceContainer(ctx context.Context, name, resource
 		if !m.owned(existing.Config.Labels, resourceName) {
 			return model.Err("RESOURCE_OWNERSHIP", "Maintenance container belongs to another owner")
 		}
-		// Require the owned Docker API request to complete before using its result.
 		if _, err = m.api(ctx, "DELETE", "/containers/"+existing.ID+"?force=true", nil, nil); err != nil {
 			return err
 		}
@@ -85,7 +81,6 @@ func (m *Manager) maintenanceOutput(ctx context.Context, id, outputFile string) 
 	// Retrieve the tar archive when offline maintenance produced a native dump file.
 	if outputFile != "" {
 		raw, err := m.api(ctx, "GET", "/containers/"+id+"/archive?path=/tmp/"+outputFile, nil, nil)
-		// Require the owned Docker API request to complete before using its result.
 		if err != nil {
 			return nil, err
 		}
@@ -98,7 +93,6 @@ func (m *Manager) maintenanceOutput(ctx context.Context, id, outputFile string) 
 		return io.ReadAll(io.LimitReader(reader, MaxBackupBytes+1))
 	}
 	data, err := m.api(ctx, "GET", "/containers/"+id+"/logs?stdout=true&stderr=true", nil, nil)
-	// Require the owned Docker API request to complete before using its result.
 	if err != nil {
 		return nil, err
 	}

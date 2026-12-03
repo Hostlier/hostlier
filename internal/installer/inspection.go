@@ -74,7 +74,6 @@ func inspectInstallationRecord(ctx context.Context, p *Plan) {
 	if _, err := os.Lstat(filepath.Join(o.StateDir, "migration-preparation-active")); !os.IsNotExist(err) {
 		p.Errors = append(p.Errors, "Migration preparation is unresolved; inspect its retained journal and finish rollback before init or update.")
 	}
-	// Preserve failure before advancing to the next external-effect boundary.
 	if _, err := os.Lstat(filepath.Join(o.StateDir, "migration-active")); !os.IsNotExist(err) {
 		p.Errors = append(p.Errors, "Runtime migration is active; use hostlier-controller migrate status/rollback before init or update.")
 	}
@@ -88,7 +87,6 @@ func inspectInstallationRecord(ctx context.Context, p *Plan) {
 		} else {
 			p.Snapshot.Installation = &installation
 			inspectProxyMigration(p, installation)
-			// Reject incompatible state before continuing the protected migration step.
 			if installation.MasterFingerprint != "" && (installation.MasterFingerprint != o.MasterFingerprint || installation.MasterURL != "" && installation.MasterURL != o.MasterURL) {
 				p.Errors = append(p.Errors, "This controller is already pinned to a different master.")
 			}

@@ -15,7 +15,6 @@ func UpgradeImage(engine, version string) string {
 func ApprovedDatabaseImage(engine, image string) bool {
 	// Each supported transition has one independently pinned destination.
 	for _, version := range []string{"17", "8.2", "2025.01"} {
-		// Advance only after the required recovery invariant holds.
 		if candidate := UpgradeImage(engine, version); candidate != "" && candidate == image {
 			return true
 		}

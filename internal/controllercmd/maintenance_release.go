@@ -22,7 +22,6 @@ const updateReviewLifetime = 10 * time.Minute
 func prepareControllerRelease(ctx context.Context, record *controllerUpdateRecord, dir string) error {
 	stateDir := filepath.Dir(filepath.Dir(dir))
 	installed, domain, err := installedUpdateTarget(stateDir, record.ConfigPath)
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return err
 	}
@@ -32,12 +31,10 @@ func prepareControllerRelease(ctx context.Context, record *controllerUpdateRecor
 		return err
 	}
 	release, err := latestControllerRelease(ctx, client, runtime.GOARCH)
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return err
 	}
 	archive, err := downloadControllerBundle(ctx, client, release, runtime.GOARCH, dir)
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return err
 	}
@@ -79,7 +76,6 @@ func inspectControllerRelease(ctx context.Context, record *controllerUpdateRecor
 	command := exec.CommandContext(ctx, target, append(record.InitArgs, "--dry-run", "--json")...)
 	command.Env = withoutGitHubTokens(os.Environ())
 	output, err = command.Output()
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return model.Err("INSTALL_PREFLIGHT", "The verified release could not inspect this installation")
 	}

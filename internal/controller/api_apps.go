@@ -120,7 +120,6 @@ func (c *Controller) applicationLogs(r *http.Request, app *Application) (any, er
 // applicationAction validates lifecycle intent and queues work only when the application is idle.
 func (c *Controller) applicationAction(r *http.Request, app *Application, actor string) (any, error) {
 	var b actionRequest
-	// Reject malformed JSON and unrecognized request fields before using caller input.
 	if err := decode(r, &b); err != nil {
 		return nil, err
 	}

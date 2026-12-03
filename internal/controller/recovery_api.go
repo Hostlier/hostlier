@@ -26,22 +26,16 @@ type recoveryInput struct {
 func (c *Controller) apiRecovery(r *http.Request, p []string, actor string) (any, error) {
 	// Select the explicit recovery operation or native engine behavior.
 	switch p[1] {
-	// Handle only this supported recovery operation or retained state.
 	case "backup-ticks":
 		return c.recoveryTick(r)
-	// Handle only this supported recovery operation or retained state.
 	case "recovery-review":
 		return c.recoveryReviewAPI(r)
-	// Handle only this supported recovery operation or retained state.
 	case "backup-destinations":
 		return c.recoveryDestinations(r, p)
-	// Handle only this supported recovery operation or retained state.
 	case "backup-policies":
 		return c.backupPolicyAPI(r, p)
-	// Handle only this supported recovery operation or retained state.
 	case "recovery-jobs":
 		return c.recoveryJobAPI(r, p)
-	// Handle only this supported recovery operation or retained state.
 	case "upgrades", "backup-imports":
 		return c.recoveryCreateAPI(r, p)
 
@@ -51,14 +45,11 @@ func (c *Controller) apiRecovery(r *http.Request, p []string, actor string) (any
 
 // recoveryDestinations exposes only destination identity, never credentials or encryption keys.
 func (c *Controller) recoveryDestinations(r *http.Request, p []string) (any, error) {
-	// Advance only after the required recovery invariant holds.
 	if r.Method != "GET" {
 		return endpointNotFound()
 	}
-	// Advance only after the required recovery invariant holds.
 	if len(p) == 4 && (p[3] == "objects" || p[3] == "controller-objects" || p[3] == "volume-objects") {
 		d := c.opts.RecoveryDestinations[p[2]]
-		// Advance only after the required recovery invariant holds.
 		if d == nil {
 			return endpointNotFound()
 		}
@@ -76,14 +67,12 @@ func (c *Controller) recoveryDestinations(r *http.Request, p []string) (any, err
 		default:
 			keys, err = d.Objects.List(r.Context())
 		}
-		// Propagate failure before performing the next recovery side effect.
 		if err != nil {
 			return nil, model.Err("RECOVERY_STORAGE", "S3 inventory unavailable")
 		}
 		return map[string]any{"objects": keys}, nil
 	}
 	out := []map[string]string{}
-	// Inspect each retained item before advancing recovery state.
 	for id, d := range c.opts.RecoveryDestinations {
 		out = append(out, map[string]string{"id": id, "endpoint": d.Endpoint, "region": d.Region, "bucket": d.Bucket, "prefix": d.Prefix, "fingerprint": d.Fingerprint()})
 	}
@@ -92,7 +81,6 @@ func (c *Controller) recoveryDestinations(r *http.Request, p []string) (any, err
 
 // backupPolicyAPI binds recurring authority to a source, storage identity and finite retention policy.
 func (c *Controller) backupPolicyAPI(r *http.Request, p []string) (any, error) {
-	// Advance only after the required recovery invariant holds.
 	if r.Method == "GET" && len(p) == 2 {
 		policies, err := collectionMap[*BackupPolicy](r.Context(), c.store, "backupPolicies", store.CollectionQuery{})
 		if err != nil {
@@ -101,16 +89,13 @@ func (c *Controller) backupPolicyAPI(r *http.Request, p []string) (any, error) {
 		points, err := collectionMap[RemoteRecoveryPoint](r.Context(), c.store, "recoveryPoints", store.CollectionQuery{})
 		return map[string]any{"policies": policies, "points": points}, err
 	}
-	// Advance only after the required recovery invariant holds.
 	if r.Method == "POST" && len(p) == 2 {
 		var input recoveryInput
-		// Propagate failure before performing the next recovery side effect.
 		if err := decode(r, &input); err != nil {
 			return nil, err
 		}
 		return c.createBackupPolicy(r, input)
 	}
-	// Advance only after the required recovery invariant holds.
 	if len(p) != 4 || r.Method != "POST" {
 		return endpointNotFound()
 	}
@@ -120,21 +105,17 @@ func (c *Controller) backupPolicyAPI(r *http.Request, p []string) (any, error) {
 // backupPolicyAction executes only a separately approved run or disable operation.
 func (c *Controller) backupPolicyAction(r *http.Request, p []string) (any, error) {
 	policy := c.state.BackupPolicies[p[2]]
-	// Advance only after the required recovery invariant holds.
 	if policy == nil {
 		return endpointNotFound()
 	}
-	// Propagate failure before performing the next recovery side effect.
 	if err := emptyBody(r); err != nil {
 		return nil, err
 	}
-	// Advance only after the required recovery invariant holds.
 	if p[3] == "disable" {
 		policy.Enabled = false
 		c.state.Generation++
 		return policy, nil
 	}
-	// Advance only after the required recovery invariant holds.
 	if p[3] == "run" {
 		return c.queueBackup(policy)
 	}
@@ -175,16 +156,13 @@ func (c *Controller) createBackupPolicy(r *http.Request, input recoveryInput) (a
 		return policy, nil
 	}
 	source, err := c.validateRecoverySource(input.Resource)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return nil, err
 	}
-	// Propagate failure before performing the next recovery side effect.
 	if _, err = c.recoveryDestination(input.Destination, input.DestinationFingerprint); err != nil {
 		return nil, err
 	}
 	policy := &BackupPolicy{Name: input.Name, Resource: input.Resource, Destination: input.Destination, DestinationFingerprint: input.DestinationFingerprint, EverySeconds: input.EverySeconds, Retain: input.Retain, Spec: source.Spec, Enabled: true, NextRun: c.opts.Now().Add(time.Duration(input.EverySeconds) * time.Second).UnixMilli()}
-	// Advance only after the required recovery invariant holds.
 	if approval, ok := r.Context().Value(humanExecutionKey{}).(*HumanApproval); ok {
 		policy.KeyFingerprint = approval.CredentialID
 	}
@@ -232,7 +210,6 @@ func (c *Controller) queueBackup(policy *BackupPolicy) (any, error) {
 		return c.queueLocalBackup(policy)
 	}
 	source, err := c.validateRecoverySource(policy.Resource)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +261,6 @@ func (c *Controller) queueLocalBackup(policy *BackupPolicy) (any, error) {
 // queueUpgrade reserves both database names before creating any new engine or fencing the original.
 func (c *Controller) queueUpgrade(input recoveryInput) (any, error) {
 	source, err := c.validateRecoverySource(input.Resource)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return nil, err
 	}
@@ -297,7 +273,6 @@ func (c *Controller) queueUpgrade(input recoveryInput) (any, error) {
 	if image == "" || input.Target == source.Name || c.state.Resources[input.Target] != nil || c.resourceBusy(input.Target) {
 		return nil, model.Err("UPGRADE_PREFLIGHT", "Choose a supported transition and an unused target name")
 	}
-	// Propagate failure before performing the next recovery side effect.
 	if _, err = c.recoveryDestination(input.Destination, input.DestinationFingerprint); err != nil {
 		return nil, err
 	}
@@ -305,7 +280,6 @@ func (c *Controller) queueUpgrade(input recoveryInput) (any, error) {
 	spec.Name = input.Target
 	spec.Image = image
 	planned, err := c.opts.ResourceManager.Plan(c.ctx, spec)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return nil, model.Err("UPGRADE_PREFLIGHT", "Upgrade target specification cannot be planned")
 	}
@@ -321,7 +295,6 @@ func (c *Controller) acceptRecoveryJob(job *RecoveryJob) (any, error) {
 	}
 	c.state.RecoveryJobs[job.ID] = job
 	c.state.Generation++
-	// Propagate failure before performing the next recovery side effect.
 	if err := c.store.Save(c.state); err != nil {
 		delete(c.state.RecoveryJobs, job.ID)
 		return nil, err
@@ -332,16 +305,13 @@ func (c *Controller) acceptRecoveryJob(job *RecoveryJob) (any, error) {
 
 // recoveryCreateAPI validates complete mutation input before selecting upgrade or portable import.
 func (c *Controller) recoveryCreateAPI(r *http.Request, p []string) (any, error) {
-	// Advance only after the required recovery invariant holds.
 	if r.Method != "POST" || len(p) != 2 {
 		return endpointNotFound()
 	}
 	var input recoveryInput
-	// Propagate failure before performing the next recovery side effect.
 	if err := decode(r, &input); err != nil {
 		return nil, err
 	}
-	// Advance only after the required recovery invariant holds.
 	if p[1] == "upgrades" {
 		return c.queueUpgrade(input)
 	}

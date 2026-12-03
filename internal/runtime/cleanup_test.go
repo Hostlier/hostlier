@@ -16,23 +16,19 @@ func TestCleanupRetrySurvivesRestart(t *testing.T) {
 	deleted := map[string]bool{}
 	fail := true
 	r := retryCleanupRuntime(t, deleted, &fail)
-	// Check the fixture or cleanup invariant before proceeding.
 	if err := r.writeCleanup(failedGroupCleanup{App: "app", Containers: []string{"sidecar", "candidate", "anchor"}}); err != nil {
 		t.Fatal(err)
 	}
-	// Check the fixture or cleanup invariant before proceeding.
 	if _, err := r.CleanupFailed(context.Background()); err == nil || deleted["anchor"] {
 		t.Fatal("anchor removed before failed member", err)
 	}
 	fail = false
 	restarted := &Runtime{options: r.options, owner: r.owner, docker: r.docker}
 	count, err := restarted.CleanupFailed(context.Background())
-	// Check the fixture or cleanup invariant before proceeding.
 	if err != nil || count != 1 || !deleted["candidate"] || !deleted["anchor"] {
 		t.Fatal(count, deleted, err)
 	}
 	files, err := os.ReadDir(filepath.Join(r.options.StateDir, "runtime-cleanup"))
-	// Check the fixture or cleanup invariant before proceeding.
 	if err != nil || len(files) != 0 {
 		t.Fatal("completed journal retained", files, err)
 	}
@@ -116,16 +112,12 @@ func retryCleanupRuntime(t *testing.T, deleted map[string]bool, fail *bool) *Run
 	t.Helper()
 	var r *Runtime
 	r = dockerSafetyRuntime(t,
-		// Supply controlled state for this cleanup boundary.
 		func(req *http.Request) (int, string) {
 			id := strings.Split(strings.TrimPrefix(req.URL.Path, "/containers/"), "/")[0]
-			// Check the fixture or cleanup invariant before proceeding.
 			if deleted[id] {
 				return 404, `{}`
 			}
-			// Check the fixture or cleanup invariant before proceeding.
 			if req.Method == "DELETE" {
-				// Check the fixture or cleanup invariant before proceeding.
 				if id == "candidate" && *fail {
 					return 500, `{}`
 				}
@@ -143,13 +135,10 @@ func TestRollbackCleansAnchorWithoutPrimary(t *testing.T) {
 	deleted := false
 	var r *Runtime
 	r = dockerSafetyRuntime(t,
-		// Supply controlled state for this cleanup boundary.
 		func(req *http.Request) (int, string) {
-			// Check the fixture or cleanup invariant before proceeding.
 			if req.Context().Err() != nil {
 				t.Error("cleanup reused cancelled context")
 			}
-			// Check the fixture or cleanup invariant before proceeding.
 			if req.Method == "DELETE" {
 				deleted = true
 				return 204, ""
@@ -161,7 +150,6 @@ func TestRollbackCleansAnchorWithoutPrimary(t *testing.T) {
 	cancel()
 	d := dockerDeployment{runtime: r, ctx: ctx, spec: model.Project{Name: "app", Version: 2}, anchor: "anchor"}
 	d.rollback()
-	// Check the fixture or cleanup invariant before proceeding.
 	if !deleted {
 		t.Fatal("empty primary suppressed anchor cleanup")
 	}
@@ -171,29 +159,23 @@ func TestRollbackCleansAnchorWithoutPrimary(t *testing.T) {
 func TestCleanupProtectsAdoptedAndForeignContainers(t *testing.T) {
 	requests := 0
 	r := dockerSafetyRuntime(t,
-		// Supply controlled state for this cleanup boundary.
 		func(req *http.Request) (int, string) {
 			requests++
 			return 200, `{"Config":{"Labels":{"io.hostlier.owner":"other"}}}`
 		})
 	s := state{Apps: map[string]appRecord{"app": {Deployment: model.Deployment{RuntimeID: "adopted"}}}, Retained: map[string]appRecord{}}
-	// Check the fixture or cleanup invariant before proceeding.
 	if err := r.save(s); err != nil {
 		t.Fatal(err)
 	}
-	// Check the fixture or cleanup invariant before proceeding.
 	if err := r.writeCleanup(failedGroupCleanup{App: "app", Containers: []string{"adopted"}}); err != nil {
 		t.Fatal(err)
 	}
-	// Check the fixture or cleanup invariant before proceeding.
 	if _, err := r.CleanupFailed(context.Background()); err != nil || requests != 0 {
 		t.Fatal("adopted container touched", err, requests)
 	}
-	// Check the fixture or cleanup invariant before proceeding.
 	if err := r.writeCleanup(failedGroupCleanup{App: "app", Containers: []string{"foreign"}}); err != nil {
 		t.Fatal(err)
 	}
-	// Check the fixture or cleanup invariant before proceeding.
 	if _, err := r.CleanupFailed(context.Background()); err == nil || requests != 1 {
 		t.Fatal("foreign ownership ignored", err, requests)
 	}
@@ -201,28 +183,22 @@ func TestCleanupProtectsAdoptedAndForeignContainers(t *testing.T) {
 
 // TestCleanupNetworkOwnership permits only an empty owned network without retained application references.
 func TestCleanupNetworkOwnership(t *testing.T) {
-	// Check the fixture or cleanup invariant before proceeding.
 	for _, mode := range []string{"empty", "consumer", "foreign", "retained"} {
 		t.Run(mode,
-			// Supply controlled state for this cleanup boundary.
 			func(t *testing.T) {
 				deleted := false
 				var r *Runtime
 				r = dockerSafetyRuntime(t,
-					// Supply controlled state for this cleanup boundary.
 					func(req *http.Request) (int, string) {
-						// Check the fixture or cleanup invariant before proceeding.
 						if req.Method == "DELETE" {
 							deleted = true
 							return 204, ""
 						}
 						labels := r.labels("app")
-						// Check the fixture or cleanup invariant before proceeding.
 						if mode == "foreign" {
 							labels["io.hostlier.owner"] = "other"
 						}
 						consumers := map[string]any{}
-						// Check the fixture or cleanup invariant before proceeding.
 						if mode == "consumer" {
 							consumers["other-app"] = map[string]any{}
 						}
@@ -231,7 +207,6 @@ func TestCleanupNetworkOwnership(t *testing.T) {
 					})
 				job := failedGroupCleanup{App: "app", Network: r.applicationNetwork("app")}
 				_ = r.cleanGroupNetwork(context.Background(), job, map[string]bool{"network:app": mode == "retained"})
-				// Check the fixture or cleanup invariant before proceeding.
 				if deleted != (mode == "empty") {
 					t.Fatal("network ownership boundary", mode, deleted)
 				}

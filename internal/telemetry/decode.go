@@ -106,18 +106,15 @@ func invalid(reason string) error { return fmt.Errorf("%w: %s", ErrInvalid, reas
 // decode validates the outer signal and all accepted sample records.
 func decode(signal string, body []byte, scope Scope, resolve Resolver, now time.Time) ([]Record, Result, error) {
 	e, err := decodeEnvelope(signal, body, scope, resolve)
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if err != nil {
 		return nil, Result{}, err
 	}
 	d := decoder{scope: scope, resolve: resolve, now: now}
-	// Apply the bounded special case before continuing record processing.
 	if signal == "metrics" {
 		err = d.metrics(e.ResourceMetrics)
 	} else {
 		err = d.logs(e.ResourceLogs)
 	}
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if d.result.Rejected > 0 {
 		d.result.Message = "Unsupported, unowned or stale observations were rejected"
 	}
@@ -128,24 +125,19 @@ func decode(signal string, body []byte, scope Scope, resolve Resolver, now time.
 // and retains allowlisted non-identity metric dimensions such as Kubernetes volume names.
 func (d *decoder) identity(r resourceAttributes) (Identity, map[string]json.RawMessage, error) {
 	attrs, err := attributes(r.Attributes)
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if err != nil {
 		return Identity{}, nil, err
 	}
 	resource := Resource{}
-	// Validate each bounded entry before carrying it into the next stage.
 	for k, v := range attrs {
 		var a map[string]json.RawMessage
 		_ = json.Unmarshal(v, &a)
-		// Validate each bounded entry before carrying it into the next stage.
 		for _, typ := range []string{"stringValue", "intValue", "doubleValue", "boolValue"} {
 			value, ok := a[typ]
-			// Skip absent values without inventing observations.
 			if !ok {
 				continue
 			}
 			var str string
-			// Apply the bounded special case before continuing record processing.
 			if json.Unmarshal(value, &str) == nil {
 				resource[k] = str
 			} else {
@@ -154,11 +146,9 @@ func (d *decoder) identity(r resourceAttributes) (Identity, map[string]json.RawM
 		}
 	}
 	id, err := d.resolve(resource)
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if err != nil {
 		return Identity{}, nil, err
 	}
-	// Validate each bounded entry before carrying it into the next stage.
 	for _, s := range []string{id.Application, id.Revision, id.Component, id.Pod, id.Node, id.Instance} {
 		// Reject identity length before accepting untrusted telemetry.
 		if len(s) > 256 {
@@ -197,7 +187,6 @@ func (d *decoder) admit() error {
 
 // add records a fresh observation or reports an explicit partial-success rejection.
 func (d *decoder) add(r Record) {
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if r.ObservedAt.Before(d.now.Add(-Retention)) || r.ObservedAt.After(d.now.Add(5*time.Minute)) {
 		d.result.Rejected++
 		return
@@ -211,12 +200,10 @@ func (d *decoder) add(r Record) {
 
 // timestamp accepts OTLP decimal uint64 timestamps within Go's nanosecond range.
 func timestamp(raw json.RawMessage, fallback time.Time) (time.Time, error) {
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if len(raw) == 0 {
 		return fallback, nil
 	}
 	var s string
-	// Apply the bounded special case before continuing record processing.
 	if json.Unmarshal(raw, &s) != nil {
 		s = string(raw)
 	}
@@ -225,7 +212,6 @@ func timestamp(raw json.RawMessage, fallback time.Time) (time.Time, error) {
 	if err != nil || n < 0 {
 		return time.Time{}, invalid("timestamp")
 	}
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if n == 0 {
 		return fallback, nil
 	}
@@ -239,13 +225,11 @@ func attributes(input []attribute) (map[string]json.RawMessage, error) {
 		return nil, invalid("too many attributes")
 	}
 	result := make(map[string]json.RawMessage, len(input))
-	// Validate each bounded entry before carrying it into the next stage.
 	for _, a := range input {
 		// Reject attribute key before accepting untrusted telemetry.
 		if len(a.Key) == 0 || len(a.Key) > 256 || result[a.Key] != nil {
 			return nil, invalid("attribute key")
 		}
-		// Stop on failed validation or I/O before exposing a successful observation.
 		if err := anyValue(a.Value, 0); err != nil {
 			return nil, err
 		}
@@ -265,7 +249,6 @@ func anyValue(raw json.RawMessage, depth int) error {
 	if json.Unmarshal(raw, &v) != nil || len(v) != 1 {
 		return invalid("AnyValue")
 	}
-	// Validate each bounded entry before carrying it into the next stage.
 	for key, value := range v {
 		return validateValue(key, value, depth)
 	}
@@ -276,26 +259,20 @@ func anyValue(raw json.RawMessage, depth int) error {
 func validateValue(key string, value json.RawMessage, depth int) error {
 	// Dispatch only the explicitly supported OTLP value representations.
 	switch key {
-	// Validate this OTLP representation using its type-specific bounds.
 	case "stringValue", "bytesValue":
 		return stringValue(value)
-	// Validate this OTLP representation using its type-specific bounds.
 	case "intValue":
 		return integerValue(value)
-	// Validate this OTLP representation using its type-specific bounds.
 	case "doubleValue":
 		return doubleValue(value)
-	// Validate this OTLP representation using its type-specific bounds.
 	case "boolValue":
 		var b bool
 		// Reject boolean value before accepting untrusted telemetry.
 		if json.Unmarshal(value, &b) != nil {
 			return invalid("boolean value")
 		}
-	// Validate this OTLP representation using its type-specific bounds.
 	case "arrayValue":
 		return arrayValue(value, depth)
-	// Validate this OTLP representation using its type-specific bounds.
 	case "kvlistValue":
 		return mapValue(value, depth)
 	// Reject unknown representations instead of guessing their meaning.
@@ -318,7 +295,6 @@ func stringValue(value json.RawMessage) error {
 // integerValue validates lossless signed 64-bit OTLP integer syntax.
 func integerValue(value json.RawMessage) error {
 	var s string
-	// Apply the bounded special case before continuing record processing.
 	if json.Unmarshal(value, &s) != nil {
 		s = string(value)
 	}
@@ -348,9 +324,7 @@ func arrayValue(value json.RawMessage, depth int) error {
 	if json.Unmarshal(value, &a) != nil || len(a.Values) > 64 {
 		return invalid("array value")
 	}
-	// Validate each bounded entry before carrying it into the next stage.
 	for _, item := range a.Values {
-		// Stop on failed validation or I/O before exposing a successful observation.
 		if err := anyValue(item, depth+1); err != nil {
 			return err
 		}
@@ -368,14 +342,12 @@ func mapValue(value json.RawMessage, depth int) error {
 		return invalid("map value")
 	}
 	keys := map[string]bool{}
-	// Validate each bounded entry before carrying it into the next stage.
 	for _, item := range a.Values {
 		// Reject map key before accepting untrusted telemetry.
 		if len(item.Key) > 256 || keys[item.Key] {
 			return invalid("map key")
 		}
 		keys[item.Key] = true
-		// Stop on failed validation or I/O before exposing a successful observation.
 		if err := anyValue(item.Value, depth+1); err != nil {
 			return err
 		}

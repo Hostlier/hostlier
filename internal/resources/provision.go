@@ -19,7 +19,6 @@ func (m *Manager) ready(ctx context.Context, spec model.ResourceSpec, c model.Re
 	// Poll authenticated engine health until success or context timeout.
 	for {
 		current, err := m.inspect(ctx, spec.Name)
-		// Require a verified owned container before changing or reporting its state.
 		if err != nil {
 			return err
 		}
@@ -51,7 +50,6 @@ func (m *Manager) Provision(ctx context.Context, input model.ResourceSpec, opera
 	}
 	c := operation.Credentials
 	state, err := m.read()
-	// Require valid persisted resource state before looking up or changing records.
 	if err != nil {
 		return model.Resource{}, err
 	}
@@ -104,18 +102,14 @@ func (m *Manager) createResourceContainer(ctx context.Context, spec model.Resour
 	mount := "/data"
 	port := 6379
 	body := map[string]any{"Image": spec.Image, "Labels": m.labels(spec.Name)}
-	// Select the native behavior for the requested engine or lifecycle operation.
 	switch spec.Type {
-	// Use PostgreSQL native commands and its authenticated database configuration.
 	case "postgres":
 		mount = "/var/lib/postgresql/data"
 		port = 5432
 		env = []string{"POSTGRES_USER=" + c.Username, "POSTGRES_PASSWORD=" + c.Password, "POSTGRES_DB=" + c.Database, "POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=scram-sha-256"}
-	// Use Neo4j native commands and its authenticated database configuration.
 	case "neo4j":
 		port = 7687
 		env = []string{"NEO4J_AUTH=" + c.Username + "/" + c.Password, "NEO4J_server_memory_heap_initial__size=256m", "NEO4J_server_memory_heap_max__size=512m", "NEO4J_server_memory_pagecache_size=256m"}
-	// Use Redis native commands and its authenticated persistence configuration.
 	case "redis":
 		body["Cmd"] = []string{"redis-server", "/tmp/hostlier-redis.conf"}
 	}
@@ -130,12 +124,10 @@ func (m *Manager) createResourceContainer(ctx context.Context, spec model.Resour
 		}
 	}
 	body["NetworkingConfig"] = map[string]any{"EndpointsConfig": map[string]any{m.network(spec.Name): map[string]any{"Aliases": []string{m.container(spec.Name)}}}}
-	// Require the owned Docker API request to complete before using its result.
 	if _, err = m.api(ctx, "POST", "/containers/create?name="+url.QueryEscape(m.container(spec.Name)), body, nil); err != nil {
 		return container{}, err
 	}
 	current, err := m.inspect(ctx, spec.Name)
-	// Require a verified owned container before changing or reporting its state.
 	if err != nil {
 		return container{}, err
 	}
@@ -160,7 +152,6 @@ func (m *Manager) startResource(ctx context.Context, current container, spec mod
 				return err
 			}
 		}
-		// Require the owned Docker API request to complete before using its result.
 		if _, err = m.api(ctx, "POST", "/containers/"+current.ID+"/start", nil, nil); err != nil {
 			return err
 		}
@@ -175,7 +166,6 @@ func (m *Manager) pullResourceImage(ctx context.Context, spec model.ResourceSpec
 		operation.OnEvent(model.Event{Level: "info", Step: "resource-pull", Message: "Pulling approved immutable resource image"})
 	}
 	output, pullErr := m.api(ctx, "POST", "/images/create?fromImage="+url.QueryEscape(spec.Image), nil, nil)
-	// Require the owned Docker API request to complete before using its result.
 	if pullErr != nil {
 		return pullErr
 	}
@@ -193,15 +183,11 @@ func (m *Manager) pullResourceImage(ctx context.Context, spec model.ResourceSpec
 // readinessCommand probes each engine through its authenticated native protocol.
 func readinessCommand(engine string, c model.ResourceCredentials) []string {
 	var command []string
-	// Select the native behavior for the requested engine or lifecycle operation.
 	switch engine {
-	// Use PostgreSQL native commands and its authenticated database configuration.
 	case "postgres":
 		command = []string{"psql", "-h", "127.0.0.1", "-U", c.Username, "-d", c.Database, "-Atc", "SELECT 1"}
-	// Use Redis native commands and its authenticated persistence configuration.
 	case "redis":
 		command = []string{"redis-cli", "--user", c.Username, "PING"}
-	// Use Neo4j native commands and its authenticated database configuration.
 	case "neo4j":
 		command = []string{"cypher-shell", "-a", "bolt://127.0.0.1:7687", "-u", c.Username, "RETURN 1;"}
 	}
@@ -252,7 +238,6 @@ func (m *Manager) approvedResourceSpec(ctx context.Context, input model.Resource
 		return model.ResourceSpec{}, err
 	}
 	spec := plan.Spec
-	// Validate engine credentials before issuing authenticated commands.
 	if err = validateCredentials(spec.Type, c); err != nil {
 		return model.ResourceSpec{}, err
 	}

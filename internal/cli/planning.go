@@ -26,7 +26,6 @@ func (s *session) prepareReviewedPlan(flow planFlow, plan *map[string]any) error
 		return s.request("POST", flow.path, flow.body, plan)
 	}
 	receipt, err := s.acceptPlanning(flow)
-	// Stop before publishing an incomplete or invalid preparation.
 	if err != nil {
 		return err
 	}
@@ -36,19 +35,16 @@ func (s *session) prepareReviewedPlan(flow planFlow, plan *map[string]any) error
 
 // asynchronousPlan selects workflows independent of provider package naming.
 func asynchronousPlan(flow planFlow) bool {
-	// Keep private preparation within its bounded validated contract.
 	if flow.path != "/v1/plans" {
 		return false
 	}
 	raw, err := json.Marshal(flow.body)
-	// Stop before publishing an incomplete or invalid preparation.
 	if err != nil {
 		return false
 	}
 	var body struct {
 		Spec model.Project `json:"spec"`
 	}
-	// Keep private preparation within its bounded validated contract.
 	if json.Unmarshal(raw, &body) != nil {
 		return false
 	}
@@ -59,14 +55,12 @@ func asynchronousPlan(flow planFlow) bool {
 func (s *session) acceptPlanning(flow planFlow) (planningReceipt, error) {
 	body := map[string]any{"requestId": client.RequestID(), "request": flow.body}
 	var receipt planningReceipt
-	// Check each declared identity against the explicit contract.
 	for {
 		err := s.request("POST", "/v1/planning", body, &receipt)
 		// Only connection failures permit replay of the immutable accepted request.
 		if planningErrorCode(err) != "CONNECTION" {
 			return receipt, err
 		}
-		// Stop before publishing an incomplete or invalid preparation.
 		if err := s.pause(); err != nil {
 			return receipt, err
 		}
@@ -96,7 +90,6 @@ func (s *session) finishPlanning(receipt planningReceipt, plan *map[string]any) 
 // planningErrorCode classifies safe controller errors without inspecting transport diagnostics.
 func planningErrorCode(err error) string {
 	var failure *model.Error
-	// Stop before publishing an incomplete or invalid preparation.
 	if errors.As(err, &failure) {
 		return failure.Code
 	}

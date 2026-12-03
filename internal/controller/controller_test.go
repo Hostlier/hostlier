@@ -38,7 +38,6 @@ func (r *recordingRuntime) InspectImage(context.Context, string) (model.ImageInf
 
 // Deploy supports deploy in the integration fixture.
 func (r *recordingRuntime) Deploy(ctx context.Context, p model.Project, c model.DeployContext) (model.Deployment, error) {
-	// Fail immediately if fixture setup or execution fails.
 	if r.gate != nil {
 		// Wait for completion or cancellation without blocking indefinitely.
 		select {
@@ -49,7 +48,6 @@ func (r *recordingRuntime) Deploy(ctx context.Context, p model.Project, c model.
 			return model.Deployment{}, ctx.Err()
 		}
 	}
-	// Fail immediately if fixture setup or execution fails.
 	if c.OnEvent != nil {
 		c.OnEvent(model.Event{Level: "info", Step: "health", Message: c.Secrets["KEY"]})
 	}
@@ -58,7 +56,6 @@ func (r *recordingRuntime) Deploy(ctx context.Context, p model.Project, c model.
 	r.calls++
 	r.values = c.Secrets
 	r.networks = c.DependencyNetworks
-	// Fail immediately if fixture setup or execution fails.
 	if r.fail {
 		return model.Deployment{}, errors.New(c.Secrets["KEY"])
 	}
@@ -114,7 +111,6 @@ func (c *testClock) AddDate(years, months, days int) {
 func newTestController(t *testing.T, dir string, r model.Runtime, now func() time.Time) *Controller {
 	t.Helper()
 	c, err := New(Options{StateDir: dir, Config: model.ServerConfig{Version: 1, Domains: []string{"example.com"}}, Runtime: r, Hostname: "hostlier.example.com", Now: now, PairingTTL: time.Minute})
-	// Fail immediately if fixture setup or execution fails.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,18 +128,15 @@ func testCredentials(c *Controller, name string) map[string]any {
 func call(t *testing.T, c *Controller, local bool, method, path string, body any, token string) (int, map[string]any) {
 	t.Helper()
 	var data []byte
-	// Fail immediately if fixture setup or execution fails.
 	if body != nil {
 		data, _ = json.Marshal(body)
 	}
 	r := httptest.NewRequest(method, path, bytes.NewReader(data))
 	r.RemoteAddr = "192.0.2.10:10000"
-	// Fail immediately if fixture setup or execution fails.
 	if token != "" {
 		r.Header.Set("Authorization", "Bearer "+token)
 	}
 	w := httptest.NewRecorder()
-	// Fail immediately if fixture setup or execution fails.
 	if local {
 		c.LocalHandler().ServeHTTP(w, r)
 	} else {
@@ -177,7 +170,6 @@ func wait(t *testing.T, c *Controller, id string) map[string]any {
 	// Poll within a wall-clock bound instead of assuming each API observation is instantaneous.
 	for time.Now().Before(deadline) {
 		_, o := call(t, c, true, "GET", "/v1/operations/"+id, nil, "")
-		// Require the expected operation state.
 		if o["status"] != "queued" && o["status"] != "running" {
 			return o
 		}
@@ -192,7 +184,6 @@ func closeController(t *testing.T, c *Controller) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second*5)
 	defer cancel()
-	// Fail immediately if fixture setup or execution fails.
 	if err := c.Close(ctx); err != nil {
 		t.Error(err)
 	}
@@ -206,19 +197,16 @@ func TestPairingBothDirectionsRevocationExpiryAndRestart(t *testing.T) {
 	// Use the test clock to exercise durable enrollment expiry.
 	c := newTestController(t, dir, r, clock.Now)
 	status, _ := call(t, c, false, "GET", "/v1/status", nil, "")
-	// Require the expected HTTP status for this request.
 	if status != 401 {
 		t.Fatal(status)
 	}
 	_, issued := call(t, c, true, "POST", "/v1/pairing/tokens", map[string]any{"name": "laptop"}, "")
 	status, paired := call(t, c, false, "POST", "/v1/pairing/redeem", map[string]any{"name": "laptop", "token": issued["token"]}, "")
-	// Require the expected HTTP status for this request.
 	if status != 200 {
 		t.Fatal(paired)
 	}
 	credential := paired["token"].(string)
 	status, _ = call(t, c, false, "GET", "/v1/status", nil, credential)
-	// Require the expected HTTP status for this request.
 	if status != 200 {
 		t.Fatal(status)
 	}
@@ -227,21 +215,18 @@ func TestPairingBothDirectionsRevocationExpiryAndRestart(t *testing.T) {
 	c = newTestController(t, dir, r, clock.Now)
 	defer closeController(t, c)
 	status, _ = call(t, c, false, "POST", "/v1/pairing/redeem", map[string]any{"name": "replay", "token": issued["token"]}, "")
-	// Require the expected HTTP status for this request.
 	if status != 403 {
 		t.Fatal(status)
 	}
 	req := assertRequestedPairing(t, c)
 	call(t, c, true, "POST", "/v1/clients/"+paired["clientId"].(string)+"/revoke", map[string]any{}, "")
 	status, _ = call(t, c, false, "GET", "/v1/status", nil, credential)
-	// Require the expected HTTP status for this request.
 	if status != 401 {
 		t.Fatal(status)
 	}
 	_, late := call(t, c, true, "POST", "/v1/pairing/tokens", map[string]any{"name": "late"}, "")
 	clock.Add(time.Hour)
 	status, _ = call(t, c, false, "POST", "/v1/pairing/redeem", map[string]any{"name": "late", "token": late["token"]}, "")
-	// Require the expected HTTP status for this request.
 	if status != 403 {
 		t.Fatal(status)
 	}
@@ -271,7 +256,6 @@ func TestApprovalSecretsReplayRollbackAndFailureRedaction(t *testing.T) {
 	spec := project()
 	spec.Secrets = map[string]string{"KEY": "key"}
 	status, plan := call(t, c, true, "POST", "/v1/plans", map[string]any{"spec": spec}, "")
-	// Require the expected HTTP status for this request.
 	if status != 200 {
 		t.Fatal(plan)
 	}
@@ -283,14 +267,12 @@ func TestApprovalSecretsReplayRollbackAndFailureRedaction(t *testing.T) {
 	r.mu.Unlock()
 	path := "/v1/plans/" + plan["id"].(string) + "/apply"
 	status, _ = call(t, c, true, "POST", path, map[string]any{"fingerprint": plan["fingerprint"], "requestId": "apply"}, "")
-	// Require the expected HTTP status for this request.
 	if status != 403 {
 		t.Fatal(status)
 	}
 	body := map[string]any{"approved": true, "fingerprint": plan["fingerprint"], "requestId": "apply"}
 	_, accepted := call(t, c, true, "POST", path, body, "")
 	op := wait(t, c, accepted["operationId"].(string))
-	// Require the expected operation state.
 	if op["status"] != "succeeded" {
 		t.Fatal(op)
 	}
@@ -316,7 +298,6 @@ func TestStalePlansAndPendingRouteReservations(t *testing.T) {
 	_, stale := call(t, c, true, "POST", "/v1/plans", map[string]any{"spec": project()}, "")
 	call(t, c, true, "PUT", "/v1/secrets/key", map[string]any{"value": "x", "requestId": "s"}, "")
 	status, _ := call(t, c, true, "POST", "/v1/plans/"+stale["id"].(string)+"/apply", map[string]any{"approved": true, "fingerprint": stale["fingerprint"], "requestId": "old"}, "")
-	// Require the expected HTTP status for this request.
 	if status != 409 {
 		t.Fatal(status)
 	}
@@ -325,7 +306,6 @@ func TestStalePlansAndPendingRouteReservations(t *testing.T) {
 	other := project()
 	other.Name = "other"
 	status, out := call(t, c, true, "POST", "/v1/plans", map[string]any{"spec": other}, "")
-	// Require the expected HTTP status for this request.
 	if status != 409 || code(out) != "ROUTE_CONFLICT" {
 		t.Fatal(status, out)
 	}
@@ -343,18 +323,15 @@ func TestDualListenersUnixPrivilegesAndStrictBodies(t *testing.T) {
 		t.Skipf("local listener unavailable: %v", err)
 	}
 	response, err := http.Get("http://" + c.Address() + "/v1/status")
-	// Fail immediately if fixture setup or execution fails.
 	if err != nil {
 		t.Fatal(err)
 	}
 	io.Copy(io.Discard, response.Body)
 	response.Body.Close()
-	// Fail immediately if fixture setup or execution fails.
 	if response.StatusCode != 401 {
 		t.Fatal(response.StatusCode)
 	}
 	status, _ := call(t, c, true, "POST", "/v1/pairing/tokens", map[string]any{"name": "x", "unknown": true}, "")
-	// Require the expected HTTP status for this request.
 	if status != 400 {
 		t.Fatal(status)
 	}
@@ -367,7 +344,6 @@ func TestInterruptedJobsAreActionableAndReplayNeverCreatesNewExecution(t *testin
 	c := newTestController(t, dir, r, nil)
 	c.mu.Lock()
 	c.state.Operations["accepted"] = &Operation{ID: "accepted", Name: "sample", Kind: "deploy", Status: "running", Spec: project(), PlanID: "approved-plan", Fingerprint: "approved-fingerprint", Actor: "local"}
-	// Fail immediately if fixture setup or execution fails.
 	if err := c.store.Save(c.state); err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +352,6 @@ func TestInterruptedJobsAreActionableAndReplayNeverCreatesNewExecution(t *testin
 	c = newTestController(t, dir, r, nil)
 	defer closeController(t, c)
 	_, op := call(t, c, true, "GET", "/v1/operations/accepted", nil, "")
-	// Require the expected operation state.
 	if op["status"] != "interrupted" || op["error"].(map[string]any)["code"] != "RECOVERY_REQUIRED" {
 		t.Fatal(op)
 	}
@@ -417,12 +392,10 @@ func assertRequestedPairing(t *testing.T, c *Controller) map[string]any {
 	_, req := call(t, c, false, "POST", "/v1/pairing/requests", map[string]any{"name": "requested"}, "")
 	call(t, c, true, "POST", "/v1/pairing/approve", map[string]any{"code": req["code"]}, "")
 	status, _ := call(t, c, false, "POST", "/v1/pairing/poll", map[string]any{"requestId": req["requestId"], "requestSecret": req["code"]}, "")
-	// Require the expected HTTP status for this request.
 	if status != 403 {
 		t.Fatal(status)
 	}
 	status, complete := call(t, c, false, "POST", "/v1/pairing/poll", map[string]any{"requestId": req["requestId"], "requestSecret": req["requestSecret"]}, "")
-	// Require the expected HTTP status for this request.
 	if status != 200 || complete["status"] != "complete" {
 		t.Fatal(complete)
 	}
@@ -440,7 +413,6 @@ func assertRollbackAndFailureProtection(t *testing.T, c *Controller, r *recordin
 		t.Fatal("rollback selected current secret")
 	}
 	status, _ := call(t, c, true, "DELETE", "/v1/secrets/key", nil, "")
-	// Require the expected HTTP status for this request.
 	if status != 409 {
 		t.Fatal(status)
 	}
@@ -450,7 +422,6 @@ func assertRollbackAndFailureProtection(t *testing.T, c *Controller, r *recordin
 	_, failurePlan := call(t, c, true, "POST", "/v1/plans", map[string]any{"spec": spec}, "")
 	_, failure := call(t, c, true, "POST", "/v1/plans/"+failurePlan["id"].(string)+"/apply", map[string]any{"approved": true, "fingerprint": failurePlan["fingerprint"], "requestId": "fail"}, "")
 	failed := wait(t, c, failure["operationId"].(string))
-	// Require the expected operation state.
 	if failed["status"] != "failed" {
 		t.Fatal(failed)
 	}

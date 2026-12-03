@@ -90,12 +90,10 @@ const (
 
 // Ingest validates an entire request and resolves ownership before any storage writes.
 func (s *Store) Ingest(ctx context.Context, signal string, body []byte, scope Scope, resolve Resolver) (Result, error) {
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
 	records, result, err := decode(signal, body, scope, resolve, s.now())
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if cancelErr := ctx.Err(); cancelErr != nil {
 		return Result{}, cancelErr
 	}

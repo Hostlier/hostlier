@@ -62,7 +62,6 @@ func exportWithConfiguration(dir, output, config, settingsRoot, caddyRoot string
 	}
 	var state map[string]any
 	s, err := Open(dir, &state)
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		return err
 	}
@@ -75,18 +74,15 @@ func exportWithConfiguration(dir, output, config, settingsRoot, caddyRoot string
 func (s *Store) Export(output, config, settingsRoot, caddyRoot string) error {
 	dir := s.dir
 	scratch, err := os.MkdirTemp("", "hostlier-backup-")
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(scratch)
 	snapshot := filepath.Join(scratch, "state.db")
-	// Validate the precondition before accepting protected state.
 	if _, err = s.db.Exec("VACUUM INTO ?", snapshot); err != nil {
 		return err
 	}
 	files, err := recoveryFiles(dir, snapshot, config)
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		return err
 	}
@@ -110,7 +106,6 @@ func recoveryFiles(dir, snapshot, config string) (map[string][]byte, error) {
 	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, walkErr error) error {
 		return collectRecoveryStateFile(files, dir, path, entry, walkErr)
 	})
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		return nil, err
 	}
@@ -120,11 +115,9 @@ func recoveryFiles(dir, snapshot, config string) (map[string][]byte, error) {
 	}
 	data, err := os.ReadFile(snapshot)
 	files["state.db"] = data
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		return nil, err
 	}
-	// Validate the precondition before accepting protected state.
 	if config != "" {
 		files["recovered-config.yaml"], err = os.ReadFile(config)
 	}
@@ -134,7 +127,6 @@ func recoveryFiles(dir, snapshot, config string) (map[string][]byte, error) {
 // writeBundle exclusively creates an owner-only checksummed portable tar archive.
 func writeBundle(output string, files map[string][]byte) error {
 	file, err := os.OpenFile(output, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		return err
 	}
@@ -147,21 +139,17 @@ func writeBundle(output string, files map[string][]byte) error {
 	for name, data := range files {
 		digest := sha256.Sum256(data)
 		manifest.Files[name] = hex.EncodeToString(digest[:])
-		// Propagate failures before publishing recovery state.
 		if err = tarEntry(writer, name, data); err != nil {
 			return err
 		}
 	}
 	data, err := json.Marshal(manifest)
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		return err
 	}
-	// Propagate failures before publishing recovery state.
 	if err = tarEntry(writer, "manifest.json", data); err != nil {
 		return err
 	}
-	// Propagate failures before publishing recovery state.
 	if err = writer.Close(); err != nil {
 		return err
 	}
@@ -170,7 +158,6 @@ func writeBundle(output string, files map[string][]byte) error {
 
 // tarEntry emits regular files without trusting source permissions or links.
 func tarEntry(writer *tar.Writer, name string, data []byte) error {
-	// Propagate failures before publishing recovery state.
 	if err := writer.WriteHeader(&tar.Header{Name: name, Mode: 0600, Size: int64(len(data)), Typeflag: tar.TypeReg}); err != nil {
 		return err
 	}
@@ -185,22 +172,18 @@ func Restore(input, dir string) error {
 		return errors.New("restore requires a new absent state directory")
 	}
 	files, err := readBundle(input)
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		return err
 	}
 	parent := filepath.Dir(dir)
-	// Propagate failures before publishing recovery state.
 	if err = rejectSymlinkAncestors(parent); err != nil {
 		return err
 	}
 	temp, err := os.MkdirTemp(parent, ".hostlier-restore-")
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(temp)
-	// Propagate failures before publishing recovery state.
 	if err = restoreFiles(temp, files); err != nil {
 		return err
 	}
@@ -210,7 +193,6 @@ func Restore(input, dir string) error {
 	}
 	var state map[string]any
 	restored, err := Open(temp, &state)
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		return err
 	}
@@ -232,12 +214,10 @@ func restoreFiles(dir string, files map[string][]byte) error {
 	// Process each protected record with the same validation rules.
 	for name, data := range files {
 		path := filepath.Join(dir, filepath.FromSlash(name))
-		// Propagate failures before publishing recovery state.
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			return err
 		}
 		mode := os.FileMode(0600)
-		// Validate the precondition before accepting protected state.
 		if strings.HasPrefix(name, "packages/") {
 			mode = 0700
 		}
@@ -245,7 +225,6 @@ func restoreFiles(dir string, files map[string][]byte) error {
 		if restored := modes[name]; restored != 0 {
 			mode = os.FileMode(restored)
 		}
-		// Propagate failures before publishing recovery state.
 		if err := durableRecoveryFile(path, data, mode); err != nil {
 			return err
 		}
@@ -255,12 +234,10 @@ func restoreFiles(dir string, files map[string][]byte) error {
 
 // readBundle checks names, types, lengths and hashes before trusting a recovery archive.
 func readBundle(input string) (map[string][]byte, error) {
-	// Propagate failures before publishing recovery state.
 	if err := regularOrMissing(input); err != nil {
 		return nil, err
 	}
 	file, err := os.Open(input)
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		return nil, err
 	}
@@ -270,20 +247,16 @@ func readBundle(input string) (map[string][]byte, error) {
 	// Process each protected record with the same validation rules.
 	for {
 		header, err := reader.Next()
-		// Propagate failures before publishing recovery state.
 		if errors.Is(err, io.EOF) {
 			break
 		}
-		// Propagate failures before publishing recovery state.
 		if err != nil {
 			return nil, err
 		}
-		// Propagate failures before publishing recovery state.
 		if err = validArchiveEntry(header, files); err != nil {
 			return nil, err
 		}
 		data, err := io.ReadAll(io.LimitReader(reader, header.Size+1))
-		// Propagate failures before publishing recovery state.
 		if err != nil {
 			return nil, err
 		}
@@ -295,15 +268,12 @@ func readBundle(input string) (map[string][]byte, error) {
 // validArchiveEntry rejects traversal, duplicate files and unbounded archive members.
 func validArchiveEntry(header *tar.Header, files map[string][]byte) error {
 	name := header.Name
-	// Validate the precondition before accepting protected state.
 	if header.Typeflag != tar.TypeReg || name == "." || strings.Contains(name, "\\") || filepath.IsAbs(name) || filepath.ToSlash(filepath.Clean(name)) != name || strings.HasPrefix(name, "../") {
 		return errors.New("unsafe recovery archive entry")
 	}
-	// Validate the precondition before accepting protected state.
 	if _, exists := files[name]; exists {
 		return errors.New("duplicate recovery archive entry")
 	}
-	// Validate the precondition before accepting protected state.
 	if header.Size < 0 || header.Size > 256<<20 {
 		return errors.New("recovery entry exceeds size limit")
 	}
@@ -313,24 +283,20 @@ func validArchiveEntry(header *tar.Header, files map[string][]byte) error {
 // verifyBundle requires exact manifest coverage and original key material.
 func verifyBundle(files map[string][]byte) (map[string][]byte, error) {
 	var manifest BundleManifest
-	// Propagate failures before publishing recovery state.
 	if err := json.Unmarshal(files["manifest.json"], &manifest); err != nil {
 		return nil, err
 	}
 	delete(files, "manifest.json")
-	// Validate the precondition before accepting protected state.
 	if manifest.Version != 1 || !filepath.IsAbs(manifest.StateDirectory) || len(manifest.Files) != len(files) {
 		return nil, errors.New("unsupported or incomplete recovery bundle")
 	}
 	// Process each protected record with the same validation rules.
 	for name, data := range files {
 		sum := sha256.Sum256(data)
-		// Validate the precondition before accepting protected state.
 		if manifest.Files[name] != hex.EncodeToString(sum[:]) {
 			return nil, fmt.Errorf("recovery checksum mismatch: %s", name)
 		}
 	}
-	// Validate the precondition before accepting protected state.
 	if len(files["secret.key"]) != 32 || len(files["state.db"]) == 0 {
 		return nil, errors.New("recovery bundle missing state or original key")
 	}
@@ -342,7 +308,6 @@ func rejectSymlinkAncestors(path string) error {
 	// macOS exposes standard temporary roots through trusted system aliases.
 	if path == "/var" || path == "/tmp" {
 		resolved, err := filepath.EvalSymlinks(path)
-		// Propagate failures before publishing recovery state.
 		if err != nil {
 			return err
 		}
@@ -352,15 +317,12 @@ func rejectSymlinkAncestors(path string) error {
 		}
 	}
 	info, err := os.Lstat(path)
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		return err
 	}
-	// Validate the precondition before accepting protected state.
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return errors.New("unsafe recovery destination ancestor")
 	}
-	// Validate the precondition before accepting protected state.
 	if parent := filepath.Dir(path); parent != path {
 		return rejectSymlinkAncestors(parent)
 	}
@@ -397,7 +359,6 @@ func durableRecoveryFile(path string, data []byte, mode os.FileMode) error {
 
 // collectRecoveryStateFile excludes stale staging before validating active controller files.
 func collectRecoveryStateFile(files map[string][]byte, dir, path string, entry os.DirEntry, walkErr error) error {
-	// Propagate failures before publishing recovery state.
 	if walkErr != nil {
 		return walkErr
 	}
@@ -405,12 +366,10 @@ func collectRecoveryStateFile(files map[string][]byte, dir, path string, entry o
 	if transientRecoveryDirectory(dir, path) && entry.IsDir() {
 		return filepath.SkipDir
 	}
-	// Validate the precondition before accepting protected state.
 	if entry.IsDir() {
 		return nil
 	}
 	name, err := filepath.Rel(dir, path)
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		return err
 	}
@@ -418,7 +377,6 @@ func collectRecoveryStateFile(files map[string][]byte, dir, path string, entry o
 	if excludedRecoveryFile(name) {
 		return nil
 	}
-	// Propagate failures before publishing recovery state.
 	if err = regularOrMissing(path); err != nil {
 		return err
 	}

@@ -38,12 +38,10 @@ func (r *recordingResources) Provision(_ context.Context, s model.ResourceSpec, 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.calls++
-	// Fail immediately if fixture setup or execution fails.
 	if r.credentials == nil {
 		r.credentials = map[string]model.ResourceCredentials{}
 	}
 	r.credentials[s.Name] = c.Credentials
-	// Fail immediately if fixture setup or execution fails.
 	if r.fail {
 		return model.Resource{}, r.provisionError(c.Credentials.Password)
 	}
@@ -79,7 +77,6 @@ func (r *recordingRuntime) SupportsDependencies() bool { return true }
 func resourceController(t *testing.T, dir string, r *recordingRuntime, m *recordingResources) *Controller {
 	t.Helper()
 	c, err := New(Options{StateDir: dir, Config: model.ServerConfig{Version: 1, Domains: []string{"example.com"}}, Runtime: r, ResourceManager: m})
-	// Fail immediately if fixture setup or execution fails.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +87,6 @@ func resourceController(t *testing.T, dir string, r *recordingRuntime, m *record
 func resourceApply(t *testing.T, c *Controller, plan map[string]any, key string) map[string]any {
 	t.Helper()
 	status, op := call(t, c, true, "POST", "/v1/plans/"+plan["id"].(string)+"/apply", map[string]any{"approved": true, "fingerprint": plan["fingerprint"], "requestId": key}, "")
-	// Require the expected HTTP status for this request.
 	if status != 200 {
 		t.Fatal(op)
 	}
@@ -104,7 +100,6 @@ func TestResourceApprovalCredentialsDependencyBindingAndRetention(t *testing.T) 
 	runtime := &recordingRuntime{}
 	c := resourceController(t, dir, runtime, manager)
 	status, plan := call(t, c, true, "POST", "/v1/resource-plans", map[string]any{"spec": model.ResourceSpec{Name: "shared", Type: "postgres", Storage: "1Gi"}}, "")
-	// Require the expected HTTP status for this request.
 	if status != 200 {
 		t.Fatal(plan)
 	}
@@ -114,11 +109,9 @@ func TestResourceApprovalCredentialsDependencyBindingAndRetention(t *testing.T) 
 	}
 	path := "/v1/plans/" + plan["id"].(string) + "/apply"
 	status, _ = call(t, c, true, "POST", path, map[string]any{"fingerprint": plan["fingerprint"], "requestId": "missing"}, "")
-	// Require the expected HTTP status for this request.
 	if status != 403 {
 		t.Fatal(status)
 	}
-	// Require the expected operation state.
 	if op := resourceApply(t, c, plan, "create"); op["status"] != "succeeded" {
 		t.Fatal(op)
 	}
@@ -133,7 +126,6 @@ func TestResourceApprovalCredentialsDependencyBindingAndRetention(t *testing.T) 
 	c = resourceController(t, dir, runtime, manager)
 	defer closeController(t, c)
 	_, replayed := call(t, c, true, "POST", path, map[string]any{"approved": true, "fingerprint": plan["fingerprint"], "requestId": "create"}, "")
-	// Fail immediately if fixture setup or execution fails.
 	if replayed["operationId"] == nil {
 		t.Fatal(replayed)
 	}
@@ -154,7 +146,6 @@ func TestResourceProvisionFailureRetainsStableProtectedCredentials(t *testing.T)
 	c := resourceController(t, dir, &recordingRuntime{}, manager)
 	_, plan := call(t, c, true, "POST", "/v1/resource-plans", map[string]any{"spec": model.ResourceSpec{Name: "database", Type: "postgres", Storage: "1Gi"}}, "")
 	failed := resourceApply(t, c, plan, "fail")
-	// Require the expected operation state.
 	if failed["status"] != "failed" {
 		t.Fatal(failed)
 	}
@@ -185,18 +176,15 @@ func TestControllerStartupLogsAreProtected(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "logs", "hostlier.log")
 	c, err := New(Options{StateDir: filepath.Join(dir, "state"), Config: model.ServerConfig{Version: 1, Domains: []string{"example.com"}}, Runtime: &recordingRuntime{}, LogPath: logPath})
-	// Fail immediately if fixture setup or execution fails.
 	if err != nil {
 		t.Fatal(err)
 	}
 	closeController(t, c)
 	data, err := os.ReadFile(logPath)
-	// Fail immediately if fixture setup or execution fails.
 	if err != nil || !strings.Contains(string(data), "Controller initialized") || !strings.Contains(string(data), "Controller shutdown") {
 		t.Fatal(string(data), err)
 	}
 	st, _ := os.Stat(logPath)
-	// Fail immediately if fixture setup or execution fails.
 	if st.Mode().Perm() != 0600 {
 		t.Fatal(st.Mode())
 	}
@@ -209,7 +197,6 @@ func (r *recordingResources) Backup(context.Context, string, model.ResourceConte
 
 // Restore supports restore in the integration fixture.
 func (r *recordingResources) Restore(_ context.Context, name string, data []byte, c model.ResourceContext) error {
-	// Fail immediately if fixture setup or execution fails.
 	if c.OperationID == "" || name != "restored" || string(data) != "unique-confidential-backup-data" {
 		return model.Err("RESTORE_FAILED", "Invalid approved restore")
 	}
@@ -224,13 +211,11 @@ func TestBackupsEncryptedExportAndApprovedSeparateRestore(t *testing.T) {
 	_, plan := call(t, c, true, "POST", "/v1/resource-plans", map[string]any{"spec": model.ResourceSpec{Name: "source", Type: "postgres", Storage: "1Gi"}}, "")
 	resourceApply(t, c, plan, "source")
 	status, backup := call(t, c, true, "POST", "/v1/resources/source/backups", map[string]any{}, "")
-	// Require the expected HTTP status for this request.
 	if status != 200 {
 		t.Fatal(backup)
 	}
 	id := backup["backupId"].(string)
 	raw, err := os.ReadFile(filepath.Join(dir, id+".backup"))
-	// Fail immediately if fixture setup or execution fails.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +224,6 @@ func TestBackupsEncryptedExportAndApprovedSeparateRestore(t *testing.T) {
 		t.Fatal("plaintext backup stored")
 	}
 	st, _ := os.Stat(filepath.Join(dir, id+".backup"))
-	// Fail immediately if fixture setup or execution fails.
 	if st.Mode().Perm() != 0600 {
 		t.Fatal(st.Mode())
 	}
@@ -256,7 +240,6 @@ func TestOfflineNeo4jBackupBlocksActiveDependents(t *testing.T) {
 	c.state.Applications["dependent"] = &Application{Deployment: model.Deployment{Name: "dependent", Status: "running"}, ResourceRefs: map[string]string{"graph": "graph"}}
 	c.mu.Unlock()
 	status, result := call(t, c, true, "POST", "/v1/resources/graph/backups", map[string]any{}, "")
-	// Require the expected HTTP status for this request.
 	if status != 409 || code(result) != "RESOURCE_IN_USE" {
 		t.Fatal(status, result)
 	}
@@ -269,11 +252,9 @@ func assertResourceBindingAndRedaction(t *testing.T, c *Controller, runtime *rec
 	spec.Dependencies = map[string]model.Dependency{"db": {Type: "postgres", Source: "existing", Instance: "shared"}}
 	spec.Bindings = map[string]string{"DATABASE_URL": "db.url"}
 	status, appPlan := call(t, c, true, "POST", "/v1/plans", map[string]any{"spec": spec}, "")
-	// Require the expected HTTP status for this request.
 	if status != 200 {
 		t.Fatal(appPlan)
 	}
-	// Require the expected operation state.
 	if op := resourceApply(t, c, appPlan, "app"); op["status"] != "succeeded" {
 		t.Fatal(op)
 	}
@@ -284,7 +265,6 @@ func assertResourceBindingAndRedaction(t *testing.T, c *Controller, runtime *rec
 	}
 	runtime.mu.Unlock()
 	status, blocked := call(t, c, true, "POST", "/v1/resources/shared/action", map[string]any{"action": "delete", "purge": true}, "")
-	// Require the expected HTTP status for this request.
 	if status != 409 || code(blocked) != "RESOURCE_IN_USE" {
 		t.Fatal(status, blocked)
 	}
@@ -333,17 +313,14 @@ func assertResourceCredentialRetention(t *testing.T, c *Controller) {
 func assertBackupExportAndRestore(t *testing.T, c *Controller, id string) {
 	t.Helper()
 	status, _ := call(t, c, false, "GET", "/v1/backups/"+id+"/export", nil, "")
-	// Require the expected HTTP status for this request.
 	if status != 401 {
 		t.Fatal(status)
 	}
 	status, export := call(t, c, true, "GET", "/v1/backups/"+id+"/export", nil, "")
-	// Require the expected HTTP status for this request.
 	if status != 200 {
 		t.Fatal(export)
 	}
 	decoded, err := base64.StdEncoding.DecodeString(export["data"].(string))
-	// Fail immediately if fixture setup or execution fails.
 	if err != nil || string(decoded) != "unique-confidential-backup-data" {
 		t.Fatal(string(decoded), err)
 	}
@@ -353,11 +330,9 @@ func assertBackupExportAndRestore(t *testing.T, c *Controller, id string) {
 		t.Fatal("restore over source accepted")
 	}
 	status, restorePlan := call(t, c, true, "POST", "/v1/resource-plans", map[string]any{"spec": model.ResourceSpec{Name: "restored", Type: "postgres", Storage: "1Gi"}, "restoreBackupId": id}, "")
-	// Require the expected HTTP status for this request.
 	if status != 200 {
 		t.Fatal(restorePlan)
 	}
-	// Require the expected operation state.
 	if op := resourceApply(t, c, restorePlan, "restore"); op["status"] != "succeeded" {
 		t.Fatal(op)
 	}

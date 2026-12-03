@@ -91,7 +91,6 @@ func Open(key, data []byte) (Bundle, error) {
 
 // validBundle checks authenticated metadata and native-byte integrity before any resource import.
 func validBundle(plain []byte, b *Bundle) bool {
-	// Advance only after the required recovery invariant holds.
 	if json.Unmarshal(plain, b) != nil || b.Version != 1 || len(b.Data) == 0 || len(b.Data) > 64<<20 || Digest(b.Data) != b.SHA256 {
 		return false
 	}

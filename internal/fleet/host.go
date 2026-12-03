@@ -18,13 +18,10 @@ type HostRecord struct {
 
 // ValidHostName keeps host identifiers canonical across paths, reviews and saved policies.
 func ValidHostName(name string) bool {
-	// Fail closed when the required identity, scope or format does not match.
 	if name == "" || len(name) > 63 || name == "identity" {
 		return false
 	}
-	// Validate each entry before accepting the complete collection.
 	for _, ch := range name {
-		// Fail closed when the required identity, scope or format does not match.
 		if !(ch >= 'a' && ch <= 'z') && !(ch >= '0' && ch <= '9') && ch != '-' {
 			return false
 		}

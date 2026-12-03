@@ -15,7 +15,6 @@ var catalogPath = "/etc/hostlier/iac/pulumi.json"
 
 // main keeps provider diagnostics away from protocol stdout.
 func main() {
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -25,12 +24,10 @@ func main() {
 // run resolves no paths or commands from project-selected configuration.
 func run() error {
 	catalog, err := iac.LoadCatalog(catalogPath)
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return err
 	}
 	handler, err := pulumi.New(catalog)
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return err
 	}

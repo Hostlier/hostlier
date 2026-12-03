@@ -131,7 +131,6 @@ func (c *Controller) resolveSecretSwarm(selector string) (string, string, error)
 // putSecret encrypts secret revisions and preserves durable idempotent upload replay.
 func (c *Controller) putSecret(r *http.Request, name, actor string) (any, error) {
 	var b secretWriteRequest
-	// Reject malformed JSON and unrecognized request fields before using caller input.
 	if err := decode(r, &b); err != nil {
 		return nil, err
 	}
@@ -255,7 +254,6 @@ func (c *Controller) retainedSecretReference(name string) error {
 
 // activeSecretReference protects secret revisions needed by accepted unfinished operations.
 func (c *Controller) activeSecretReference(name string) error {
-	// Inspect accepted operations as well as active state before allowing conflicting work.
 	for _, op := range c.state.Operations {
 		// Protect references held by accepted work that has not finished.
 		if op.Status == "queued" || op.Status == "running" {

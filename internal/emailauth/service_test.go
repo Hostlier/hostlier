@@ -27,12 +27,10 @@ func enrollmentFixture(t *testing.T) (*Service, *captureSender, Request, ed25519
 	t.Helper()
 	sender := &captureSender{}
 	s, err := New([]string{"owner@example.com"}, sender, "controller.example.com")
-	// Stop when fixture setup or the exercised operation fails.
 	if err != nil {
 		t.Fatal(err)
 	}
 	public, private, err := ed25519.GenerateKey(rand.Reader)
-	// Stop when fixture setup or the exercised operation fails.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +46,6 @@ func deviceProof(s *Service, r Receipt, code string, key ed25519.PrivateKey) Pro
 func TestEmailEnrollmentRequiresDeviceAndConsumesCode(t *testing.T) {
 	s, sender, request, key := enrollmentFixture(t)
 	r, err := s.Begin(context.Background(), request)
-	// Stop when fixture setup or the exercised operation fails.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +56,6 @@ func TestEmailEnrollmentRequiresDeviceAndConsumesCode(t *testing.T) {
 	}
 	proof := deviceProof(s, r, sender.messages[0].Code, key)
 	verified, err := s.Verify(proof)
-	// Stop when fixture setup or the exercised operation fails.
 	if err != nil || verified.PublicKey != request.PublicKey {
 		t.Fatal(verified, err)
 	}
@@ -72,7 +68,6 @@ func TestEmailEnrollmentRequiresDeviceAndConsumesCode(t *testing.T) {
 // TestEmailEnrollmentDeniesUnknownFailedExpiredAndExhaustedChallenges covers the fail-closed enrollment outcomes.
 func TestEmailEnrollmentDeniesUnknownFailedExpiredAndExhaustedChallenges(t *testing.T) {
 	cases := []string{"unknown", "failed", "expired", "exhausted"}
-	// Exercise every case independently, including denied inputs.
 	for _, name := range cases {
 		// Isolate this case so credentials and mutable state cannot leak between scenarios.
 		t.Run(name, func(t *testing.T) {
@@ -85,7 +80,6 @@ func TestEmailEnrollmentDeniesUnknownFailedExpiredAndExhaustedChallenges(t *test
 func TestEmailResendBudgetAndReplacement(t *testing.T) {
 	s, sender, request, key := enrollmentFixture(t)
 	now := time.Now()
-	// Keep this callback bounded to the current request and its captured state.
 	s.Now = func() time.Time { return now }
 	first, _ := s.Begin(context.Background(), request)
 	proof := deviceProof(s, first, sender.messages[0].Code, key)
@@ -114,16 +108,13 @@ func TestEmailResendBudgetAndReplacement(t *testing.T) {
 func assertRejectedEnrollment(t *testing.T, name string) {
 	t.Helper()
 	s, sender, request, key := enrollmentFixture(t)
-	// Select the fixture behavior required to exercise this boundary.
 	if name == "unknown" {
 		request.Email = "stranger@example.com"
 	}
-	// Select the fixture behavior required to exercise this boundary.
 	if name == "failed" {
 		sender.err = errors.New("provider failure with secret diagnostics")
 	}
 	r, err := s.Begin(context.Background(), request)
-	// Stop when fixture setup or the exercised operation fails.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,9 +131,7 @@ func assertRejectedEnrollment(t *testing.T, name string) {
 		return
 	}
 	proof := deviceProof(s, r, sender.messages[0].Code, key)
-	// Select the fixture behavior required to exercise this boundary.
 	if name == "expired" {
-		// Keep this callback bounded to the current request and its captured state.
 		s.Now = func() time.Time { return time.UnixMilli(r.ExpiresAt) }
 	}
 	exhaustProof(s, proof, name)
@@ -154,11 +143,9 @@ func assertRejectedEnrollment(t *testing.T, name string) {
 
 // exhaustProof consumes the exact allowed guess budget before a correct code is attempted.
 func exhaustProof(s *Service, proof Proof, name string) {
-	// Select the fixture behavior required to exercise this boundary.
 	if name == "exhausted" {
 		wrong := proof
 		wrong.Code = "not-a-code"
-		// Exercise every case independently, including denied inputs.
 		for i := 0; i < 5; i++ {
 			s.Verify(wrong)
 		}

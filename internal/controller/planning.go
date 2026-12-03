@@ -64,7 +64,6 @@ func (c *Controller) acceptPlanning(r *http.Request, actor string) (any, error) 
 	if err := decode(r, &request); err != nil {
 		return nil, err
 	}
-	// Stop before publishing an incomplete or invalid preparation.
 	if err := required(request.RequestID); err != nil {
 		return nil, err
 	}
@@ -94,12 +93,10 @@ func (c *Controller) startPlanning(request planningRequest, actor, hash string) 
 		return nil, model.Err("REQUEST_FAILED", "Controller is shutting down")
 	}
 	raw, err := json.Marshal(request.Request)
-	// Stop before publishing an incomplete or invalid preparation.
 	if err != nil {
 		return nil, err
 	}
 	sealed, err := c.store.Encrypt(string(raw))
-	// Stop before publishing an incomplete or invalid preparation.
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +150,6 @@ func (c *Controller) runPlanning(id string) {
 		delete(c.state.Plans, plan.ID)
 		err = model.Err("STALE_PLAN", "Server changed during planning; review a new plan")
 	}
-	// Stop before publishing an incomplete or invalid preparation.
 	if err != nil {
 		c.failPlanning(job, err)
 		return
@@ -169,24 +165,19 @@ func (c *Controller) executePlanning(ctx context.Context, job *PlanningJob) (*Pl
 		return nil, model.Err("STALE_PLAN", "Server changed before planning; review a new plan")
 	}
 	raw, err := c.store.Decrypt(job.Intent)
-	// Stop before publishing an incomplete or invalid preparation.
 	if err != nil {
 		return nil, err
 	}
 	request, err := http.NewRequestWithContext(ctx, "POST", "/v1/plans", bytes.NewBufferString(raw))
-	// Stop before publishing an incomplete or invalid preparation.
 	if err != nil {
 		return nil, err
 	}
-	// Keep private preparation within its bounded validated contract.
 	defer func() { io.Copy(io.Discard, request.Body); request.Body.Close() }()
 	result, err := c.makePlan(request, job.Actor)
-	// Stop before publishing an incomplete or invalid preparation.
 	if err != nil {
 		return nil, err
 	}
 	plan, ok := result.(*Plan)
-	// Keep private preparation within its bounded validated contract.
 	if !ok {
 		return nil, model.Err("REQUEST_FAILED", "Planning failed")
 	}
@@ -211,7 +202,6 @@ func (c *Controller) failPlanning(job *PlanningJob, err error) {
 
 // initializePlanning migrates additive state and forbids replay of interrupted preparations.
 func (c *Controller) initializePlanning() {
-	// Keep private preparation within its bounded validated contract.
 	if c.state.PlanningJobs == nil {
 		c.state.PlanningJobs = map[string]*PlanningJob{}
 	}

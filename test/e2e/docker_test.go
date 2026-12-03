@@ -110,7 +110,6 @@ func TestDockerCaddyLifecycle(t *testing.T) {
 	admin, httpsPort, pool := startCaddyFixture(t, binary, dir)
 	get := fixtureHTTPSGetter(t, httpsPort, pool)
 	adapter, e := hostruntime.New(hostruntime.Options{StateDir: dir, SocketPath: socket, CaddyAdmin: admin, SkipPublicHTTPSProbe: true, HealthTimeout: 3 * time.Second})
-	// Require the selected resource backend to initialize successfully.
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -365,7 +364,6 @@ func checkDockerVolumePurge(t *testing.T, ctx context.Context, adapter model.Run
 	if volumesBefore == "" {
 		t.Fatal("no persistent volume")
 	}
-	// Require the requested fixture lifecycle transition to succeed.
 	if e = adapter.Action(ctx, "app", "delete", model.ActionContext{}); e != nil {
 		t.Fatal(e)
 	}
@@ -373,7 +371,6 @@ func checkDockerVolumePurge(t *testing.T, ctx context.Context, adapter model.Run
 	if docker("volume", "ls", "-q", "--filter", "label=io.hostlier.owner="+owner) != volumesBefore {
 		t.Fatal("normal deletion removed data")
 	}
-	// Require the requested fixture lifecycle transition to succeed.
 	if e = adapter.Action(ctx, "app", "delete", model.ActionContext{Purge: true}); e != nil {
 		t.Fatal(e)
 	}
@@ -381,7 +378,6 @@ func checkDockerVolumePurge(t *testing.T, ctx context.Context, adapter model.Run
 	if docker("volume", "ls", "-q", "--filter", "label=io.hostlier.owner="+owner) != "" {
 		t.Fatal("explicit purge retained app volume")
 	}
-	// Require the requested fixture lifecycle transition to succeed.
 	if e = adapter.Action(ctx, "path", "delete", model.ActionContext{Purge: true}); e != nil {
 		t.Fatal(e)
 	}

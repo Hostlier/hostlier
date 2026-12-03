@@ -9,7 +9,6 @@ import (
 
 // TestLinuxColdArchiveRoundTrip uses real GNU tar to verify sparse data and links.
 func TestLinuxColdArchiveRoundTrip(t *testing.T) {
-	// Check the observed result against the fixture's migration invariant.
 	if runtime.GOOS != "linux" {
 		t.Skip("GNU tar filesystem gate runs inside the disposable Ubuntu VM")
 	}
@@ -44,7 +43,6 @@ func checkArchiveFilesystem(t *testing.T, source, destination string) {
 	requireMigration(t, err)
 	restored, err := os.ReadFile(filepath.Join(destination, "sparse"))
 	requireMigration(t, err)
-	// Check the observed result against the fixture's migration invariant.
 	if string(original) != string(restored) {
 		t.Fatal("sparse file data changed")
 	}
@@ -52,13 +50,11 @@ func checkArchiveFilesystem(t *testing.T, source, destination string) {
 	requireMigration(t, err)
 	hard, err := os.Stat(filepath.Join(destination, "hard"))
 	requireMigration(t, err)
-	// Check the observed result against the fixture's migration invariant.
 	if !os.SameFile(data, hard) || data.Mode().Perm() != 0640 {
 		t.Fatal("hard link identity or permissions changed")
 	}
 	link, err := os.Readlink(filepath.Join(destination, "link"))
 	requireMigration(t, err)
-	// Check the observed result against the fixture's migration invariant.
 	if link != "data" {
 		t.Fatal("symlink changed", link)
 	}

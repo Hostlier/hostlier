@@ -26,7 +26,6 @@ type Client struct {
 
 // LocalTarget resolves literal loopback destinations without permitting remote address discovery.
 func LocalTarget(value string) (string, error) {
-	// Keep this operation within its explicit TLS and lease ownership boundary.
 	if !strings.Contains(value, "://") {
 		value = "http://" + value
 	}
@@ -56,11 +55,9 @@ func LocalTarget(value string) (string, error) {
 // Run maintains a bounded pool and reconnects lost transports without replaying local requests.
 func (c Client) Run(ctx context.Context) error {
 	target, err := LocalTarget(c.Target)
-	// Close failed transport work without exposing private connection diagnostics.
 	if err != nil {
 		return err
 	}
-	// Close failed transport work without exposing private connection diagnostics.
 	if err = c.validate(); err != nil {
 		return err
 	}
@@ -76,11 +73,9 @@ func (c Client) Run(ctx context.Context) error {
 	// Maintain bounded lease-local connections until cancelled or disconnected.
 	for i := 0; i < count; i++ {
 		workers.Add(1)
-		// Keep this operation within its explicit TLS and lease ownership boundary.
 		go func() { defer workers.Done(); c.worker(lifetime, target, fatal) }()
 	}
 	defer workers.Wait()
-	// Wait only for transport capacity, completion or explicit cancellation.
 	select {
 	// Cancellation stops transport work and releases its bounded resources.
 	case <-ctx.Done():
@@ -118,7 +113,6 @@ func (c Client) worker(ctx context.Context, target string, fatal chan<- error) {
 		permanent := c.connect(ctx, target)
 		// Revoked or inaccessible leases must stop instead of reconnecting forever.
 		if permanent {
-			// Wait only for transport capacity, completion or explicit cancellation.
 			select {
 			// Publish a single terminal lease error without blocking sibling workers.
 			case fatal <- errors.New("tunnel lease rejected"):
@@ -127,7 +121,6 @@ func (c Client) worker(ctx context.Context, target string, fatal chan<- error) {
 			}
 			return
 		}
-		// Keep this operation within its explicit TLS and lease ownership boundary.
 		if !backoff(ctx, delay) {
 			return
 		}
@@ -143,12 +136,10 @@ func (c Client) connect(ctx context.Context, target string) bool {
 		httpClient = c.HTTPClient
 	}
 	trusted := *httpClient
-	// Close failed transport work without exposing private connection diagnostics.
 	trusted.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	handshake, cancel := context.WithTimeout(ctx, 15*time.Second)
 	ws, response, err := websocket.Dial(handshake, c.URL, &websocket.DialOptions{HTTPClient: &trusted, HTTPHeader: http.Header{"Authorization": []string{"Bearer " + c.Token}}, Subprotocols: []string{"hostlier-http-v1"}})
 	cancel()
-	// Close failed transport work without exposing private connection diagnostics.
 	if err != nil {
 		return permanentResponse(response)
 	}
@@ -172,7 +163,6 @@ func (c Client) connect(ctx context.Context, target string) bool {
 		return false
 	}
 	local, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", target)
-	// Close failed transport work without exposing private connection diagnostics.
 	if err != nil {
 		return false
 	}
@@ -198,11 +188,8 @@ func relay(ctx context.Context, local, remote net.Conn) {
 	done := make(chan struct{}, 2)
 	var copies sync.WaitGroup
 	copies.Add(2)
-	// Keep this operation within its explicit TLS and lease ownership boundary.
 	go func() { defer copies.Done(); io.Copy(local, remote); done <- struct{}{} }()
-	// Keep this operation within its explicit TLS and lease ownership boundary.
 	go func() { defer copies.Done(); io.Copy(remote, local); done <- struct{}{} }()
-	// Wait only for transport capacity, completion or explicit cancellation.
 	select {
 	// Cancellation stops transport work and releases its bounded resources.
 	case <-ctx.Done():
@@ -218,7 +205,6 @@ func relay(ctx context.Context, local, remote net.Conn) {
 func backoff(ctx context.Context, delay time.Duration) bool {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
-	// Wait only for transport capacity, completion or explicit cancellation.
 	select {
 	// Cancellation stops transport work and releases its bounded resources.
 	case <-ctx.Done():
@@ -237,7 +223,6 @@ func localOrigin(u *url.URL) bool {
 // secureEndpoint restricts lease credentials to an explicit TLS origin and endpoint path.
 func secureEndpoint(value string) bool {
 	u, err := url.Parse(value)
-	// Close failed transport work without exposing private connection diagnostics.
 	if err != nil {
 		return false
 	}

@@ -30,7 +30,6 @@ func (c *Controller) apiDomains(r *http.Request, p []string, actor string) (any,
 // addDomain normalizes and durably adds one or more domains atomically without duplicate entries.
 func (c *Controller) addDomain(r *http.Request, p []string) (any, error) {
 	var b domainRequest
-	// Reject malformed JSON and unrecognized request fields before using caller input.
 	if err := decode(r, &b); err != nil {
 		return nil, err
 	}

@@ -37,7 +37,6 @@ func EnrollmentMessage(realm, id string) []byte {
 func Address(value string) (string, error) {
 	value = strings.ToLower(strings.TrimSpace(value))
 	parsed, err := mail.ParseAddress(value)
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil || parsed.Address != value || len(value) > 254 || strings.ContainsAny(value, "\r\n") {
 		return "", errors.New("invalid email address")
 	}

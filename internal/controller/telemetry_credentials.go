@@ -54,7 +54,6 @@ func (c *Controller) createTelemetryCollector(r *http.Request) (any, error) {
 	var input struct {
 		Name string `json:"name"`
 	}
-	// Propagate failure without publishing an incomplete or misleading result.
 	if err := decode(r, &input); err != nil {
 		return nil, err
 	}
@@ -72,7 +71,6 @@ func (c *Controller) createTelemetryCollector(r *http.Request) (any, error) {
 	token := "hlt_" + random()
 	record := TelemetryCollector{ID: random()[:24], Name: input.Name, Runtime: c.state.Runtime, Verifier: verifier(token), ExpiresAt: c.opts.Now().Add(30 * 24 * time.Hour)}
 	c.state.TelemetryCollectors[record.ID] = record
-	// Propagate failure without publishing an incomplete or misleading result.
 	if err := c.store.Save(c.state); err != nil {
 		c.state.TelemetryCollectors = original
 		return nil, err

@@ -173,7 +173,6 @@ func (c *Controller) humanReview(request humanRequest, actor string) (json.RawMe
 	}
 	c.addRecoveryReview(request, review)
 	c.addTunnelReview(request, review)
-	// Apply this check before granting authority or advancing protocol state.
 	if _, _, ok := model.FleetPath(request.Path); ok {
 		return c.reviewHostIntent(request, actor, review)
 	}
@@ -252,7 +251,6 @@ func (c *Controller) executeHumanRequest(r *http.Request, a *HumanApproval) (any
 	if a.Generation != c.state.Generation || a.ExpiresAt <= c.opts.Now().UnixMilli() {
 		return nil, model.Err("STALE_PLAN", "Approval expired or server changed; request a new review")
 	}
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err := c.validateExecutionAuthority(a); err != nil {
 		return nil, err
 	}

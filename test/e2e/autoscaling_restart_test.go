@@ -103,7 +103,6 @@ func setupHPARestart(t *testing.T, dir string) {
 	if _, err := os.Stat(filepath.Join(dir, "checkpoint.json")); err == nil {
 		t.Fatal("restart checkpoint already exists")
 	}
-	// Exercise each independent policy or recovery case with its own fixture state.
 	for _, child := range []string{"runtime", "controller"} {
 		// Both durable owners use dedicated protected directories.
 		if err := os.MkdirAll(filepath.Join(dir, child), 0700); err != nil {
@@ -146,7 +145,6 @@ func startHPARestartEdge(t *testing.T, dir string, c hpaRestartCheckpoint, cert,
 	// Do not deploy until the independent local edge accepts configuration.
 	for time.Now().Before(deadline) {
 		response, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/config/", c.AdminPort))
-		// Require the rejected or faulted operation to fail instead of silently granting authority.
 		if err == nil {
 			response.Body.Close()
 			return
@@ -188,7 +186,6 @@ func verifyHPARestart(t *testing.T, dir string, zero bool) {
 	}
 	pool := x509.NewCertPool()
 	ca, err := os.ReadFile(filepath.Join(dir, "ca.pem"))
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if err != nil || !pool.AppendCertsFromPEM(ca) {
 		t.Fatal("persistent fixture CA unavailable", err)
 	}
@@ -244,7 +241,6 @@ func zeroHPARestart(t *testing.T, dir string) {
 // cleanupHPARestart removes only this fixture's services, namespace and protected checkpoint.
 func cleanupHPARestart(t *testing.T, dir string) {
 	c := readHPARestart(t, dir)
-	// Exercise each independent policy or recovery case with its own fixture state.
 	for _, name := range []string{"hostlier-hpa-restart-controller", "hostlier-hpa-restart-edge"} {
 		hpaRestartCommand(t, "systemctl", "disable", "--now", name+".service")
 		// Unit paths are fixed fixture identities and never inferred from cluster data.
@@ -268,7 +264,6 @@ func hpaRestartOptions(dir string, c hpaRestartCheckpoint) hostruntime.Options {
 // saveHPARestart writes public checkpoint identity without changing protected production state.
 func saveHPARestart(t *testing.T, dir string, c hpaRestartCheckpoint) {
 	raw, err := json.Marshal(c)
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,12 +273,10 @@ func saveHPARestart(t *testing.T, dir string, c hpaRestartCheckpoint) {
 // readHPARestart requires the exact fixture checkpoint before any destructive cleanup or lifecycle action.
 func readHPARestart(t *testing.T, dir string) hpaRestartCheckpoint {
 	raw, err := os.ReadFile(filepath.Join(dir, "checkpoint.json"))
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if err != nil {
 		t.Fatal(err)
 	}
 	var c hpaRestartCheckpoint
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if err = json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +286,6 @@ func readHPARestart(t *testing.T, dir string) hpaRestartCheckpoint {
 // writeHPARestartFile preserves private fixture file permissions for TLS, state and service definitions.
 func writeHPARestartFile(t *testing.T, path string, raw []byte) {
 	t.Helper()
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if err := os.WriteFile(path, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +297,6 @@ func hpaRestartCommand(t *testing.T, args ...string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	raw, err := exec.CommandContext(ctx, args[0], args[1:]...).CombinedOutput()
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if err != nil {
 		t.Fatalf("restart fixture command %s failed: %v %s", args[0], err, raw)
 	}
@@ -382,7 +373,6 @@ func crashHPARestartSuspend(t *testing.T, dir string) {
 func crashBeforeHPADelete(ctx context.Context, args []string, input []byte) ([]byte, error) {
 	// This fault is scoped to the owned HPA delete; other real cluster commands remain unchanged.
 	for i, arg := range args {
-		// Require the independently observed ownership or capacity condition before accepting this lifecycle step.
 		if arg == "delete" && i+1 < len(args) && args[i+1] == "horizontalpodautoscaler" {
 			os.Exit(86)
 		}
@@ -404,7 +394,6 @@ func recoverHPARestartSuspend(t *testing.T, dir string) {
 	deadline := time.Now().Add(45 * time.Second)
 	// Restart reconciliation must delete the still-present old HPA instead of resuming it.
 	for time.Now().Before(deadline) {
-		// Require the independently observed ownership or capacity condition before accepting this lifecycle step.
 		if hpa := kubeFault(t, "get", "hpa", "-n", c.Namespace, "-o", "jsonpath={.items[*].metadata.name}"); hpa == "" {
 			break
 		}
@@ -421,7 +410,6 @@ func recoverHPARestartSuspend(t *testing.T, dir string) {
 	hpaRestartCommand(t, "systemctl", "stop", "hostlier-hpa-restart-controller.service")
 	adapter := restartHPAFixture(t, hpaRestartOptions(dir, c))
 	deployed, err := adapter.Deploy(context.Background(), c.Spec, model.DeployContext{OperationID: "fresh-approval-after-recovered-revocation"})
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if err != nil {
 		t.Fatal(err)
 	}

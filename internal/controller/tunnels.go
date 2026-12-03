@@ -24,11 +24,9 @@ func (c *Controller) initializeTunnels() error {
 		c.rememberTunnelGateway()
 		return nil
 	}
-	// Propagate the failed prerequisite before reporting success or serving traffic.
 	if err := c.configureTunnelAuthority(); err != nil {
 		return err
 	}
-	// Propagate the failed prerequisite before reporting success or serving traffic.
 	if err := c.restoreTunnels(); err != nil {
 		return err
 	}
@@ -48,7 +46,6 @@ func (c *Controller) validateTunnelNamespace() error {
 		// Named endpoints reserve hostnames independently of the primary endpoint.
 		for _, endpoint := range model.EndpointProjects(spec) {
 			route, err := config.ParseRoute(endpoint.Route, c.state.Domains, c.state.Hostname)
-			// Propagate the failed prerequisite before reporting success or serving traffic.
 			if err != nil {
 				return err
 			}
@@ -81,7 +78,6 @@ func (c *Controller) restoreTunnels() error {
 				return err
 			}
 			broker, err := tunnel.NewBroker(lease.Connections)
-			// Propagate the failed prerequisite before reporting success or serving traffic.
 			if err != nil {
 				c.closeTunnels()
 				return err
@@ -205,12 +201,10 @@ func (c *Controller) rememberTunnelGateway() {
 // configureTunnelAuthority validates the edge origin and excludes existing application namespaces.
 func (c *Controller) configureTunnelAuthority() error {
 	domain, err := config.NormalizeDomain(c.opts.TunnelDomain)
-	// Propagate the failed prerequisite before reporting success or serving traffic.
 	if err != nil {
 		return err
 	}
 	u, err := url.Parse(c.opts.TunnelURL)
-	// Propagate the failed prerequisite before reporting success or serving traffic.
 	if err != nil || !tunnelOrigin(u) {
 		return model.Err("INVALID_CONFIG", "Tunnel URL must be an HTTPS controller origin")
 	}
@@ -234,7 +228,6 @@ func (c *Controller) configureTunnelAuthority() error {
 			return model.Err("INVALID_CONFIG", "Tunnel domain must not overlap private domain "+privateDomain)
 		}
 	}
-	// Propagate the failed prerequisite before reporting success or serving traffic.
 	if err := c.validateTunnelNamespace(); err != nil {
 		return err
 	}

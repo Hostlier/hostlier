@@ -16,13 +16,10 @@ import (
 func testStore(t *testing.T) *Store {
 	t.Helper()
 	s, err := Open(t.TempDir())
-	// Fail immediately when the observed result violates this fixture contract.
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Keep this fixture callback isolated from production authority and clocks.
 	s.now = func() time.Time { return time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC) }
-	// Keep this fixture callback isolated from production authority and clocks.
 	t.Cleanup(func() { s.Close() })
 	return s
 }
@@ -47,21 +44,17 @@ func TestIngestQueryRestart(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	result, err := s.Ingest(ctx, "metrics", metricBody(s.now()), Scope{"collector", "docker"}, resolveFixture)
-	// Fail immediately when the observed result violates this fixture contract.
 	if err != nil || result.Accepted != 1 {
 		t.Fatal(result, err)
 	}
 	result, err = s.Ingest(ctx, "logs", logBody(s.now()), Scope{"collector", "docker"}, resolveFixture)
-	// Fail immediately when the observed result violates this fixture contract.
 	if err != nil || result.Accepted != 1 {
 		t.Fatal(result, err)
 	}
 	page, err := s.Query(ctx, Query{Application: "verified-app"})
-	// Fail immediately when the observed result violates this fixture contract.
 	if err != nil || len(page.Records) != 2 {
 		t.Fatal(page, err)
 	}
-	// Fail immediately when the observed result violates this fixture contract.
 	if page.Records[0].Signal != "logs" || page.Records[1].Value == nil || *page.Records[1].Value != 123 {
 		t.Fatal(page)
 	}
@@ -74,21 +67,16 @@ func TestMalformedAndOwnershipAreAtomic(t *testing.T) {
 	ctx := context.Background()
 	scope := Scope{"c", "k3s"}
 	samples := [][]byte{[]byte(`{}`), []byte(`null`), []byte(`{"resourceLogs":[]}`), []byte(strings.Repeat("x", MaxBodyBytes+1)), []byte(`{"resourceMetrics":{},"resourceLogs":[]}`)}
-	// Exercise each independent fixture case with the same bounded-store contract.
 	for _, sample := range samples {
-		// Fail immediately when the observed result violates this fixture contract.
 		if _, err := s.Ingest(ctx, "metrics", sample, scope, resolveFixture); !errors.Is(err, ErrInvalid) {
 			t.Fatal("expected invalid", err)
 		}
 	}
-	// Keep this fixture callback isolated from production authority and clocks.
 	deny := func(Resource) (Identity, error) { return Identity{}, errors.New("ownership denied") }
-	// Fail immediately when the observed result violates this fixture contract.
 	if result, err := s.Ingest(ctx, "metrics", metricBody(s.now()), scope, deny); err != nil || result.Rejected != 1 || result.Accepted != 0 {
 		t.Fatal("unexpected ownership result", result, err)
 	}
 	page, err := s.Query(ctx, Query{})
-	// Fail immediately when the observed result violates this fixture contract.
 	if err != nil || len(page.Records) != 0 {
 		t.Fatal(page, err)
 	}
@@ -99,10 +87,8 @@ func TestPartialSuccessReportsUnsupportedAndStale(t *testing.T) {
 	s := testStore(t)
 	scope := Scope{"c", "k3s"}
 	unsupported := []byte(`{"resourceMetrics":[{"scopeMetrics":[{"metrics":[{"name":"latency","histogram":{"dataPoints":[{"count":"1"}]}}]}]}]}`)
-	// Exercise each independent fixture case with the same bounded-store contract.
 	for _, sample := range [][]byte{unsupported, metricBody(s.now().Add(-31 * 24 * time.Hour)), metricBody(s.now().Add(time.Hour))} {
 		result, err := s.Ingest(context.Background(), "metrics", sample, scope, resolveFixture)
-		// Fail immediately when the observed result violates this fixture contract.
 		if err != nil || result.Accepted != 0 || result.Rejected != 1 || result.Message == "" {
 			t.Fatal(result, err)
 		}
@@ -114,20 +100,16 @@ func TestQuotaPaginationAndExpiry(t *testing.T) {
 	s := testStore(t)
 	s.maxRecords = 3
 	ctx := context.Background()
-	// Exercise each independent fixture case with the same bounded-store contract.
 	for i := 0; i < 5; i++ {
-		// Fail immediately when the observed result violates this fixture contract.
 		if _, err := s.Ingest(ctx, "logs", logBody(s.now()), Scope{"c", "docker"}, resolveFixture); err != nil {
 			t.Fatal(err)
 		}
 	}
 	page, err := s.Query(ctx, Query{Limit: 2})
-	// Fail immediately when the observed result violates this fixture contract.
 	if err != nil || len(page.Records) != 2 || page.NextBefore == 0 {
 		t.Fatal(page, err)
 	}
 	older, err := s.Query(ctx, Query{Limit: 2, Before: page.NextBefore})
-	// Fail immediately when the observed result violates this fixture contract.
 	if err != nil || len(older.Records) != 1 || older.Records[0].ID >= page.NextBefore {
 		t.Fatal(older, err)
 	}
@@ -138,17 +120,14 @@ func TestQuotaPaginationAndExpiry(t *testing.T) {
 func TestByteQuotaAndWriterLock(t *testing.T) {
 	s := testStore(t)
 	s.maxBytes = 200
-	// Fail immediately when the observed result violates this fixture contract.
 	if other, err := Open(filepath.Dir(s.lock.Name())); err == nil {
 		other.Close()
 		t.Fatal("accepted duplicate writer")
 	}
-	// Fail immediately when the observed result violates this fixture contract.
 	if _, err := s.Ingest(context.Background(), "logs", logBody(s.now()), Scope{"c", "docker"}, resolveFixture); err != nil {
 		t.Fatal(err)
 	}
 	page, err := s.Query(context.Background(), Query{})
-	// Fail immediately when the observed result violates this fixture contract.
 	if err != nil || len(page.Records) != 0 {
 		t.Fatal(page, err)
 	}
@@ -158,11 +137,9 @@ func TestByteQuotaAndWriterLock(t *testing.T) {
 func TestSymlinkRejection(t *testing.T) {
 	root := t.TempDir()
 	target := t.TempDir()
-	// Fail immediately when the observed result violates this fixture contract.
 	if err := os.Symlink(target, filepath.Join(root, "link")); err != nil {
 		t.Fatal(err)
 	}
-	// Fail immediately when the observed result violates this fixture contract.
 	if s, err := Open(filepath.Join(root, "link")); err == nil {
 		s.Close()
 		t.Fatal("accepted directory symlink")
@@ -172,7 +149,6 @@ func TestSymlinkRejection(t *testing.T) {
 	dir := filepath.Join(root, "safe")
 	_ = os.Mkdir(dir, 0700)
 	_ = os.Symlink(file, filepath.Join(dir, "history.sqlite"))
-	// Fail immediately when the observed result violates this fixture contract.
 	if s, err := Open(dir); err == nil {
 		s.Close()
 		t.Fatal("accepted DB symlink")
@@ -181,14 +157,11 @@ func TestSymlinkRejection(t *testing.T) {
 
 // TestAnyValueBounds rejects malformed attribute types and deeply nested bodies.
 func TestAnyValueBounds(t *testing.T) {
-	// Exercise each independent fixture case with the same bounded-store contract.
 	for _, raw := range []string{`{"intValue":"nan"}`, `{"doubleValue":"NaN"}`, `{"stringValue":"x","boolValue":true}`, `{"unknown":1}`} {
-		// Fail immediately when the observed result violates this fixture contract.
 		if !errors.Is(anyValue(json.RawMessage(raw), 0), ErrInvalid) {
 			t.Fatal(raw)
 		}
 	}
-	// Fail immediately when the observed result violates this fixture contract.
 	if !errors.Is(anyValue(json.RawMessage(`{"stringValue":"x"}`), 5), ErrInvalid) {
 		t.Fatal("accepted depth")
 	}
@@ -201,24 +174,20 @@ func verifyReopen(t *testing.T, s *Store) {
 	var err error
 	dir := filepath.Dir(s.lock.Name())
 	clock := s.now
-	// Fail immediately when the observed result violates this fixture contract.
 	if err = s.Close(); err != nil {
 		t.Fatal(err)
 	}
 	reopened, err := Open(dir)
-	// Fail immediately when the observed result violates this fixture contract.
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer reopened.Close()
 	reopened.now = clock
 	page, err := reopened.Query(ctx, Query{Signal: "metrics"})
-	// Fail immediately when the observed result violates this fixture contract.
 	if err != nil || len(page.Records) != 1 || page.Records[0].Identity.Application != "verified-app" {
 		t.Fatal(page, err)
 	}
 	info, err := os.Stat(filepath.Join(dir, "history.sqlite"))
-	// Fail immediately when the observed result violates this fixture contract.
 	if err != nil || info.Mode().Perm() != 0600 {
 		t.Fatal(info, err)
 	}
@@ -229,14 +198,11 @@ func verifyExpiry(t *testing.T, s *Store) {
 	t.Helper()
 	ctx := context.Background()
 	original := s.now()
-	// Keep this fixture callback isolated from production authority and clocks.
 	s.now = func() time.Time { return original.Add(31 * 24 * time.Hour) }
 	page, err := s.Query(ctx, Query{})
-	// Fail immediately when the observed result violates this fixture contract.
 	if err != nil || len(page.Records) != 0 {
 		t.Fatal(page, err)
 	}
-	// Fail immediately when the observed result violates this fixture contract.
 	if _, err = s.Query(ctx, Query{Limit: MaxQueryRecords + 1}); !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
 	}

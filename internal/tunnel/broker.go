@@ -73,7 +73,6 @@ func (b *Broker) AcceptHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Tunnel expired", http.StatusGone)
 		return
 	}
-	// Wait only for transport capacity, completion or explicit cancellation.
 	select {
 	// A revoked lease cannot acquire or continue serving any connection.
 	case <-b.ctx.Done():
@@ -90,7 +89,6 @@ func (b *Broker) AcceptHTTP(w http.ResponseWriter, r *http.Request) {
 	http.NewResponseController(w).SetReadDeadline(time.Time{})
 	http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	connection, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"hostlier-http-v1"}})
-	// Close failed transport work without exposing private connection diagnostics.
 	if err != nil {
 		<-b.slots
 		return
@@ -114,7 +112,6 @@ func (b *Broker) AcceptHTTP(w http.ResponseWriter, r *http.Request) {
 	go p.prefetch()
 	// Close exactly this lease pipe after a failed WebSocket heartbeat.
 	go heartbeat(b.ctx, p.done, p.ws, func() { p.Close() })
-	// Wait only for transport capacity, completion or explicit cancellation.
 	select {
 	// Publish the authenticated pipe only inside its own lease.
 	case b.idle <- p:
@@ -132,7 +129,6 @@ func (b *Broker) AcceptHTTP(w http.ResponseWriter, r *http.Request) {
 func (b *Broker) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 	// Maintain bounded lease-local connections until cancelled or disconnected.
 	for {
-		// Wait only for transport capacity, completion or explicit cancellation.
 		select {
 		// Cancellation stops transport work and releases its bounded resources.
 		case <-ctx.Done():
@@ -142,7 +138,6 @@ func (b *Broker) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 			return nil, errors.New("tunnel expired")
 		// Skip stale disconnected pipes rather than forwarding a request into them.
 		case p := <-b.idle:
-			// Keep this operation within its explicit TLS and lease ownership boundary.
 			if !p.closed.Load() && p.claimed.CompareAndSwap(false, true) {
 				if p.closed.Load() {
 					continue
@@ -224,7 +219,6 @@ func (p *pipe) prefetch() {
 		return
 	}
 	p.first <- firstRead{value: data[0], n: n, err: err}
-	// Close failed transport work without exposing private connection diagnostics.
 	if err != nil {
 		p.Close()
 	}

@@ -21,9 +21,7 @@ func redisConfig(c model.ResourceCredentials, aof bool) string {
 
 // restoreEngine routes a restore to the selected engine.
 func (m *Manager) restoreEngine(ctx context.Context, item record, id string, running bool, data []byte, c model.ResourceCredentials) (err error) {
-	// Select the native behavior for the requested engine or lifecycle operation.
 	switch item.Type {
-	// Use PostgreSQL native commands and its authenticated database configuration.
 	case "postgres":
 		file := "hostlier-restore.dump"
 		// Upload the native PostgreSQL dump before invoking pg_restore.
@@ -46,7 +44,6 @@ func (m *Manager) restoreEngine(ctx context.Context, item record, id string, run
 func (m *Manager) restoreOffline(ctx context.Context, item record, id string, running bool, data []byte, c model.ResourceCredentials) (err error) {
 	// Stop a running engine before replacing its data files.
 	if running {
-		// Require the owned Docker API request to complete before using its result.
 		if _, err = m.api(ctx, "POST", "/containers/"+id+"/stop?t=30", nil, nil); err != nil {
 			return err
 		}
@@ -65,7 +62,6 @@ func (m *Manager) restoreOffline(ctx context.Context, item record, id string, ru
 	if err != nil {
 		return err
 	}
-	// Require the owned Docker API request to complete before using its result.
 	if _, err = m.api(ctx, "POST", "/containers/"+id+"/start", nil, nil); err != nil {
 		return err
 	}
@@ -120,7 +116,6 @@ func (m *Manager) restoreRedisPersistence(ctx context.Context, item record, id s
 func (m *Manager) restoreNeo4j(ctx context.Context, item record, data []byte) (err error) {
 	_, err = m.helper(ctx, item, []string{"neo4j-admin"}, []string{"database", "load", "neo4j", "--from-path=/tmp", "--overwrite-destination=true"}, data, "neo4j.dump", 7474, "")
 
-	// Propagate failure before performing the next recovery side effect.
 	if err == nil && model.ApprovedDatabaseImage("neo4j", item.Spec.Image) {
 		_, err = m.helper(ctx, item, []string{"neo4j-admin"}, []string{"database", "migrate", "neo4j"}, nil, "", 7474, "")
 	}

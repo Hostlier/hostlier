@@ -26,7 +26,6 @@ func (d *dockerDeployment) failedGroup() failedGroupCleanup {
 	job := failedGroupCleanup{App: d.spec.Name, Network: d.network}
 	// Source members never become cleanup targets during an idempotent replay.
 	for name, id := range d.members {
-		// Require the bounded cleanup precondition before changing owned state.
 		if id != "" && id != d.old.Members[name] {
 			job.Containers = append(job.Containers, id)
 		}
@@ -35,7 +34,6 @@ func (d *dockerDeployment) failedGroup() failedGroupCleanup {
 	if d.candidate.ID != "" && d.candidate.ID != d.old.RuntimeID {
 		job.Containers = append(job.Containers, d.candidate.ID)
 	}
-	// Require the bounded cleanup precondition before changing owned state.
 	if d.anchor != "" && d.anchor != d.old.Anchor {
 		job.Containers = append(job.Containers, d.anchor)
 	}
@@ -49,7 +47,6 @@ func (d *dockerDeployment) journalFailedGroup() {
 	if len(job.Containers) == 0 && job.Network == "" {
 		return
 	}
-	// Leave remaining cleanup work retryable if this operation fails.
 	if err := d.runtime.writeCleanup(job); err != nil {
 		d.event("cleanup", "Unable to retain failed workload cleanup intent")
 	}
@@ -62,7 +59,6 @@ func (r *Runtime) writeCleanup(job failedGroupCleanup) error {
 		return fmt.Errorf("runtime cleanup requires a state directory")
 	}
 	raw, err := json.Marshal(job)
-	// Leave remaining cleanup work retryable if this operation fails.
 	if err != nil {
 		return err
 	}
@@ -82,7 +78,6 @@ func (d *dockerDeployment) cleanupFailedGroup() {
 
 // cleanGroup releases only unreferenced owned objects, leaving volumes and external containers alone.
 func (r *Runtime) cleanGroup(ctx context.Context, job failedGroupCleanup, protected map[string]bool) error {
-	// Inspect each owned candidate without widening cleanup authority.
 	for _, id := range job.Containers {
 		// A later successful replay may have adopted a previously failed candidate.
 		if protected[id] {
@@ -99,20 +94,15 @@ func (r *Runtime) cleanGroup(ctx context.Context, job failedGroupCleanup, protec
 // protectedContainerIDs covers active, pending-drain and explicitly retained runtime groups.
 func protectedContainerIDs(s state) map[string]bool {
 	keep := map[string]bool{}
-	// Inspect each owned candidate without widening cleanup authority.
 	for _, apps := range []map[string]appRecord{s.Apps, s.Retained} {
-		// Inspect each owned candidate without widening cleanup authority.
 		for name, app := range apps {
 			keep["network:"+name] = true
 			keep[app.RuntimeID], keep[app.Anchor], keep[app.PreviousRuntimeID] = true, true, true
-			// Inspect each owned candidate without widening cleanup authority.
 			for _, id := range app.Members {
 				keep[id] = true
 			}
-			// Require the bounded cleanup precondition before changing owned state.
 			if app.PreviousGroup != nil {
 				keep[app.PreviousGroup.Anchor] = true
-				// Inspect each owned candidate without widening cleanup authority.
 				for _, id := range app.PreviousGroup.Members {
 					keep[id] = true
 				}
@@ -127,30 +117,24 @@ func (r *Runtime) CleanupFailed(ctx context.Context) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s, err := r.read()
-	// Leave remaining cleanup work retryable if this operation fails.
 	if err != nil {
 		return 0, err
 	}
 	dir := filepath.Join(r.options.StateDir, "runtime-cleanup")
 	entries, err := os.ReadDir(dir)
-	// Leave remaining cleanup work retryable if this operation fails.
 	if os.IsNotExist(err) {
 		return 0, nil
 	}
-	// Leave remaining cleanup work retryable if this operation fails.
 	if err != nil {
 		return 0, err
 	}
 	completed := 0
 	var pending error
-	// Inspect each owned candidate without widening cleanup authority.
 	for _, entry := range entries {
-		// Require the bounded cleanup precondition before changing owned state.
 		if !strings.HasSuffix(entry.Name(), ".json") || !entry.Type().IsRegular() {
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())
-		// Leave remaining cleanup work retryable if this operation fails.
 		if err = r.retryCleanup(ctx, path, protectedContainerIDs(s)); err != nil {
 			pending = err
 			continue
@@ -163,17 +147,14 @@ func (r *Runtime) CleanupFailed(ctx context.Context) (int, error) {
 // retryCleanup validates a bounded journal before touching any daemon object.
 func (r *Runtime) retryCleanup(ctx context.Context, path string, protected map[string]bool) error {
 	info, err := os.Lstat(path)
-	// Leave remaining cleanup work retryable if this operation fails.
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 65536 {
 		return fmt.Errorf("invalid runtime cleanup journal")
 	}
 	raw, err := os.ReadFile(path)
 	var job failedGroupCleanup
-	// Leave remaining cleanup work retryable if this operation fails.
 	if err != nil || json.Unmarshal(raw, &job) != nil || job.App == "" {
 		return fmt.Errorf("invalid runtime cleanup intent")
 	}
-	// Leave remaining cleanup work retryable if this operation fails.
 	if err = r.cleanGroup(ctx, job, protected); err != nil {
 		return err
 	}
@@ -184,12 +165,10 @@ func (r *Runtime) retryCleanup(ctx context.Context, path string, protected map[s
 func (r *Runtime) RemoveArtifact(ctx context.Context, image string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	// Require the bounded cleanup precondition before changing owned state.
 	if !artifact.IsImage(image) || !digestPattern.MatchString(image) {
 		return model.Err("ARTIFACT_ID", "Invalid cleanup image")
 	}
 	err := r.api(ctx, "DELETE", "/images/"+url.PathEscape(artifact.RuntimeImage(image))+"?force=false&noprune=false", nil, nil, nil)
-	// Leave remaining cleanup work retryable if this operation fails.
 	if hasCode(err, "HTTP_404") {
 		return nil
 	}

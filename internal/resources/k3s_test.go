@@ -12,7 +12,6 @@ import (
 // TestK3sResourceManifests checks isolation and credential placement for all supported Kubernetes engines.
 func TestK3sResourceManifests(t *testing.T) {
 	adapter, e := New(Options{Type: "k3s", StateDir: t.TempDir()})
-	// Require the selected resource backend to initialize successfully.
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -48,7 +47,6 @@ func TestK3sProtocolPasswordOnlyStdin(t *testing.T) {
 		}
 		return []byte("1"), nil
 	}})
-	// Require the selected resource backend to initialize successfully.
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -372,13 +372,10 @@ func validActionIntent(intent actionIntent) bool {
 
 // validApprovalView accepts a bounded terminal locator without accepting controller-supplied commands or links.
 func validApprovalView(view approvalView) bool {
-	// Fail closed when the required identity, scope or format does not match.
 	if len(view.Code) != 16 {
 		return false
 	}
-	// Validate each entry before accepting the complete collection.
 	for _, char := range view.Code {
-		// Fail closed when the required identity, scope or format does not match.
 		if !(char >= '0' && char <= '9') && !(char >= 'A' && char <= 'F') {
 			return false
 		}

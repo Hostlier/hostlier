@@ -89,7 +89,6 @@ func (d *k3sDeployment) activateAutoscaling() error {
 		return d.runtime.reconcileAutoscaler(d.ctx, d.s, app)
 	}
 	object, err := d.runtime.get(d.ctx, "deployment", d.version, d.namespace)
-	// An unreadable authoritative observation must not authorize mutation.
 	if err != nil {
 		return err
 	}
@@ -130,7 +129,6 @@ func (k *K3s) reconcileAutoscaler(ctx context.Context, s state, app appRecord) e
 		return k.autoscalingTargetFailure(ctx, s, app, err)
 	}
 	obj, err := k.get(ctx, "horizontalpodautoscaler", "autoscaler", k.namespace(app.Name))
-	// An unreadable authoritative observation must not authorize mutation.
 	if err != nil {
 		return err
 	}
@@ -169,7 +167,6 @@ func (k *K3s) verifyAutoscalerTarget(ctx context.Context, app appRecord) error {
 		return model.Err("AUTOSCALING_FENCE", "Autoscaling revision is fenced")
 	}
 	object, err := k.get(ctx, "deployment", a.Target, k.namespace(app.Name))
-	// An unreadable authoritative observation must not authorize mutation.
 	if err != nil {
 		return err
 	}
@@ -206,7 +203,6 @@ func (k *K3s) ReconcileHealth(ctx context.Context) (map[string]string, error) {
 	k.base.mu.Lock()
 	defer k.base.mu.Unlock()
 	s, err := k.base.read()
-	// An unreadable authoritative observation must not authorize mutation.
 	if err != nil {
 		return nil, err
 	}

@@ -39,7 +39,6 @@ func Serve(ctx context.Context, handler Handler, in io.Reader, out io.Writer) er
 		return errors.New("invalid package response")
 	}
 	encoded, err := json.Marshal(response)
-	// Stop on storage failure without returning partial private content.
 	if err != nil || len(encoded)+1 > MaxProtocolBytes {
 		return errors.New("invalid package response")
 	}

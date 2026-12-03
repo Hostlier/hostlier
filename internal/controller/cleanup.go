@@ -36,9 +36,7 @@ func (c *Controller) startCleanupMonitor() {
 		}
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
-		// Inspect each owned candidate without widening cleanup authority.
 		for {
-			// Require the bounded cleanup precondition before changing owned state.
 			select {
 			case <-c.ctx.Done(): // Shutdown cancels pending daemon cleanup.
 				return
@@ -75,7 +73,6 @@ func (c *Controller) cleanupOnce(cleaner artifactCleaner) {
 	}
 	err = errors.Join(err, uploadErr)
 	groups := 0
-	// Require the bounded cleanup precondition before changing owned state.
 	if runtime, ok := c.opts.Runtime.(failedWorkloadCleaner); ok {
 		var cleanupErr error
 		groups, cleanupErr = runtime.CleanupFailed(ctx)
@@ -87,22 +84,18 @@ func (c *Controller) cleanupOnce(cleaner artifactCleaner) {
 // cleanupImages keeps eviction retries durable and preserves newly protected image references.
 func cleanupImages(ctx context.Context, store artifact.Store, cleaner artifactCleaner, keep map[string]bool) error {
 	images, err := store.PendingImages()
-	// Leave remaining cleanup work retryable if this operation fails.
 	if err != nil {
 		return err
 	}
 	var pending error
-	// Inspect each owned candidate without widening cleanup authority.
 	for _, image := range images {
 		// A reused image supersedes the old eviction intent without touching its runtime cache.
 		if !keep[image] {
-			// Leave remaining cleanup work retryable if this operation fails.
 			if err = cleaner.RemoveArtifact(ctx, image); err != nil {
 				pending = err
 				continue
 			}
 		}
-		// Leave remaining cleanup work retryable if this operation fails.
 		if err = store.ForgetImage(image); err != nil {
 			return err
 		}
@@ -113,26 +106,21 @@ func cleanupImages(ctx context.Context, store artifact.Store, cleaner artifactCl
 // protectedArtifacts includes every deployable current, rollback, plan and unfinished operation input.
 func (c *Controller) protectedArtifacts() map[string]bool {
 	keep := map[string]bool{}
-	// Inspect each owned candidate without widening cleanup authority.
 	for _, app := range c.state.Applications {
 		// Deleted apps retain data metadata, but no runnable workload or image lease.
 		if app.Status == "deleted" {
 			continue
 		}
 		retainProjectArtifacts(keep, app.Spec)
-		// Inspect each owned candidate without widening cleanup authority.
 		for _, revision := range app.Revisions {
 			retainProjectArtifacts(keep, revision.Spec)
 		}
 	}
-	// Inspect each owned candidate without widening cleanup authority.
 	for _, plan := range c.state.Plans {
-		// Require the bounded cleanup precondition before changing owned state.
 		if plan.ExpiresAt > c.opts.Now().UnixMilli() {
 			retainProjectArtifacts(keep, plan.Spec)
 		}
 	}
-	// Inspect each owned candidate without widening cleanup authority.
 	for _, operation := range c.state.Operations {
 		// Recovery work retains its inputs until explicitly completed or superseded.
 		if operation.Status != "succeeded" && operation.Status != "failed" && operation.SupersededBy == "" {
@@ -145,11 +133,9 @@ func (c *Controller) protectedArtifacts() map[string]bool {
 // retainProjectArtifacts follows nested sidecars without depending on source normalization.
 func retainProjectArtifacts(keep map[string]bool, project model.Project) {
 	keep[project.Image] = true
-	// Require the bounded cleanup precondition before changing owned state.
 	if project.Source != nil {
 		keep[project.Source.Image] = true
 	}
-	// Inspect each owned candidate without widening cleanup authority.
 	for _, sidecar := range project.Sidecars {
 		retainProjectArtifacts(keep, sidecar)
 	}
@@ -157,7 +143,6 @@ func retainProjectArtifacts(keep map[string]bool, project model.Project) {
 
 // recordCleanup reports counts and retry state without persisting daemon diagnostics or secret-bearing logs.
 func (c *Controller) recordCleanup(result artifact.CleanupResult, groups int, err error) {
-	// Leave remaining cleanup work retryable if this operation fails.
 	if result.Files == 0 && groups == 0 && err == nil {
 		return
 	}
@@ -165,7 +150,6 @@ func (c *Controller) recordCleanup(result artifact.CleanupResult, groups int, er
 	defer c.mu.Unlock()
 	message := fmt.Sprintf("Automatic cleanup: %d files, %d bytes, %d failed workload groups", result.Files, result.Bytes, groups)
 	level := "info"
-	// Leave remaining cleanup work retryable if this operation fails.
 	if err != nil {
 		message += "; pending cleanup will retry"
 		level = "warn"

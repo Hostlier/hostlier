@@ -70,7 +70,6 @@ func validateAiven(req workflow.Request, c config) error {
 	if c.Database != "" || c.KeyPrefix != "" || c.Instance == nil {
 		return errors.New("new-instance requires instance placement; create scoped credentials in a subsequent engine step")
 	}
-	// Stop before producing state when the provider operation fails.
 	if err := validatePlacement(c.Instance); err != nil {
 		return err
 	}
@@ -79,7 +78,6 @@ func validateAiven(req workflow.Request, c config) error {
 
 // serviceType maps Hostlier's engine name to the official Aiven service type code.
 func serviceType(c config) string {
-	// Validate provider state before advancing the workflow.
 	if c.Engine == "postgres" {
 		return "pg"
 	}
@@ -98,7 +96,6 @@ func base(c config) string { return "/project/" + url.PathEscape(c.Instance.Proj
 // aiven prepares and executes one reviewed Aiven service creation.
 func (p Package) aiven(ctx context.Context, req workflow.Request, c config) (workflow.Response, error) {
 	response := workflow.Response{Version: 1}
-	// Stop before producing state when the provider operation fails.
 	if err := validateAiven(req, c); err != nil {
 		if req.Action == "apply" {
 			return response, workflow.NotStartedReason("aiven_invalid_request", err)
@@ -106,7 +103,6 @@ func (p Package) aiven(ctx context.Context, req workflow.Request, c config) (wor
 		return response, err
 	}
 	current, err := p.preflight(ctx, req, c)
-	// Stop before producing state when the provider operation fails.
 	if err != nil {
 		if req.Action == "apply" {
 			return response, workflow.NotStartedReason("aiven_preflight_failed", err)
@@ -123,12 +119,10 @@ func (p Package) aiven(ctx context.Context, req workflow.Request, c config) (wor
 		return response, nil
 	}
 	var approved approval
-	// Validate provider state before advancing the workflow.
 	if json.Unmarshal(req.Prepared, &approved) != nil || approved.Fingerprint != current.Fingerprint || string(approved.Snapshot) != string(current.Snapshot) || !sameOwnership(approved.Existing, current.Existing) {
 		return response, workflow.NotStartedReason("aiven_plan_changed", errors.New("Aiven plan changed; obtain a new approval"))
 	}
 	result, err := p.provision(ctx, req, c, current.Existing)
-	// Stop before producing state when the provider operation fails.
 	if err != nil {
 		return response, err
 	}
@@ -138,7 +132,6 @@ func (p Package) aiven(ctx context.Context, req workflow.Request, c config) (wor
 
 // sameOwnership rejects appearance, replacement, or disappearance after approval.
 func sameOwnership(a, b *owned) bool {
-	// Validate provider state before advancing the workflow.
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
@@ -149,7 +142,6 @@ func sameOwnership(a, b *owned) bool {
 func (p Package) preflight(ctx context.Context, req workflow.Request, c config) (approval, error) {
 	a := approval{Fingerprint: fingerprint(req)}
 	prior, err := p.existingService(ctx, req, c)
-	// Stop before producing state when the provider operation fails.
 	if err != nil {
 		return a, err
 	}
@@ -159,7 +151,6 @@ func (p Package) preflight(ctx context.Context, req workflow.Request, c config) 
 	t := serviceType(c)
 	var s snapshot
 	_, err = p.Client.call(ctx, http.MethodGet, base(c)+"/pricing/service-types/"+t+"/plans/"+i.Plan+"/clouds/"+i.Cloud, token, nil, &s.Price)
-	// Stop before producing state when the provider operation fails.
 	if err != nil {
 		return a, errors.New("Aiven regional pricing preflight failed")
 	}
@@ -170,11 +161,9 @@ func (p Package) preflight(ctx context.Context, req workflow.Request, c config) 
 		Type  string `json:"service_type"`
 	}
 	_, err = p.Client.call(ctx, http.MethodGet, base(c)+"/service-types/"+t+"/plans/"+i.Plan, token, nil, &specs)
-	// Stop before producing state when the provider operation fails.
 	if err != nil {
 		return a, errors.New("Aiven plan capacity preflight failed")
 	}
-	// Validate provider state before advancing the workflow.
 	if !validPrice(s.Price, i, t) || !validCapacity(specs.Disk, specs.Nodes, specs.Plan, specs.Type, i, t) {
 		return a, errors.New("Aiven plan does not prove persistent capacity and regional availability")
 	}
@@ -190,20 +179,16 @@ func (p Package) existingService(ctx context.Context, req workflow.Request, c co
 		Service service `json:"service"`
 	}
 	status, err := p.Client.call(ctx, http.MethodGet, base(c)+"/service/"+c.Instance.Service, req.Secrets["apiToken"], nil, &out)
-	// Validate provider state before advancing the workflow.
 	if status == http.StatusNotFound && len(req.Previous) == 0 {
 		return nil, nil
 	}
-	// Stop before producing state when the provider operation fails.
 	if err != nil {
 		return nil, errors.New("Aiven existing service preflight failed")
 	}
 	var prior owned
-	// Validate provider state before advancing the workflow.
 	if json.Unmarshal(req.Previous, &prior) != nil || prior.Owner != owner(req) || prior.Name != c.Instance.Service || prior.Created == "" {
 		return nil, errors.New("Aiven service exists without durable Hostlier ownership; refusing adoption")
 	}
-	// Validate provider state before advancing the workflow.
 	if !matches(out.Service, c, prior) {
 		return nil, errors.New("Aiven owned service identity or placement changed")
 	}
@@ -228,12 +213,10 @@ func (p Package) provision(ctx context.Context, req workflow.Request, c config, 
 			Service service `json:"service"`
 		}
 		_, err := p.Client.call(ctx, http.MethodPost, base(c)+"/service", req.Secrets["apiToken"], body, &out)
-		// Stop before producing state when the provider operation fails.
 		if err != nil {
 			return workflow.Result{}, err
 		}
 		prior = &owned{Name: out.Service.Name, Created: out.Service.Created, Owner: owner(req)}
-		// Validate provider state before advancing the workflow.
 		if prior.Created == "" || !matches(out.Service, c, *prior) {
 			return workflow.Result{}, errors.New("Aiven creation response requires manual reconciliation")
 		}
@@ -251,11 +234,9 @@ func (p Package) waitReady(ctx context.Context, req workflow.Request, c config, 
 			Service service `json:"service"`
 		}
 		_, err := p.Client.call(bounded, http.MethodGet, base(c)+"/service/"+o.Name, req.Secrets["apiToken"], nil, &out)
-		// Stop before producing state when the provider operation fails.
 		if err != nil {
 			return workflow.Result{}, err
 		}
-		// Validate provider state before advancing the workflow.
 		if !matches(out.Service, c, o) {
 			return workflow.Result{}, errors.New("Aiven service ownership changed while waiting")
 		}
@@ -263,7 +244,6 @@ func (p Package) waitReady(ctx context.Context, req workflow.Request, c config, 
 		if out.Service.State == "RUNNING" {
 			return p.result(bounded, req, c, o, out.Service)
 		}
-		// Validate provider state before advancing the workflow.
 		select {
 		// Wait for readiness without repeating the create mutation.
 		case <-bounded.Done():
@@ -277,13 +257,10 @@ func (p Package) waitReady(ctx context.Context, req workflow.Request, c config, 
 // result returns administrative material only through the controller's non-bindable output channel.
 func (p Package) result(ctx context.Context, req workflow.Request, c config, o owned, s service) (workflow.Result, error) {
 	u, err := url.Parse(s.URI)
-	// Validate provider state before advancing the workflow.
 	if !validURI(u, err) {
 		return workflow.Result{}, errors.New("Aiven ready service has no usable connection")
 	}
-	// Validate provider state before advancing the workflow.
 	if c.Engine == "postgres" {
-		// Validate provider state before advancing the workflow.
 		if u.Scheme != "postgres" && u.Scheme != "postgresql" {
 			return workflow.Result{}, errors.New("Aiven PostgreSQL URI invalid")
 		}
@@ -291,11 +268,9 @@ func (p Package) result(ctx context.Context, req workflow.Request, c config, o o
 		q.Set("sslmode", "verify-full")
 		u.RawQuery = q.Encode()
 	} else {
-		// Validate provider state before advancing the workflow.
 		if u.Scheme == "valkeys" {
 			u.Scheme = "rediss"
 		}
-		// Validate provider state before advancing the workflow.
 		if u.Scheme != "rediss" {
 			return workflow.Result{}, errors.New("Aiven Valkey must expose authenticated TLS")
 		}
@@ -304,7 +279,6 @@ func (p Package) result(ctx context.Context, req workflow.Request, c config, o o
 		Certificate string `json:"certificate"`
 	}
 	_, err = p.Client.call(ctx, http.MethodGet, base(c)+"/kms/ca", req.Secrets["apiToken"], nil, &ca)
-	// Stop before producing state when the provider operation fails.
 	if err != nil || ca.Certificate == "" {
 		return workflow.Result{}, errors.New("Aiven project CA unavailable")
 	}

@@ -199,7 +199,6 @@ type deploymentPlanRequest struct {
 // planSpecification validates deployment intent and resolves rollback inputs when requested.
 func (c *Controller) planSpecification(r *http.Request) (model.Project, map[string]SecretRef, error) {
 	var b deploymentPlanRequest
-	// Reject malformed JSON and unrecognized request fields before using caller input.
 	if err := decode(r, &b); err != nil {
 		return model.Project{}, nil, err
 	}
@@ -295,7 +294,6 @@ type approvalRequest struct {
 // approvedPlan requires actor ownership and explicit approval of the matching plan fingerprint.
 func (c *Controller) approvedPlan(r *http.Request, id, actor string) (*Plan, approvalRequest, error) {
 	var b approvalRequest
-	// Reject malformed JSON and unrecognized request fields before using caller input.
 	if err := decode(r, &b); err != nil {
 		return nil, b, err
 	}

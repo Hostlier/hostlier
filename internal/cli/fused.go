@@ -57,7 +57,6 @@ func (s *session) fusedChange() error {
 	// Binding can recover a local export failure without replaying OAuth or issuing another token.
 	case "bind":
 		return s.fusedProvision(false)
-	// Handle only this explicitly supported connection action.
 	case "connect":
 		// An omitted client ID uses Engine's short-lived dynamic registration.
 		if s.flags["client-id"] == "" {
@@ -65,13 +64,10 @@ func (s *session) fusedChange() error {
 		}
 		path += "/connect"
 		body = map[string]string{"engineUrl": s.flags["engine-url"], "clientId": s.flags["client-id"], "clientSecretRef": s.flags["client-secret-ref"]}
-	// Handle only this explicitly supported connection action.
 	case "refresh":
 		path += "/refresh"
-	// Handle only this explicitly supported connection action.
 	case "disconnect":
 		method = "DELETE"
-	// Handle only this explicitly supported connection action.
 	case "token":
 		path += "/token"
 		// The CLI accepts an explicit comma-separated operation allowlist.
@@ -81,7 +77,6 @@ func (s *session) fusedChange() error {
 		return model.Err("ARGUMENTS", "Use fused connect|provision|bind|status|refresh|token|disconnect")
 	}
 	var result any
-	// Propagate failure before publishing any connection state.
 	if err := s.request(method, path, body, &result); err != nil {
 		return err
 	}

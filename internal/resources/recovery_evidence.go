@@ -21,14 +21,11 @@ const redisEvidenceScript = `local out={} for db=0,15 do redis.call('SELECT',db)
 func evidenceCommands(engine string, c model.ResourceCredentials) ([]string, []string) {
 	// Select the explicit recovery operation or native engine behavior.
 	switch engine {
-	// Handle only this supported recovery operation or retained state.
 	case "postgres":
 		base := []string{"psql", "-h", "127.0.0.1", "-U", c.Username, "-d", c.Database, "-v", "ON_ERROR_STOP=1", "-Atc"}
 		return append(append([]string{}, base...), "SHOW server_version"), append(base, postgresEvidenceSQL)
-	// Handle only this supported recovery operation or retained state.
 	case "redis":
 		return []string{"redis-cli", "--raw", "--user", c.Username, "INFO", "server"}, []string{"redis-cli", "--raw", "--user", c.Username, "EVAL", redisEvidenceScript, "0"}
-	// Handle only this supported recovery operation or retained state.
 	case "neo4j":
 		base := []string{"cypher-shell", "-a", "bolt://localhost:7687", "-u", c.Username, "--format", "plain"}
 		return []string{"neo4j", "--version"}, append(base, "CALL db.awaitIndexes(120); MATCH(n) RETURN id(n),labels(n),properties(n) ORDER BY id(n); MATCH(a)-[r]->(b) RETURN id(r),id(a),id(b),type(r),properties(r) ORDER BY id(r); SHOW CONSTRAINTS YIELD name,type,entityType,labelsOrTypes,properties RETURN name,type,entityType,labelsOrTypes,properties ORDER BY name;")
@@ -85,7 +82,6 @@ func (m *K3sManager) Evidence(ctx context.Context, name string, c model.Resource
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	item, err := m.find(name)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return model.DatabaseEvidence{}, err
 	}
@@ -97,12 +93,10 @@ func (m *K3sManager) Evidence(ctx context.Context, name string, c model.Resource
 		return m.run(ctx, args, []byte(c.Credentials.Password+"\n"))
 	}
 	version, err := run(versionCmd)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return model.DatabaseEvidence{}, err
 	}
 	data, err := run(dataCmd)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return model.DatabaseEvidence{}, err
 	}

@@ -15,14 +15,12 @@ import (
 // ensureCertificates uses the already-running HTTP challenge listener before adding TLS hosts.
 func ensureCertificates(ctx context.Context, o Options, controller string, routes []Route) error {
 	hosts := map[string]bool{}
-	// Validate the selected edge ownership and configuration before proceeding.
 	if controller != "" {
 		hosts[controller] = true
 	}
 	// Apply the same validation to every owned edge record.
 	for _, route := range routes {
 		parsed, err := config.ParseRoute(route.Project.Route, nil, "")
-		// Stop activation when the required local operation fails.
 		if err != nil {
 			return err
 		}
@@ -36,7 +34,6 @@ func ensureCertificates(ctx context.Context, o Options, controller string, route
 	sort.Strings(names)
 	// Apply the same validation to every owned edge record.
 	for _, host := range names {
-		// Stop activation when the required local operation fails.
 		if err := ensureCertificate(ctx, o, host); err != nil {
 			return err
 		}
@@ -48,16 +45,13 @@ func ensureCertificates(ctx context.Context, o Options, controller string, route
 func ensureCertificate(ctx context.Context, o Options, host string) error {
 	cert := filepath.Join(o.CertificateDirectory, "live", host, "fullchain.pem")
 	key := filepath.Join(o.CertificateDirectory, "live", host, "privkey.pem")
-	// Validate the selected edge ownership and configuration before proceeding.
 	if _, err := os.Stat(cert); err == nil {
-		// Validate the selected edge ownership and configuration before proceeding.
 		if _, err = os.Stat(key); err == nil {
 			return nil
 		}
 	}
 	// The exact cert name keeps renewals and routing tied to the same host ownership.
 	extra, err := localACMEArguments(o.ACMEDirectoryURL)
-	// Validate this fixture boundary before continuing.
 	if err != nil {
 		return err
 	}
@@ -80,7 +74,6 @@ func ensureCertificate(ctx context.Context, o Options, host string) error {
 		}
 		return nil
 	}
-	// Validate this fixture boundary before continuing.
 	if err := o.Run(ctx, "certbot", append(args, extra...)...); err != nil {
 		// The isolated log holds the complete ACME response when Certbot cannot summarize it.
 		if o.IsolatedACME {
@@ -94,7 +87,6 @@ func ensureCertificate(ctx context.Context, o Options, host string) error {
 // RenewalAssets supplies an owned timer whose deploy hook verifies configuration before reloading.
 func RenewalAssets(o Options) (string, string, error) {
 	o = defaults(o)
-	// Validate the selected edge ownership and configuration before proceeding.
 	if !safePath(o.Directory) || !safePath(o.CertificateDirectory) {
 		return "", "", fmt.Errorf("unsafe renewal path")
 	}
@@ -105,17 +97,14 @@ func RenewalAssets(o Options) (string, string, error) {
 
 // localACMEArguments permits a private fixture without changing trust or production defaults.
 func localACMEArguments(directory string) ([]string, error) {
-	// Validate this fixture boundary before continuing.
 	if directory == "" {
 		return nil, nil
 	}
 	u, err := url.Parse(directory)
-	// Validate this fixture boundary before continuing.
 	if err != nil {
 		return nil, fmt.Errorf("invalid local ACME directory")
 	}
 	ip := net.ParseIP(u.Hostname())
-	// Validate this fixture boundary before continuing.
 	if u.Scheme != "https" || ip == nil || !ip.IsLoopback() || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, fmt.Errorf("test ACME directory must be an HTTPS loopback URL")
 	}

@@ -14,25 +14,20 @@ import (
 
 // recoveryJobAPI keeps cutover and rollback-to-source outside the initial upgrade approval.
 func (c *Controller) recoveryJobAPI(r *http.Request, p []string) (any, error) {
-	// Advance only after the required recovery invariant holds.
 	if r.Method == "GET" && len(p) == 2 {
 		jobs, err := collectionMap[*RecoveryJob](r.Context(), c.store, "recoveryJobs", store.CollectionQuery{})
 		return map[string]any{"jobs": jobs}, err
 	}
-	// Advance only after the required recovery invariant holds.
 	if len(p) < 3 {
 		return endpointNotFound()
 	}
 	job := c.state.RecoveryJobs[p[2]]
-	// Advance only after the required recovery invariant holds.
 	if job == nil {
 		return endpointNotFound()
 	}
-	// Advance only after the required recovery invariant holds.
 	if r.Method == "GET" && len(p) == 3 {
 		return job, nil
 	}
-	// Advance only after the required recovery invariant holds.
 	if r.Method != "POST" || len(p) != 4 {
 		return endpointNotFound()
 	}
@@ -68,7 +63,6 @@ func validateRecoveryAbort(job *RecoveryJob) error {
 	}
 	// Select the explicit recovery operation or native engine behavior.
 	switch job.Status {
-	// Handle only this supported recovery operation or retained state.
 	case "awaiting-cutover", "failed", "uncertain":
 		return nil
 	}
@@ -77,11 +71,9 @@ func validateRecoveryAbort(job *RecoveryJob) error {
 
 // finalizeRecoveryRequest persists the decision boundary before starting any network or storage mutation.
 func (c *Controller) finalizeRecoveryRequest(r *http.Request, job *RecoveryJob, action string) (any, error) {
-	// Propagate failure before performing the next recovery side effect.
 	if err := emptyBody(r); err != nil {
 		return nil, err
 	}
-	// Propagate failure before performing the next recovery side effect.
 	if err := validateFinalization(job, action); err != nil {
 		return nil, err
 	}
@@ -89,11 +81,9 @@ func (c *Controller) finalizeRecoveryRequest(r *http.Request, job *RecoveryJob, 
 	commit := action == "cutover"
 	job.Status = "running"
 	job.Phase = action
-	// Advance only after the required recovery invariant holds.
 	if commit {
 		job.CutoverStarted = true
 	}
-	// Propagate failure before performing the next recovery side effect.
 	if err := c.store.Save(c.state); err != nil {
 		*job = previous
 		return nil, err
@@ -115,14 +105,12 @@ func (c *Controller) runRecoveryFinalization(copy *RecoveryJob, commit bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	job := c.state.RecoveryJobs[copy.ID]
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		job.Status = "uncertain"
 		job.Error = "Finalization failed; both identities remain reserved for inspection"
 	} else {
 		job.Status = "aborted"
 		job.Error = ""
-		// Advance only after the required recovery invariant holds.
 		if commit {
 			job.Status = "succeeded"
 		}
@@ -134,7 +122,6 @@ func (c *Controller) runRecoveryFinalization(copy *RecoveryJob, commit bool) {
 // persistRecoveryOutcome prevents a public success from releasing reservations when the durable write failed.
 func (c *Controller) persistRecoveryOutcome(job *RecoveryJob) {
 	c.signalJobChange()
-	// Propagate failure before performing the next recovery side effect.
 	if err := c.store.Save(c.state); err != nil {
 		job.Status = "uncertain"
 		job.Error = "Recovery outcome could not be persisted; inspect retained state before proceeding"
@@ -143,20 +130,16 @@ func (c *Controller) persistRecoveryOutcome(job *RecoveryJob) {
 
 // finalizeRecovery never reconnects the source until the isolated target is removed.
 func (c *Controller) finalizeRecovery(ctx context.Context, job *RecoveryJob, commit bool) error {
-	// Advance only after the required recovery invariant holds.
 	if commit {
 		return c.cutoverRecovery(ctx, job)
 	}
-	// Propagate failure before performing the next recovery side effect.
 	if err := c.removeRecoveryTarget(ctx, job); err != nil {
 		return err
 	}
-	// Advance only after the required recovery invariant holds.
 	if job.Kind != "upgrade" {
 		return nil
 	}
 	credentials, err := c.recoveryCredentials(job.Source, job.SourceSpec)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return err
 	}
@@ -166,11 +149,9 @@ func (c *Controller) finalizeRecovery(ctx context.Context, job *RecoveryJob, com
 	if err = manager.Fence(ctx, job.Source, true, operation); err != nil {
 		return err
 	}
-	// Propagate failure before performing the next recovery side effect.
 	if err = manager.Fence(ctx, job.Source, false, operation); err != nil {
 		return err
 	}
-	// Propagate failure before performing the next recovery side effect.
 	if err = c.opts.ResourceManager.Action(ctx, job.Source, "start", operation); err != nil {
 		return err
 	}
@@ -183,33 +164,27 @@ func (c *Controller) finalizeRecovery(ctx context.Context, job *RecoveryJob, com
 // cutoverRecovery rechecks native content and the remote recovery copy immediately before exposing the new target.
 func (c *Controller) cutoverRecovery(ctx context.Context, job *RecoveryJob) error {
 	destination, err := c.recoveryDestination(job.Destination, job.DestinationFingerprint)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return err
 	}
 	bundle, _, err := openRecoveryStream(ctx, destination, job.ObjectKey, io.Discard)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil || bundle.ID != job.ID {
 		return errors.New("upgrade recovery copy unavailable")
 	}
 	source, err := c.opts.ResourceManager.Status(ctx, job.Source)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil || source.Status != "stopped" {
 		return errors.New("source is not fenced and stopped")
 	}
 	credentials, err := c.recoveryCredentials(job.Target.Name, job.Target)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return err
 	}
 	operation := recoveryOperation(job, job.Target, credentials)
 	manager := c.opts.ResourceManager.(model.DatabaseRecoveryManager)
 	evidence, err := manager.Evidence(ctx, job.Target.Name, operation)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return err
 	}
-	// Propagate failure before performing the next recovery side effect.
 	if err = recovery.Match(bundle.Evidence, evidence, time.Now().UnixMilli()); err != nil {
 		return err
 	}

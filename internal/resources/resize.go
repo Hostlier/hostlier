@@ -62,7 +62,6 @@ func (m *Manager) Resize(ctx context.Context, next model.ResourceSpec, c model.R
 		return model.Resource{}, err
 	}
 	state, prior, err := m.resizeRecord(next.Name)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return model.Resource{}, err
 	}
@@ -130,7 +129,6 @@ func (m *Manager) restoreDockerAllocation(current container, spec model.Resource
 // resizeRecord refuses allocation changes to a database reserved by a recovery workflow.
 func (m *Manager) resizeRecord(name string) (map[string]record, record, error) {
 	state, err := m.read()
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return nil, record{}, err
 	}

@@ -117,12 +117,10 @@ func (k *K3s) autoscalerReplicaAgreement(ctx context.Context, app appRecord, hpa
 	case <-timer.C: // Reobserve the two native fields after the short write propagation window.
 	}
 	target, err = k.get(ctx, "deployment", app.RuntimeID, k.namespace(app.Name))
-	// An unreadable authoritative observation must not authorize mutation.
 	if err != nil {
 		return false, err
 	}
 	observed, err := k.get(ctx, "horizontalpodautoscaler", "autoscaler", k.namespace(app.Name))
-	// An unreadable authoritative observation must not authorize mutation.
 	if err != nil {
 		return false, err
 	}

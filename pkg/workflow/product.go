@@ -29,13 +29,11 @@ func validatePhases(spec Spec) error {
 	}
 	// Inspect only declared product graph entries.
 	for _, step := range spec.Steps {
-		// Reject a missing or out-of-policy declaration before runtime mutation.
 		if step.Phase == "afterSuccess" {
 			continue
 		}
 		// Inspect only declared product graph entries.
 		for _, need := range step.Needs {
-			// Reject a missing or out-of-policy declaration before runtime mutation.
 			if phases[need] == "afterSuccess" {
 				return errors.New("startup step cannot depend on after-success hook")
 			}
@@ -44,7 +42,6 @@ func validatePhases(spec Spec) error {
 	// Inspect only declared product graph entries.
 	for _, reference := range spec.Bindings {
 		id, _, _ := strings.Cut(reference, ".")
-		// Reject a missing or out-of-policy declaration before runtime mutation.
 		if phases[id] == "afterSuccess" {
 			return errors.New("application cannot bind after-success hook outputs")
 		}
@@ -62,7 +59,6 @@ func validateProductOrder(spec Spec) error {
 	if spec.Product != nil && (spec.Product.Name == "" || len(spec.Product.Name) > 63 || spec.Product.Revision == "" || len(spec.Product.Revision) > 64) {
 		return errors.New("invalid product release identity")
 	}
-	// Reject a missing or out-of-policy declaration before runtime mutation.
 	if err := validatePhases(spec); err != nil {
 		return err
 	}

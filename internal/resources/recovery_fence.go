@@ -11,7 +11,6 @@ func (m *Manager) Fence(ctx context.Context, name string, fenced bool, c model.R
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	state, err := m.read()
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return err
 	}
@@ -21,15 +20,12 @@ func (m *Manager) Fence(ctx context.Context, name string, fenced bool, c model.R
 		return model.Err("RECOVERY_FENCE", "Resource fence belongs to another workflow")
 	}
 	current, err := m.inspect(ctx, name)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return err
 	}
-	// Propagate failure before performing the next recovery side effect.
 	if err = m.checkRecoveryPorts(current); err != nil {
 		return err
 	}
-	// Advance only after the required recovery invariant holds.
 	if !fenced {
 		return m.releaseFence(ctx, item, current, c, state)
 	}
@@ -42,11 +38,9 @@ func (m *Manager) applyRecoveryFence(ctx context.Context, item record, current c
 	var err error
 	item.RecoveryFence = c.OperationID
 	state[name] = item
-	// Propagate failure before performing the next recovery side effect.
 	if err = m.save(state); err != nil {
 		return err
 	}
-	// Propagate failure before performing the next recovery side effect.
 	if _, err = m.api(ctx, "POST", "/containers/"+current.ID+"/update", map[string]any{"RestartPolicy": map[string]string{"Name": "no"}}, nil); err != nil {
 		return err
 	}
@@ -58,27 +52,21 @@ func (m *Manager) moveToRecoveryNetwork(ctx context.Context, item record, curren
 	name := item.Name
 	var err error
 	quarantine := m.network(name) + "-recovery"
-	// Propagate failure before performing the next recovery side effect.
 	if err = m.ensure(ctx, "networks", name, quarantine, map[string]any{"Name": quarantine, "Driver": "bridge", "Internal": true, "Labels": m.labels(name)}); err != nil {
 		return err
 	}
-	// Propagate failure before performing the next recovery side effect.
 	if err = m.checkRecoveryNetwork(ctx, quarantine, current.ID); err != nil {
 		return err
 	}
-	// Advance only after the required recovery invariant holds.
 	if _, ok := current.NetworkSettings.Networks[quarantine]; !ok {
-		// Propagate failure before performing the next recovery side effect.
 		if err = m.attachRecoveryNetwork(ctx, quarantine, current.ID, nil); err != nil {
 			return err
 		}
 	}
-	// Propagate failure before performing the next recovery side effect.
 	if err = m.detachClientNetworks(ctx, current, quarantine); err != nil {
 		return err
 	}
 	checked, err := m.inspect(ctx, name)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return err
 	}
@@ -95,7 +83,6 @@ func (m *Manager) checkRecoveryNetwork(ctx context.Context, name, id string) err
 		Internal   bool
 		Containers map[string]any
 	}
-	// Propagate failure before performing the next recovery side effect.
 	if _, err := m.api(ctx, "GET", "/networks/"+url.PathEscape(name), nil, &network); err != nil {
 		return err
 	}
@@ -103,7 +90,6 @@ func (m *Manager) checkRecoveryNetwork(ctx context.Context, name, id string) err
 	if !network.Internal {
 		return model.Err("RECOVERY_FENCE", "Recovery network is not isolated")
 	}
-	// Inspect each retained item before advancing recovery state.
 	for container := range network.Containers {
 		// Reject this request: Recovery network has another attached container.
 		if container != id {
@@ -128,7 +114,6 @@ func (m *Manager) disconnectRecoveryNetwork(ctx context.Context, network, id str
 
 // releaseFence reconnects only the owned network after a separate human cutover or abort decision.
 func (m *Manager) releaseFence(ctx context.Context, item record, current container, c model.ResourceContext, state map[string]record) error {
-	// Advance only after the required recovery invariant holds.
 	if recoveryAlreadyReleased(item, current) {
 		return nil
 	}
@@ -136,26 +121,20 @@ func (m *Manager) releaseFence(ctx context.Context, item record, current contain
 	if item.RecoveryFence != c.OperationID {
 		return model.Err("RECOVERY_FENCE", "No matching recovery fence")
 	}
-	// Advance only after the required recovery invariant holds.
 	if _, ok := current.NetworkSettings.Networks[item.Network]; !ok {
-		// Propagate failure before performing the next recovery side effect.
 		if err := m.attachRecoveryNetwork(ctx, item.Network, current.ID, []string{m.container(item.Name)}); err != nil {
 			return err
 		}
 	}
 	quarantine := m.network(item.Name) + "-recovery"
-	// Advance only after the required recovery invariant holds.
 	if _, ok := current.NetworkSettings.Networks[quarantine]; ok {
-		// Propagate failure before performing the next recovery side effect.
 		if err := m.disconnectRecoveryNetwork(ctx, quarantine, current.ID); err != nil {
 			return err
 		}
 	}
-	// Propagate failure before performing the next recovery side effect.
 	if err := m.deleteRecoveryNetwork(ctx, quarantine, item.Name); err != nil {
 		return err
 	}
-	// Propagate failure before performing the next recovery side effect.
 	if _, err := m.api(ctx, "POST", "/containers/"+current.ID+"/update", map[string]any{"RestartPolicy": map[string]string{"Name": "unless-stopped"}}, nil); err != nil {
 		return err
 	}
@@ -172,11 +151,9 @@ func (m *Manager) deleteRecoveryNetwork(ctx context.Context, name, resource stri
 		Internal   bool
 	}
 	_, err := m.api(ctx, "GET", "/networks/"+url.PathEscape(name), nil, &network)
-	// Propagate failure before performing the next recovery side effect.
 	if code(err, "HTTP_404") {
 		return nil
 	}
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return err
 	}
@@ -190,7 +167,6 @@ func (m *Manager) deleteRecoveryNetwork(ctx context.Context, name, resource stri
 
 // checkRecoveryPorts rejects published ports that would bypass private-network fencing.
 func (m *Manager) checkRecoveryPorts(current container) error {
-	// Inspect each retained item before advancing recovery state.
 	for _, bindings := range current.NetworkSettings.Ports {
 		// Reject this request: Published database ports prevent safe fencing.
 		if bindings != nil {
@@ -203,11 +179,8 @@ func (m *Manager) checkRecoveryPorts(current container) error {
 // detachClientNetworks closes every original client interface while preserving only isolated maintenance access.
 func (m *Manager) detachClientNetworks(ctx context.Context, current container, quarantine string) error {
 	var err error
-	// Inspect each retained item before advancing recovery state.
 	for network := range current.NetworkSettings.Networks {
-		// Advance only after the required recovery invariant holds.
 		if network != quarantine {
-			// Propagate failure before performing the next recovery side effect.
 			if err = m.disconnectRecoveryNetwork(ctx, network, current.ID); err != nil {
 				return err
 			}

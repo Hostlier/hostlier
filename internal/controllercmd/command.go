@@ -86,29 +86,23 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 
 // runLocalSetup routes installation and migration without adding daemon flags.
 func runLocalSetup(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) (bool, error) {
-	// Select only representations explicitly supported by the migration contract.
 	switch args[0] {
-	// Keep this alternative within the validated operation or archive contract.
 	case "approve":
 		return true, fleetjoin.RunApprove(ctx, args[1:], in, out, errOut)
 	case "connect":
 		return true, fleetjoin.RunConnect(ctx, args[1:], out, errOut)
-	// Keep this alternative within the validated operation or archive contract.
 	case "init":
 		if runtime.GOOS == "darwin" {
 			return true, runMacInit(ctx, args[1:], in, out, errOut, macInitSystem{})
 		}
 		return true, runInit(ctx, args[1:], in, out, errOut, initDependencies{})
-	// Keep this alternative within the validated operation or archive contract.
 	case "update":
 		return true, runUpdate(ctx, args[1:], in, out, errOut)
 	// Only the root-owned detached unit invokes this fixed-purpose execution entry point.
 	case "maintenance-run":
 		return true, runControllerUpdate(ctx, args[1:], errOut)
-	// Keep this alternative within the validated operation or archive contract.
 	case "migrate":
 		return true, runMigration(ctx, args[1:], in, out, errOut, migrationDependencies{})
-	// Keep this alternative within the validated operation or archive contract.
 	default:
 		return false, nil
 	}

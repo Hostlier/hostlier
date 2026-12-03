@@ -434,7 +434,6 @@ func (c *Controller) supersedeInterrupted(op *Operation) {
 	if op.Kind != "deploy" && !((op.Kind == "action" || op.Kind == "cron-action" && op.CronJob == "") && op.Action == "delete") {
 		return
 	}
-	// Inspect accepted operations as well as active state before allowing conflicting work.
 	for _, prior := range c.state.Operations {
 		// Release only older interrupted deployments belonging to the replaced application.
 		if prior.ID != op.ID && prior.Kind == "deploy" && prior.Name == op.Name && prior.Status == "interrupted" {

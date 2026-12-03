@@ -18,7 +18,6 @@ func Render(o Options, controller, upstream string, routes []Route) ([]byte, err
 	}
 	// All interpolated paths belong to the explicitly selected standalone edge.
 	for _, path := range []string{o.Directory, o.CertificateDirectory, o.ChallengeDirectory} {
-		// Validate the selected edge ownership and configuration before proceeding.
 		if !safePath(path) {
 			return nil, fmt.Errorf("unsafe nginx path")
 		}
@@ -54,7 +53,6 @@ func renderHostServers(o Options, controller, upstream string, groups map[string
 	// Each host receives its own complete TLS server and owned locations.
 	for _, host := range hosts {
 		text, err := hostServer(o, host, controller, upstream, groups[host])
-		// Stop activation when the required local operation fails.
 		if err != nil {
 			return "", err
 		}

@@ -27,7 +27,6 @@ func newHPAFixture(t *testing.T) (*hpaFixture, state) {
 	t.Helper()
 	f := &hpaFixture{objects: map[string]map[string]any{}}
 	adapter, err := New(Options{Type: "k3s", StateDir: t.TempDir(), KubeRun: f.run})
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +39,6 @@ func newHPAFixture(t *testing.T) (*hpaFixture, state) {
 	json.Unmarshal(raw, &target)
 	f.objects["deployment/version"] = target
 	s := state{Apps: map[string]appRecord{"app": app}}
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if err = f.runtime.base.save(s); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +47,6 @@ func newHPAFixture(t *testing.T) (*hpaFixture, state) {
 
 // run implements only the object commands needed by lifecycle tests, preserving JSON API shapes.
 func (f *hpaFixture) run(_ context.Context, args []string, input []byte) ([]byte, error) {
-	// Exercise each independent policy or recovery case with its own fixture state.
 	for len(args) > 0 && !hpaFixtureCommand(args[0]) {
 		args = args[1:]
 	}
@@ -60,12 +57,10 @@ func (f *hpaFixture) run(_ context.Context, args []string, input []byte) ([]byte
 		return f.get(args)
 	// Install the exact reviewed HPA manifest unless the injected boundary rejects it.
 	case "apply":
-		// Require the independently observed ownership or capacity condition before accepting this lifecycle step.
 		if f.failApply {
 			return nil, errors.New("injected apply failure")
 		}
 		var obj map[string]any
-		// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 		if err := json.Unmarshal(input, &obj); err != nil {
 			return nil, err
 		}
@@ -74,7 +69,6 @@ func (f *hpaFixture) run(_ context.Context, args []string, input []byte) ([]byte
 	// Remove only owned scaling authority and retain evidence when deletion fails.
 	case "delete":
 		f.deletes++
-		// Require the independently observed ownership or capacity condition before accepting this lifecycle step.
 		if f.failDelete {
 			return nil, errors.New("injected deletion failure")
 		}
@@ -87,36 +81,29 @@ func (f *hpaFixture) run(_ context.Context, args []string, input []byte) ([]byte
 func TestHPAInstallRecoveryAndPauseFence(t *testing.T) {
 	f, s := newHPAFixture(t)
 	f.failApply = true
-	// Require the rejected or faulted operation to fail instead of silently granting authority.
 	if err := f.runtime.reconcileAutoscaler(context.Background(), s, s.Apps["app"]); err == nil {
 		t.Fatal("failed install accepted")
 	}
 	f.failApply = false
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if _, err := f.runtime.ReconcileHealth(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	persisted, err := f.runtime.base.read()
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if err != nil || persisted.Apps["app"].Autoscaling.Phase != "active" {
 		t.Fatal("pending installation not recovered", err)
 	}
 	f.failDelete = true
-	// Require the rejected or faulted operation to fail instead of silently granting authority.
 	if err = f.runtime.pauseAutoscaling(context.Background(), persisted, "app", "manual stop"); err == nil {
 		t.Fatal("deletion failure accepted")
 	}
 	persisted, err = f.runtime.base.read()
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if err != nil || persisted.Apps["app"].Autoscaling.Phase != "paused" {
 		t.Fatal("revocation not durable before API deletion", err)
 	}
 	f.failDelete = false
-	// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 	if _, err = f.runtime.ReconcileHealth(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	// Require the independently observed ownership or capacity condition before accepting this lifecycle step.
 	if f.objects["horizontalpodautoscaler/autoscaler"] != nil {
 		t.Fatal("restart retained revoked HPA")
 	}
@@ -124,19 +111,16 @@ func TestHPAInstallRecoveryAndPauseFence(t *testing.T) {
 
 // TestHPATargetReplacementAndPolicyDriftCannotRenewDelegation verifies immutable ownership fences.
 func TestHPATargetReplacementAndPolicyDriftCannotRenewDelegation(t *testing.T) {
-	// Exercise each independent policy or recovery case with its own fixture state.
 	for _, drift := range []string{"targetUID", "maximum", "deleted", "foreign"} {
 		// Each subtest owns independent durable state and Kubernetes identities.
 		t.Run(drift, func(t *testing.T) {
 			f, s := newHPAFixture(t)
-			// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 			if err := f.runtime.reconcileAutoscaler(context.Background(), s, s.Apps["app"]); err != nil {
 				t.Fatal(err)
 			}
 			mutateHPAFixture(f, drift)
 			_, _ = f.runtime.ReconcileHealth(context.Background())
 			persisted, err := f.runtime.base.read()
-			// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 			if err != nil || persisted.Apps["app"].Autoscaling.Phase != "paused" {
 				t.Fatal("drift did not fence delegation", err)
 			}
@@ -154,28 +138,23 @@ func TestHPATargetReplacementAndPolicyDriftCannotRenewDelegation(t *testing.T) {
 
 // TestHPAMetricsOutageAndForeignReplicaWriter ensures manual drift and persistent outages revoke authority.
 func TestHPAMetricsOutageAndForeignReplicaWriter(t *testing.T) {
-	// Exercise each independent policy or recovery case with its own fixture state.
 	for _, cause := range []string{"outage", "zero", "writer", "invalid-phase"} {
 		// Each subtest owns independent durable state and Kubernetes identities.
 		t.Run(cause, func(t *testing.T) {
 			f, s := newHPAFixture(t)
-			// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 			if err := f.runtime.reconcileAutoscaler(context.Background(), s, s.Apps["app"]); err != nil {
 				t.Fatal(err)
 			}
 			app := s.Apps["app"]
 			mutateHPACause(f, &app, cause)
 			s.Apps["app"] = app
-			// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 			if err := f.runtime.base.save(s); err != nil {
 				t.Fatal(err)
 			}
-			// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 			if _, err := f.runtime.ReconcileHealth(context.Background()); err != nil {
 				t.Fatal(err)
 			}
 			persisted, err := f.runtime.base.read()
-			// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 			if err != nil || persisted.Apps["app"].Autoscaling.Phase != "paused" || f.objects["horizontalpodautoscaler/autoscaler"] != nil {
 				t.Fatal("unsafe delegation survived", cause, err)
 			}

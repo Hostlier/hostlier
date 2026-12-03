@@ -20,29 +20,24 @@ func (s *session) enrollEmail(remote Requester, name string) (enrollmentCredenti
 		return credential, model.Err("INTERACTIVE_REQUIRED", "Email enrollment requires your terminal to enter the code")
 	}
 	address, err := emailauth.Address(s.flags["email"])
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil {
 		return credential, err
 	}
 	public, private, err := ed25519.GenerateKey(rand.Reader)
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil {
 		return credential, err
 	}
 	var receipt emailauth.Receipt
 	request := emailauth.Request{Email: address, Name: name, PublicKey: base64.RawStdEncoding.EncodeToString(public)}
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err = remote.Request(s.ctx, "POST", "/v1/email/begin", request, &receipt); err != nil {
 		return credential, err
 	}
 	fmt.Fprintln(s.errOut, "If this email is authorized, a verification code has been sent. Enter it only in this terminal.")
 	code, err := s.ask("Email verification code: ", true)
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil {
 		return credential, err
 	}
 	proof := emailauth.Proof{ID: receipt.ID, Code: strings.TrimSpace(code), Signature: base64.RawStdEncoding.EncodeToString(ed25519.Sign(private, emailauth.EnrollmentMessage(receipt.Realm, receipt.ID)))}
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err = remote.Request(s.ctx, "POST", "/v1/email/verify", proof, &credential); err != nil {
 		return credential, err
 	}

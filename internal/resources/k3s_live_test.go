@@ -30,7 +30,6 @@ func TestLiveK3sResources(t *testing.T) {
 				value = strings.ReplaceAll(value, "restored-private-password-b456", "[REDACTED]")
 				t.Log("protected diagnostic", value)
 			}})
-			// Require the selected resource backend to initialize successfully.
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -49,7 +48,6 @@ func TestLiveK3sResources(t *testing.T) {
 			query(source, c, true)
 			// Exercise each supported lifecycle transition before checking durable data.
 			for _, action := range []string{"stop", "start", "restart"} {
-				// Require the requested fixture lifecycle transition to succeed.
 				if e = m.Action(ctx, spec.Name, action, op); e != nil {
 					t.Fatal(action, e)
 				}
@@ -70,9 +68,7 @@ func k3sFixtureQuery(t *testing.T, ctx context.Context, m *K3sManager, kind stri
 	return func(item record, credentials model.ResourceCredentials, write bool) string {
 		t.Helper()
 		script := ""
-		// Select the native behavior for the requested engine or lifecycle operation.
 		switch kind {
-		// Use PostgreSQL native commands and its authenticated database configuration.
 		case "postgres":
 			sql := "SELECT value FROM fixture"
 			// Choose the fixture mutation instead of its read-only verification query.
@@ -80,7 +76,6 @@ func k3sFixtureQuery(t *testing.T, ctx context.Context, m *K3sManager, kind stri
 				sql = "CREATE TABLE fixture(value text); INSERT INTO fixture VALUES ('durable')"
 			}
 			script = `IFS= read -r PGPASSWORD; export PGPASSWORD; exec psql -h 127.0.0.1 -U hostlier -d app -Atc "` + sql + `"`
-		// Use Redis native commands and its authenticated persistence configuration.
 		case "redis":
 			command := "GET hostlier-fixture"
 			// Choose the fixture mutation instead of its read-only verification query.
@@ -88,7 +83,6 @@ func k3sFixtureQuery(t *testing.T, ctx context.Context, m *K3sManager, kind stri
 				command = "SET hostlier-fixture durable"
 			}
 			script = `IFS= read -r REDISCLI_AUTH; export REDISCLI_AUTH; exec redis-cli --user hostlier ` + command
-		// Use Neo4j native commands and its authenticated database configuration.
 		case "neo4j":
 			cypher := "MATCH (n:HostlierFixture) RETURN n.value;"
 			// Choose the fixture mutation instead of its read-only verification query.
@@ -110,7 +104,6 @@ func k3sFixtureQuery(t *testing.T, ctx context.Context, m *K3sManager, kind stri
 func checkK3sResourceIsolation(t *testing.T, ctx context.Context, m *K3sManager, name string, c model.ResourceCredentials) record {
 	t.Helper()
 	source, e := m.find(name)
-	// Require an existing resource record before operating on engine state.
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -160,7 +153,6 @@ func checkK3sIndependentRestore(t *testing.T, ctx context.Context, m *K3sManager
 		t.Fatal("restore", e)
 	}
 	target, e := m.find(targetSpec.Name)
-	// Require an existing resource record before operating on engine state.
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -168,7 +160,6 @@ func checkK3sIndependentRestore(t *testing.T, ctx context.Context, m *K3sManager
 	if !strings.Contains(query(target, targetC, false), "durable") {
 		t.Fatal("independent restore lacks data")
 	}
-	// Require the requested fixture lifecycle transition to succeed.
 	if e = m.Action(ctx, targetSpec.Name, "restart", targetOp); e != nil {
 		t.Fatal(e)
 	}
@@ -183,7 +174,6 @@ func checkK3sResourcePurge(t *testing.T, ctx context.Context, m *K3sManager, nam
 	t.Helper()
 	var e error
 	op.Purge = false
-	// Require the requested fixture lifecycle transition to succeed.
 	if e = m.Action(ctx, name, "delete", op); e != nil {
 		t.Fatal(e)
 	}
@@ -193,7 +183,6 @@ func checkK3sResourcePurge(t *testing.T, ctx context.Context, m *K3sManager, nam
 		t.Fatal("ordinary deletion lost PVC", e)
 	}
 	op.Purge = true
-	// Require the requested fixture lifecycle transition to succeed.
 	if e = m.Action(ctx, name, "delete", op); e != nil {
 		t.Fatal(e)
 	}
@@ -250,7 +239,6 @@ func TestLiveK3sResize(t *testing.T) {
 			defer cancel()
 			// Keep bounded fixture diagnostics available for failed engine readiness.
 			adapter, err := New(Options{Type: "k3s", StateDir: t.TempDir(), HealthTimeout: 2 * time.Minute, OnDiagnostic: func(value string) { t.Log(strings.ReplaceAll(value, "fixture-private-password-a123", "[REDACTED]")) }})
-			// Require the selected resource backend to initialize successfully.
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -268,7 +256,6 @@ func TestLiveK3sResize(t *testing.T) {
 			}
 			defer m.Action(context.Background(), spec.Name, "delete", op)
 			prior, err := m.find(spec.Name)
-			// Require successful resource observation before advancing maintenance.
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -296,7 +283,6 @@ func checkK3sResizedData(t *testing.T, ctx context.Context, m *K3sManager, prior
 	t.Helper()
 
 	retained, err := m.find(next.Name)
-	// Require successful resource observation before advancing maintenance.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,12 +295,10 @@ func checkK3sResizedData(t *testing.T, ctx context.Context, m *K3sManager, prior
 		t.Fatal("resize lost database content")
 	}
 	deployment, err := m.get(ctx, "deployment", "engine", prior.Network)
-	// Require successful resource observation before advancing maintenance.
 	if err != nil {
 		t.Fatal(err)
 	}
 	allocation, err := engineAllocation(deployment)
-	// Require successful resource observation before advancing maintenance.
 	if err != nil {
 		t.Fatal(err)
 	}

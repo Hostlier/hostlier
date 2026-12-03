@@ -47,7 +47,6 @@ func (s *session) pairing() error {
 			name = "new-client"
 		}
 		var result any
-		// Require the controller to accept this request before advancing the command workflow.
 		if e = s.request("POST", "/v1/pairing/tokens", map[string]string{"name": name}, &result); e != nil {
 			return e
 		}
@@ -62,7 +61,6 @@ func (s *session) pairing() error {
 			return model.Err("ARGUMENTS", "Enrollment id required")
 		}
 		var result any
-		// Require the controller to accept this request before advancing the command workflow.
 		if e = s.request("POST", "/v1/pairing/cancel", map[string]string{"id": s.target}, &result); e != nil {
 			return e
 		}
@@ -85,7 +83,6 @@ func (s *session) clients() error {
 	// Revoke only an explicitly identified enrolled client.
 	if s.sub == "revoke" && s.target != "" {
 		var result any
-		// Require the controller to accept this request before advancing the command workflow.
 		if e = s.request("POST", "/v1/clients/"+url.PathEscape(s.target)+"/revoke", map[string]any{}, &result); e != nil {
 			return e
 		}

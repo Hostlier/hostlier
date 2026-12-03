@@ -222,7 +222,6 @@ func (s *session) performAction(path, action, prompt, purgeError string) error {
 		body["purge"] = true
 	}
 	var result operationReceipt
-	// Require the controller to accept this request before advancing the command workflow.
 	if err := s.request("POST", path, body, &result); err != nil {
 		return err
 	}

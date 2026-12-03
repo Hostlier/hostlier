@@ -10,7 +10,6 @@ func (c *Controller) apiPlans(r *http.Request, p []string, actor string) (any, e
 	// A central controller may retrieve only the delegated actor's exact retained plan.
 	if method == "GET" && len(p) == 3 {
 		plan := c.state.Plans[p[2]]
-		// Apply this check before granting authority or advancing protocol state.
 		if plan == nil || plan.Actor != actor {
 			return endpointNotFound()
 		}

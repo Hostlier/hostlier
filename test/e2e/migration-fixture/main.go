@@ -15,7 +15,6 @@ import (
 
 // main serves an isolated stateful application or executes its readiness probe.
 func main() {
-	// Reject incompatible state before continuing the protected migration step.
 	if len(os.Args) > 1 && os.Args[1] == "health" {
 		probeHealth()
 		return
@@ -31,7 +30,6 @@ func main() {
 func probeHealth() {
 	client := http.Client{Timeout: 3 * time.Second}
 	res, err := client.Get(os.Args[2])
-	// Preserve failure before advancing to the next external-effect boundary.
 	if err != nil || res.StatusCode != 200 {
 		os.Exit(1)
 	}
@@ -40,7 +38,6 @@ func probeHealth() {
 
 // serveReady verifies actual process confinement instead of manifest intent.
 func serveReady(w http.ResponseWriter, r *http.Request) {
-	// Preserve failure before advancing to the next external-effect boundary.
 	if err := readiness(); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -51,26 +48,21 @@ func serveReady(w http.ResponseWriter, r *http.Request) {
 // readiness verifies the nonroot process, read-only root and bounded writable scratch.
 func readiness() error {
 	status, err := os.ReadFile("/proc/self/status")
-	// Preserve failure before advancing to the next external-effect boundary.
 	if err != nil {
 		return err
 	}
-	// Reject incompatible state before continuing the protected migration step.
 	if !processConfined(string(status)) {
 		return fmt.Errorf("confinement")
 	}
-	// Preserve failure before advancing to the next external-effect boundary.
 	if err := os.WriteFile("/must-stay-readonly", []byte("bad"), 0600); err == nil {
 		return fmt.Errorf("root filesystem writable")
 	}
 	f, err := os.CreateTemp("/tmp", "scratch-")
-	// Preserve failure before advancing to the next external-effect boundary.
 	if err != nil {
 		return fmt.Errorf("scratch unavailable")
 	}
 	f.Close()
 	os.Remove(f.Name())
-	// Preserve failure before advancing to the next external-effect boundary.
 	if err := scratchReady(); err != nil {
 		return err
 	}
@@ -85,7 +77,6 @@ func processConfined(status string) bool {
 // scratchReady checks the requested sticky permissions on the actual tmpfs mount.
 func scratchReady() error {
 	info, err := os.Stat("/tmp")
-	// Preserve failure before advancing to the next external-effect boundary.
 	if err != nil || info.Mode().Perm() != 0777 || info.Mode()&os.ModeSticky == 0 {
 		return fmt.Errorf("scratch mode")
 	}
@@ -94,12 +85,10 @@ func scratchReady() error {
 
 // credentialsReady verifies both pinned environment and file-secret materialization.
 func credentialsReady() error {
-	// Reject incompatible state before continuing the protected migration step.
 	if os.Getenv("TOKEN") == "" {
 		return nil
 	}
 	secret, err := os.ReadFile("/run/secrets/credential")
-	// Preserve failure before advancing to the next external-effect boundary.
 	if err != nil || string(secret) != "migration-file-secret" || os.Getenv("TOKEN") != "migration-env-secret" {
 		return fmt.Errorf("pinned credentials")
 	}
@@ -109,17 +98,14 @@ func credentialsReady() error {
 // serveData exposes a small durable value for before/after/rollback comparisons.
 func serveData(w http.ResponseWriter, r *http.Request) {
 	data := filepath.Join(os.Getenv("DATA_PATH"), "value")
-	// Reject incompatible state before continuing the protected migration step.
 	if r.Method == "POST" {
 		body, err := io.ReadAll(io.LimitReader(r.Body, 4096))
-		// Preserve failure before advancing to the next external-effect boundary.
 		if err != nil || os.WriteFile(data, body, 0600) != nil {
 			http.Error(w, "write failed", 500)
 			return
 		}
 	}
 	body, err := os.ReadFile(data)
-	// Preserve failure before advancing to the next external-effect boundary.
 	if err != nil {
 		http.Error(w, "data unavailable", 500)
 		return
@@ -130,13 +116,11 @@ func serveData(w http.ResponseWriter, r *http.Request) {
 // serveStorage verifies the sidecar's separate volume through the shared network namespace.
 func serveStorage(w http.ResponseWriter, r *http.Request) {
 	request, err := http.NewRequest(r.Method, "http://127.0.0.1:8081/data", r.Body)
-	// Preserve failure before advancing to the next external-effect boundary.
 	if err != nil {
 		http.Error(w, "request", 500)
 		return
 	}
 	response, err := http.DefaultClient.Do(request)
-	// Preserve failure before advancing to the next external-effect boundary.
 	if err != nil {
 		http.Error(w, "sidecar unavailable", 500)
 		return

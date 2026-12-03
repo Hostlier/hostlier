@@ -94,7 +94,6 @@ func TestPackagedGoCLIHTTPSAndPTYApproval(t *testing.T) {
 	defer cancel()
 	// Honor the test filesystem so controller artifact reserves use its actual capacity.
 	dir, err := os.MkdirTemp(os.TempDir(), "hostlier-cli-")
-	// Fail immediately if fixture setup or execution fails.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,13 +108,11 @@ func TestPackagedGoCLIHTTPSAndPTYApproval(t *testing.T) {
 	}
 	runtime := &recordingRuntime{}
 	server, e := controller.New(controller.Options{StateDir: filepath.Join(dir, "state"), Config: model.ServerConfig{Version: 1, Domains: []string{"example.test"}}, Runtime: runtime, Hostname: "control.example.test"})
-	// Fail immediately if fixture setup or execution fails.
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer server.Close(context.Background())
 	socket := filepath.Join(dir, "controller.sock")
-	// Fail immediately if fixture setup or execution fails.
 	if e = server.Listen(controller.ListenOptions{SocketPath: socket}); e != nil {
 		t.Fatal(e)
 	}
@@ -126,14 +123,12 @@ func TestPackagedGoCLIHTTPSAndPTYApproval(t *testing.T) {
 	ca := filepath.Join(dir, "ca.pem")
 	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: https.Certificate().Raw}), 0600)
 	local, e := client.NewGRPC(client.Options{SocketPath: socket})
-	// Fail immediately if fixture setup or execution fails.
 	if e != nil {
 		t.Fatal(e)
 	}
 	var token struct {
 		Token string `json:"token"`
 	}
-	// Fail immediately if fixture setup or execution fails.
 	if e = local.Request(ctx, "POST", "/v1/pairing/tokens", map[string]string{"name": "package"}, &token); e != nil {
 		t.Fatal(e)
 	}
@@ -165,13 +160,11 @@ func assertRequestedExecutableEnrollment(t *testing.T, harness packagedCLI, url 
 	pendingCLI := exec.CommandContext(harness.ctx, harness.binary, "connect", url, "--name", "requested", "--request")
 	pendingCLI.Env = append(harness.env, "HOSTLIER_CA_FILE="+harness.ca)
 	pendingOutput, err := pendingCLI.StdoutPipe()
-	// Fail immediately if fixture setup or execution fails.
 	if err != nil {
 		t.Fatal(err)
 	}
 	var pendingErrors bytes.Buffer
 	pendingCLI.Stderr = &pendingErrors
-	// Fail immediately if fixture setup or execution fails.
 	if err = pendingCLI.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +184,6 @@ func assertRequestedExecutableEnrollment(t *testing.T, harness packagedCLI, url 
 	}
 	assertPendingExecutableIdentity(t, harness.ctx, local, pending.Code)
 	completed, err := io.ReadAll(scan)
-	// Fail immediately if fixture setup or execution fails.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +253,6 @@ func (h packagedCLI) run(args []string, input string, trusted bool) ([]byte, err
 	cmd := exec.CommandContext(h.ctx, h.binary, args...)
 	cmd.Dir = h.dir
 	cmd.Env = h.env
-	// Fail immediately if fixture setup or execution fails.
 	if trusted {
 		cmd.Env = append(cmd.Env, "HOSTLIER_CA_FILE="+h.ca)
 	}
@@ -302,7 +293,6 @@ func assertExecutableApprovalGate(t *testing.T, harness packagedCLI, runtime *re
 func assertPendingExecutableIdentity(t *testing.T, ctx context.Context, local *client.Client, code string) {
 	t.Helper()
 	var reviewed map[string]any
-	// Fail immediately if fixture setup or execution fails.
 	if err := local.Request(ctx, "POST", "/v1/pairing/inspect", map[string]string{"code": code}, &reviewed); err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +300,6 @@ func assertPendingExecutableIdentity(t *testing.T, ctx context.Context, local *c
 	if reviewed["name"] != "requested" {
 		t.Fatalf("review identity: %#v", reviewed)
 	}
-	// Fail immediately if fixture setup or execution fails.
 	if err := local.Request(ctx, "POST", "/v1/pairing/approve", map[string]string{"code": code}, nil); err != nil {
 		t.Fatal(err)
 	}

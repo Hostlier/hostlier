@@ -41,7 +41,6 @@ func (m *serverMaintenance) PreviewUpdate(ctx context.Context, actor string, gen
 		return model.ControllerUpdatePlan{}, maintenanceUnavailable(err)
 	}
 	record, dir, err := m.allocateUpdateStage(actor, generation)
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return model.ControllerUpdatePlan{}, err
 	}
@@ -59,7 +58,6 @@ func (m *serverMaintenance) PreviewUpdate(ctx context.Context, actor string, gen
 	defer m.mu.Unlock()
 	record.Plan.ExpiresAt = m.now().Add(updateReviewLifetime).UnixMilli()
 	record.Plan.Fingerprint = updateFingerprint(record.Plan)
-	// Flush the private receipt before crossing the next execution or response boundary.
 	if err := saveControllerUpdate(dir, record); err != nil {
 		return model.ControllerUpdatePlan{}, err
 	}
@@ -75,7 +73,6 @@ func (m *serverMaintenance) allocateUpdateStage(actor string, generation int64) 
 		return controllerUpdateRecord{}, "", err
 	}
 	id, err := newMaintenanceID()
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return controllerUpdateRecord{}, "", err
 	}
@@ -85,7 +82,6 @@ func (m *serverMaintenance) allocateUpdateStage(actor string, generation int64) 
 		return controllerUpdateRecord{}, "", err
 	}
 	record := controllerUpdateRecord{Plan: model.ControllerUpdatePlan{ID: id, ExpiresAt: m.now().Add(20 * time.Minute).UnixMilli()}, Actor: actor, Generation: generation, ConfigPath: m.configPath}
-	// Flush the private receipt before crossing the next execution or response boundary.
 	if err := saveControllerUpdate(dir, record); err != nil {
 		return record, dir, err
 	}
@@ -114,12 +110,10 @@ func (m *serverMaintenance) ReviewUpdate(ctx context.Context, actor string, gene
 // reviewRecord is shared by approval review and the final scheduling boundary.
 func (m *serverMaintenance) reviewRecord(actor string, generation int64, input model.ControllerUpdateRequest) (controllerUpdateRecord, string, error) {
 	dir, err := m.stagePath(input.ID)
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return controllerUpdateRecord{}, "", err
 	}
 	record, err := readControllerUpdate(dir)
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return record, dir, model.Err("NOT_FOUND", "Controller update review not found")
 	}
@@ -165,7 +159,6 @@ func (m *serverMaintenance) StartUpdate(ctx context.Context, actor string, gener
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	record, dir, err := m.reviewRecord(actor, generation, input)
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return model.ControllerUpdateJob{}, err
 	}
@@ -188,7 +181,6 @@ func (m *serverMaintenance) StartUpdate(ctx context.Context, actor string, gener
 	record.RequestID = input.RequestID
 	record.QueuedAt = m.now().UnixMilli()
 	record.Job = model.ControllerUpdateJob{ID: record.Plan.ID, Version: record.Plan.Version, Status: "queued", Step: "waiting-for-independent-runner"}
-	// Flush the private receipt before crossing the next execution or response boundary.
 	if err := saveControllerUpdate(dir, record); err != nil {
 		return model.ControllerUpdateJob{}, err
 	}
@@ -196,7 +188,6 @@ func (m *serverMaintenance) StartUpdate(ctx context.Context, actor string, gener
 	if err := m.schedule(ctx, m.stateDir, dir, input.ID); err != nil {
 		record.Job.Status = "failed"
 		record.Job.Error = &model.Error{Code: "UPDATE_SCHEDULE_FAILED", Message: "Cannot schedule controller update; inspect retained server diagnostics"}
-		// Flush the private receipt before crossing the next execution or response boundary.
 		if err := saveControllerUpdate(dir, record); err != nil {
 			return model.ControllerUpdateJob{}, err
 		}
@@ -209,7 +200,6 @@ func (m *serverMaintenance) UpdateStatus(ctx context.Context, actor, id string) 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	dir, err := m.stagePath(id)
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return model.ControllerUpdateJob{}, err
 	}
@@ -226,7 +216,6 @@ func (m *serverMaintenance) UpdateStatus(ctx context.Context, actor, id string) 
 	if m.updateRunnerLost(ctx, record) {
 		record.Job.Status = "interrupted"
 		record.Job.Error = &model.Error{Code: "UPDATE_INTERRUPTED", Message: "Controller update runner stopped; inspect installation before creating a new review"}
-		// Flush the private receipt before crossing the next execution or response boundary.
 		if err := saveControllerUpdate(dir, record); err != nil {
 			return model.ControllerUpdateJob{}, err
 		}
@@ -274,7 +263,6 @@ func (m *serverMaintenance) pruneUpdateReviews() error {
 		return err
 	}
 	entries, err := os.ReadDir(root)
-	// Preserve the prerequisite failure before advancing privileged maintenance or reporting success.
 	if err != nil {
 		return err
 	}

@@ -62,16 +62,13 @@ func (*iacApplicationRuntime) Doctor(context.Context) (any, error) { return nil,
 // TestTerraformManagedControllerCLI verifies real saved plans through strict YAML, approval and durable execution.
 func TestTerraformManagedControllerCLI(t *testing.T) {
 	cliPath := os.Getenv("HOSTLIER_TERRAFORM_TEST_CLI")
-	// Reject an identity or visibility mismatch before publishing the operation result.
 	if cliPath == "" {
 		t.Skip("set HOSTLIER_TERRAFORM_TEST_CLI to checksum-verified Terraform 1.9.8")
 	}
 	directory, err := filepath.EvalSymlinks(t.TempDir())
-	// Require this native lifecycle invariant before continuing the fixture.
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Require this native lifecycle invariant before continuing the fixture.
 	if err = os.Chmod(directory, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +79,6 @@ func TestTerraformManagedControllerCLI(t *testing.T) {
 	server := terraformController(t, directory, appRuntime)
 	terraformManagedCLI(t, ctx, directory, server, "first", "deploy")
 	firstID := terraformNativeIdentity(t, directory, "first")
-	// Require this native lifecycle invariant before continuing the fixture.
 	if err = server.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -90,13 +86,11 @@ func TestTerraformManagedControllerCLI(t *testing.T) {
 
 	terraformManagedCLI(t, ctx, directory, server, "second", "update")
 	secondID := terraformNativeIdentity(t, directory, "second")
-	// Require this native lifecycle invariant before continuing the fixture.
 	if firstID != secondID {
 		t.Fatal("managed update replaced stable native ownership")
 	}
 	appRuntime.mu.Lock()
 	defer appRuntime.mu.Unlock()
-	// Require this native lifecycle invariant before continuing the fixture.
 	if strings.Join(appRuntime.values, ",") != "first,second" {
 		t.Fatal("native output did not reach application bindings", appRuntime.values)
 	}
@@ -106,7 +100,6 @@ func TestTerraformManagedControllerCLI(t *testing.T) {
 func terraformController(t *testing.T, directory string, r *iacApplicationRuntime) *controller.Controller {
 	t.Helper()
 	server, err := controller.New(controller.Options{StateDir: directory, Config: model.ServerConfig{Version: 1, Domains: []string{"hostlier.test"}}, Runtime: r})
-	// Require this native lifecycle invariant before continuing the fixture.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,25 +111,20 @@ func terraformController(t *testing.T, directory string, r *iacApplicationRuntim
 func installTerraformE2E(t *testing.T, ctx context.Context, directory, cliPath string) {
 	t.Helper()
 	root := filepath.Join(directory, "bundle")
-	// Require this native lifecycle invariant before continuing the fixture.
 	if err := os.MkdirAll(filepath.Join(root, "program"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	// Require this native lifecycle invariant before continuing the fixture.
 	if err := os.Mkdir(filepath.Join(root, "plugins"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	binary, err := os.ReadFile(cliPath)
-	// Require this native lifecycle invariant before continuing the fixture.
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Require this native lifecycle invariant before continuing the fixture.
 	if err = os.WriteFile(filepath.Join(root, "terraform"), binary, 0700); err != nil {
 		t.Fatal(err)
 	}
 	source := []byte("terraform { required_version = \"= 1.9.8\" }\nvariable \"value\" { type = string }\nresource \"terraform_data\" \"owned\" { input = var.value }\noutput \"value\" { value = terraform_data.owned.output }\noutput \"private\" {\n value = \"sentinel-private-output\"\n sensitive = true\n}\n")
-	// Require this native lifecycle invariant before continuing the fixture.
 	if err = os.WriteFile(filepath.Join(root, "program", "main.tf"), source, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -152,24 +140,20 @@ func terraformSHA(raw []byte) string { sum := sha256.Sum256(raw); return hex.Enc
 func installTerraformWrapper(t *testing.T, ctx context.Context, directory string, catalog map[string]iac.Installed) {
 	t.Helper()
 	raw, err := json.Marshal(catalog)
-	// Require this native lifecycle invariant before continuing the fixture.
 	if err != nil {
 		t.Fatal(err)
 	}
 	catalogPath := filepath.Join(directory, "terraform.json")
-	// Require this native lifecycle invariant before continuing the fixture.
 	if err = os.WriteFile(catalogPath, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
 	target := filepath.Join(directory, "hostlier-terraform")
 	build := exec.CommandContext(ctx, "go", "build", "-ldflags", "-X main.catalogPath="+catalogPath, "-o", target, "./cmd/hostlier-terraform")
 	build.Dir = filepath.Join("..", "..")
-	// Require this native lifecycle invariant before continuing the fixture.
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("wrapper build: %v %s", err, output)
 	}
 	runner := packageexec.Runner{Directory: filepath.Join(directory, "packages")}
-	// Require this native lifecycle invariant before continuing the fixture.
 	if _, err = runner.Install("terraform", target); err != nil {
 		t.Fatal(err)
 	}
@@ -179,24 +163,20 @@ func installTerraformWrapper(t *testing.T, ctx context.Context, directory string
 func terraformManagedCLI(t *testing.T, ctx context.Context, directory string, server *controller.Controller, value, command string) {
 	t.Helper()
 	project := "version: 1\nname: managed-iac\nimage: " + resources.Images["postgres"] + "\nport: 80\nroute: managed-iac.hostlier.test\nworkflow:\n  steps:\n    - id: infrastructure\n      package: terraform\n      lifecycle: managed\n      config:\n        bundle: local\n        variables:\n          value: " + value + "\n  bindings:\n    VALUE: infrastructure.value\n"
-	// Require this native lifecycle invariant before continuing the fixture.
 	if err := os.WriteFile(filepath.Join(directory, ".hostlier"), []byte(project), 0600); err != nil {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
 	approvals := 0
-	// Validate each entry without exposing private values to the public protocol.
 	approve := func(string, bool) (string, error) {
 		terraformBeforeApproval(t, directory, value)
 		approvals++
 		return "yes", nil
 	}
 	err := cli.RunWithOptions(ctx, []string{command}, strings.NewReader(""), &output, io.Discard, cli.Options{CWD: directory, Home: filepath.Join(directory, "home"), Client: localWorkflowAPI{handler: server.LocalHandler()}, Prompt: approve, PollInterval: 10 * time.Millisecond})
-	// Require this native lifecycle invariant before continuing the fixture.
 	if err != nil || approvals != 1 {
 		t.Fatalf("managed %s: %v approvals=%d output=%s", command, err, approvals, output.String())
 	}
-	// Require this native lifecycle invariant before continuing the fixture.
 	if strings.Contains(output.String(), "sentinel-private-output") {
 		t.Fatal("private native output leaked through CLI")
 	}
@@ -206,12 +186,10 @@ func terraformManagedCLI(t *testing.T, ctx context.Context, directory string, se
 func terraformNativeIdentity(t *testing.T, directory, want string) string {
 	t.Helper()
 	paths, err := filepath.Glob(filepath.Join(directory, "iac-terraform", "owner-*", "terraform.tfstate"))
-	// Require this native lifecycle invariant before continuing the fixture.
 	if err != nil || len(paths) != 1 {
 		t.Fatal("expected one stable native backend", err)
 	}
 	raw, err := os.ReadFile(paths[0])
-	// Require this native lifecycle invariant before continuing the fixture.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,11 +205,9 @@ func terraformNativeIdentity(t *testing.T, directory, want string) string {
 			}
 		}
 	}
-	// Require this native lifecycle invariant before continuing the fixture.
 	if json.Unmarshal(raw, &checkpoint) != nil || checkpoint.Outputs["value"].Value != want {
 		t.Fatal("native checkpoint did not match approved value")
 	}
-	// Require this native lifecycle invariant before continuing the fixture.
 	if len(checkpoint.Resources) != 1 || len(checkpoint.Resources[0].Instances) != 1 {
 		t.Fatal("unexpected native resource count")
 	}

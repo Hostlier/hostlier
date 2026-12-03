@@ -62,28 +62,22 @@ type RemoteRecoveryPoint struct {
 
 // initializeRecovery marks uncertain jobs for explicit inspection and preserves their resource reservations.
 func (c *Controller) initializeRecovery() {
-	// Advance only after the required recovery invariant holds.
 	if c.state.RemoteBackupSchedules == nil {
 		c.state.RemoteBackupSchedules = map[string]RemoteBackupSchedule{}
 	}
-	// Advance only after the required recovery invariant holds.
 	if c.state.BackupPolicies == nil {
 		c.state.BackupPolicies = map[string]*BackupPolicy{}
 	}
-	// Advance only after the required recovery invariant holds.
 	if c.state.RecoveryJobs == nil {
 		c.state.RecoveryJobs = map[string]*RecoveryJob{}
 	}
-	// Advance only after the required recovery invariant holds.
 	if c.state.RecoveryPoints == nil {
 		c.state.RecoveryPoints = map[string]RemoteRecoveryPoint{}
 	}
 	if c.state.VolumeBackups == nil {
 		c.state.VolumeBackups = map[string]VolumeBackupRecord{}
 	}
-	// Inspect each retained item before advancing recovery state.
 	for _, job := range c.state.RecoveryJobs {
-		// Advance only after the required recovery invariant holds.
 		if job.Status == "running" || job.Status == "queued" {
 			job.Status = "uncertain"
 			job.Error = "Controller restarted; inspect the retained phase and explicitly abort or reconcile"
@@ -93,17 +87,13 @@ func (c *Controller) initializeRecovery() {
 
 // recoveryReserved blocks ordinary lifecycle and dependency attachment while a workflow owns its source or target.
 func (c *Controller) recoveryReserved(name string) bool {
-	// Inspect each retained item before advancing recovery state.
 	for _, job := range c.state.RecoveryJobs {
-		// Advance only after the required recovery invariant holds.
 		if job.Source != name && job.Target.Name != name {
 			continue
 		}
-		// Advance only after the required recovery invariant holds.
 		if recoveryUnresolved(job.Status) {
 			return true
 		}
-		// Advance only after the required recovery invariant holds.
 		if job.Kind == "upgrade" && job.Status == "succeeded" && job.Source == name {
 			return true
 		}
@@ -129,14 +119,11 @@ func (c *Controller) startRecoveryScheduler() {
 		defer c.wg.Done()
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
-		// Inspect each retained item before advancing recovery state.
 		for {
 			// Stop scheduling when the controller shuts down.
 			select {
-			// Handle only this supported recovery operation or retained state.
 			case <-c.ctx.Done():
 				return
-			// Handle only this supported recovery operation or retained state.
 			case <-ticker.C:
 				c.scheduleBackups()
 			}
@@ -152,17 +139,13 @@ func (c *Controller) scheduleBackups() {
 	if err := c.controllerMaintenanceAvailable(""); err != nil {
 		return
 	}
-	// Advance only after the required recovery invariant holds.
 	if c.closed {
 		return
 	}
-	// Inspect each retained item before advancing recovery state.
 	for _, policy := range c.state.BackupPolicies {
-		// Advance only after the required recovery invariant holds.
 		if policy.FleetScheduled || !policy.Enabled || policy.NextRun > c.opts.Now().UnixMilli() || !c.backupPolicyLive(policy) {
 			continue
 		}
-		// Advance only after the required recovery invariant holds.
 		if c.resourceBusy(policy.Resource) {
 			continue
 		}
@@ -178,7 +161,6 @@ func (c *Controller) scheduleBackups() {
 
 // backupPolicyLive rechecks key revocation, resource identity and configured storage authority on each scheduled run.
 func (c *Controller) backupPolicyLive(p *BackupPolicy) bool {
-	// Propagate failure before performing the next recovery side effect.
 	if !p.LocalOnly {
 		if _, err := c.recoveryDestination(p.Destination, p.DestinationFingerprint); err != nil {
 			return false
@@ -211,11 +193,9 @@ func (c *Controller) backupPolicyLive(p *BackupPolicy) bool {
 		}
 	}
 	source := c.state.Resources[p.Resource]
-	// Advance only after the required recovery invariant holds.
 	if source == nil || source.Status != "running" || !sameResourceSettings(source.Spec, p.Spec) || source.Spec.PackageDigest != p.Spec.PackageDigest {
 		return false
 	}
-	// Advance only after the required recovery invariant holds.
 	if p.KeyFingerprint != "" && !c.liveApprovalKey(p.KeyFingerprint) {
 		return false
 	}
@@ -248,9 +228,7 @@ func (c *Controller) startRecoveryJob(job *RecoveryJob) {
 		err := c.store.Save(c.state)
 		copy := *job
 		c.mu.Unlock()
-		// Propagate failure before performing the next recovery side effect.
 		if err == nil {
-			// Advance only after the required recovery invariant holds.
 			switch copy.Kind {
 			case "upgrade":
 				err = c.runUpgrade(ctx, &copy)
@@ -266,13 +244,11 @@ func (c *Controller) startRecoveryJob(job *RecoveryJob) {
 		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		// Propagate failure before performing the next recovery side effect.
 		if err != nil {
 			job.Status = "failed"
 			job.Error = "Recovery failed in " + job.Phase + "; inspect and explicitly abort before retrying"
 		} else {
 			job.Status = "succeeded"
-			// Advance only after the required recovery invariant holds.
 			if job.Kind == "upgrade" {
 				job.Status = "awaiting-cutover"
 			}

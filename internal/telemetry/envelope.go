@@ -16,7 +16,6 @@ func decodeEnvelope(signal string, body []byte, scope Scope, resolve Resolver) (
 	if !validScope(scope, resolve) {
 		return envelope{}, invalid("collector scope")
 	}
-	// Stop on failed validation or I/O before exposing a successful observation.
 	if err := jsonBounds(body); err != nil {
 		return envelope{}, err
 	}
@@ -51,7 +50,6 @@ func jsonBounds(body []byte) error {
 	// Consume input incrementally while enforcing the finite structural budget.
 	for {
 		token, err := decoder.Token()
-		// Stop on failed validation or I/O before exposing a successful observation.
 		if err == io.EOF {
 			return nil
 		}
@@ -60,11 +58,9 @@ func jsonBounds(body []byte) error {
 			return invalid("JSON syntax")
 		}
 		delim, ok := token.(json.Delim)
-		// Skip absent values without inventing observations.
 		if !ok {
 			continue
 		}
-		// Apply the bounded special case before continuing record processing.
 		if delim == '{' || delim == '[' {
 			depth++
 			containers++

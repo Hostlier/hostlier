@@ -23,7 +23,6 @@ func (c *Controller) apiClients(r *http.Request, p []string, actor string) (any,
 		}
 		return map[string]any{"clients": clients}, nil
 	}
-	// Require the controller to accept this request before advancing the command workflow.
 	if method == "POST" && len(p) == 4 && p[3] == "revoke" {
 		// Reject unexpected payload fields on this bodyless action.
 		if err := emptyBody(r); err != nil {

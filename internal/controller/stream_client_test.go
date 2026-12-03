@@ -17,7 +17,6 @@ func acceptStreamDeployment(t *testing.T, remote *client.Client, ctx context.Con
 	t.Helper()
 	a := f.propose(t, "PUT", "/v1/secrets/key", map[string]any{"value": "stream-private-credential", "requestId": "stream-secret"})
 	status, result := approveFixtureRequest(t, f, a)
-	// Stop when fixture setup or the exercised operation fails.
 	if status != 200 {
 		t.Fatal(status, result)
 	}
@@ -26,7 +25,6 @@ func acceptStreamDeployment(t *testing.T, remote *client.Client, ctx context.Con
 	plan := streamRequest(t, remote, ctx, "POST", "/v1/plans", map[string]any{"spec": spec})
 	a = f.propose(t, "POST", "/v1/plans/"+plan["id"].(string)+"/apply", map[string]any{"approved": true, "fingerprint": plan["fingerprint"], "requestId": "stream-apply"})
 	status, accepted := approveFixtureRequest(t, f, a)
-	// Stop when fixture setup or the exercised operation fails.
 	if status != 200 {
 		t.Fatal(status, accepted)
 	}

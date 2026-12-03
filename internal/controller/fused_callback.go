@@ -25,7 +25,6 @@ func (c *Controller) serveFusedCallback(w http.ResponseWriter, r *http.Request) 
 		return true
 	}
 	name, private, err := c.consumeFusedAttempt(r.URL.Query().Get("state"))
-	// Propagate failure before publishing any connection state.
 	if err != nil {
 		http.Error(w, "Invalid or expired authorization state", 400)
 		return true
@@ -42,13 +41,11 @@ func (c *Controller) serveFusedCallback(w http.ResponseWriter, r *http.Request) 
 	form.Set("code_verifier", private.Verifier)
 	// Token exchange runs outside the controller lock; the consumed state prevents concurrent replay.
 	tokens, err := engineoauth.Exchange(r.Context(), private.Metadata.TokenEndpoint, form)
-	// Propagate failure before publishing any connection state.
 	if err != nil {
 		http.Error(w, "Engine authorization failed. Reconnect from Hostlier.", 400)
 		return true
 	}
 	private.Tokens = tokens
-	// Propagate failure before publishing any connection state.
 	if err = c.completeFusedAttempt(name, private); err != nil {
 		http.Error(w, "Could not save connection. Reconnect from Hostlier.", 500)
 		return true
@@ -77,7 +74,6 @@ func (c *Controller) consumeFusedAttemptLocked(state string, relay bool) (string
 				continue
 			}
 			_, private, err := c.loadFusedPrivate(name)
-			// Propagate failure before publishing any connection state.
 			if err != nil {
 				return "", private, err
 			}
@@ -90,7 +86,6 @@ func (c *Controller) consumeFusedAttemptLocked(state string, relay bool) (string
 				continue
 			}
 			v.Status = "exchanging"
-			// Propagate failure before publishing any connection state.
 			if err = c.store.Save(c.state); err != nil {
 				return "", private, err
 			}
@@ -110,7 +105,6 @@ func (c *Controller) completeFusedAttempt(name string, private fusedOAuthPrivate
 // completeFusedAttemptLocked commits credentials under the caller-owned state lock.
 func (c *Controller) completeFusedAttemptLocked(name string, private fusedOAuthPrivate) error {
 	v, prior, err := c.loadFusedPrivate(name)
-	// Propagate failure before publishing any connection state.
 	if err != nil {
 		return err
 	}
@@ -119,7 +113,6 @@ func (c *Controller) completeFusedAttemptLocked(name string, private fusedOAuthP
 		return model.Err("FUSED_OAUTH", "Connection was cancelled")
 	}
 	private.Verifier, private.StateHash = "", ""
-	// Propagate failure before publishing any connection state.
 	if err = c.saveFusedPrivate(v, private); err != nil {
 		return err
 	}

@@ -22,14 +22,11 @@ type provider struct {
 
 // main starts the provider protocol and publishes only its listening port to the CLI.
 func main() {
-	// Validate each entry without exposing private values to the public protocol.
 	handle, err := rpcutil.ServeWithOptions(rpcutil.ServeOptions{Port: 0, Init: func(server *grpc.Server) error { rpc.RegisterResourceProviderServer(server, &provider{}); return nil }})
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		os.Exit(1)
 	}
 	fmt.Println(handle.Port)
-	// Reject an identity or visibility mismatch before publishing the operation result.
 	if <-handle.Done != nil {
 		os.Exit(1)
 	}
@@ -58,7 +55,6 @@ func (*provider) Check(ctx context.Context, r *rpc.CheckRequest) (*rpc.CheckResp
 // Diff reports native update intent from the saved and desired input values.
 func (*provider) Diff(ctx context.Context, r *rpc.DiffRequest) (*rpc.DiffResponse, error) {
 	changed := rpc.DiffResponse_DIFF_NONE
-	// Reject an identity or visibility mismatch before publishing the operation result.
 	if r.Olds.String() != r.News.String() {
 		changed = rpc.DiffResponse_DIFF_SOME
 	}
@@ -69,7 +65,6 @@ func (*provider) Diff(ctx context.Context, r *rpc.DiffRequest) (*rpc.DiffRespons
 func target(properties *structpb.Struct) (string, string, error) {
 	path := properties.GetFields()["path"].GetStringValue()
 	value := properties.GetFields()["value"].GetStringValue()
-	// Reject an identity or visibility mismatch before publishing the operation result.
 	if !filepath.IsAbs(path) || !strings.Contains(path, "hostlier-pulumi-fixture-") {
 		return "", "", fmt.Errorf("fixture path rejected")
 	}
@@ -79,11 +74,9 @@ func target(properties *structpb.Struct) (string, string, error) {
 // Create performs genuine local provider mutation unless the engine explicitly asks for preview.
 func (*provider) Create(ctx context.Context, r *rpc.CreateRequest) (*rpc.CreateResponse, error) {
 	path, value, err := target(r.Properties)
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return nil, err
 	}
-	// Reject an identity or visibility mismatch before publishing the operation result.
 	if !r.Preview {
 		err = os.WriteFile(path, []byte(value), 0600)
 	}
@@ -93,11 +86,9 @@ func (*provider) Create(ctx context.Context, r *rpc.CreateRequest) (*rpc.CreateR
 // Update changes the existing native file and returns the recorded properties.
 func (*provider) Update(ctx context.Context, r *rpc.UpdateRequest) (*rpc.UpdateResponse, error) {
 	path, value, err := target(r.News)
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return nil, err
 	}
-	// Reject an identity or visibility mismatch before publishing the operation result.
 	if !r.Preview {
 		err = os.WriteFile(path, []byte(value), 0600)
 	}
@@ -107,16 +98,13 @@ func (*provider) Update(ctx context.Context, r *rpc.UpdateRequest) (*rpc.UpdateR
 // Read observes local live drift without modifying the resource.
 func (*provider) Read(ctx context.Context, r *rpc.ReadRequest) (*rpc.ReadResponse, error) {
 	path, _, err := target(r.Properties)
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return nil, err
 	}
 	raw, err := os.ReadFile(path)
-	// Stop this phase when private storage or native execution cannot be verified.
 	if os.IsNotExist(err) {
 		return &rpc.ReadResponse{}, nil
 	}
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return nil, err
 	}
@@ -127,12 +115,10 @@ func (*provider) Read(ctx context.Context, r *rpc.ReadRequest) (*rpc.ReadRespons
 // Delete exists only for complete provider protocol behavior; the adapter exposes no destroy action.
 func (*provider) Delete(ctx context.Context, r *rpc.DeleteRequest) (*emptypb.Empty, error) {
 	path, _, err := target(r.Properties)
-	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return nil, err
 	}
 	err = os.Remove(path)
-	// Stop this phase when private storage or native execution cannot be verified.
 	if os.IsNotExist(err) {
 		err = nil
 	}

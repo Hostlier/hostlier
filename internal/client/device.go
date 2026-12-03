@@ -27,7 +27,6 @@ func EncodeDeviceCredential(token string, key ed25519.PrivateKey) string {
 
 // decodeDeviceCredential preserves legacy profiles while validating new device-bound credentials.
 func decodeDeviceCredential(value string) (string, ed25519.PrivateKey, error) {
-	// Apply this check before granting authority or advancing protocol state.
 	if !strings.HasPrefix(value, "device-v1:") {
 		return value, nil, nil
 	}
@@ -59,7 +58,6 @@ func (c *Client) authorize(r *http.Request, body []byte, watching bool) error {
 		return nil
 	}
 	epoch, err := c.currentDeviceEpoch(r, watching)
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil {
 		return err
 	}
@@ -76,7 +74,6 @@ func (c *Client) authorize(r *http.Request, body []byte, watching bool) error {
 // currentDeviceEpoch fetches a fresh replay domain per request, including after controller restart.
 func (c *Client) currentDeviceEpoch(parent *http.Request, watching bool) (string, error) {
 	request, err := http.NewRequestWithContext(parent.Context(), "GET", c.URL+"/v1/email/session", nil)
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil {
 		return "", err
 	}
@@ -97,7 +94,6 @@ func (c *Client) currentDeviceEpoch(parent *http.Request, watching bool) (string
 
 // HasDeploymentAuthorization avoids redundant local confirmation when a device already has a live signed window.
 func (c *Client) HasDeploymentAuthorization(ctx context.Context) bool {
-	// Fail closed when the required identity, scope or format does not match.
 	if len(c.deviceKey) == 0 {
 		return false
 	}

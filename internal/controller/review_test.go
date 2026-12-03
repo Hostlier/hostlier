@@ -24,35 +24,29 @@ func TestConfigDomainsAuthoritativeAcrossRestartAndAPIPersist(t *testing.T) {
 	path := filepath.Join(dir, "config.yaml")
 	os.WriteFile(path, []byte("version: 1\ndomains:\n  - example.com\n"), 0644)
 	c, err := controllerFromConfigFile(dir, path)
-	// Fail immediately if fixture setup or execution fails.
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, oldPlan := call(t, c, true, "POST", "/v1/plans", map[string]any{"spec": project()}, "")
 	status, out := call(t, c, true, "POST", "/v1/domains", map[string]any{"domain": "tools.test"}, "")
-	// Require the expected HTTP status for this request.
 	if status != 200 {
 		t.Fatal(out)
 	}
 	cfg, err := config.ReadServer(path)
-	// Fail immediately if fixture setup or execution fails.
 	if err != nil || len(cfg.Domains) != 2 {
 		t.Fatal(cfg, err)
 	}
 	closeController(t, c)
 	os.WriteFile(path, []byte("version: 1\ndomains:\n  - example.com\n  - tools.test\n  - manual.test\n"), 0644)
 	c, err = controllerFromConfigFile(dir, path)
-	// Fail immediately if fixture setup or execution fails.
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, domains := call(t, c, true, "GET", "/v1/domains", nil, "")
-	// Fail immediately if fixture setup or execution fails.
 	if len(domains["domains"].([]any)) != 3 {
 		t.Fatal(domains)
 	}
 	status, out = call(t, c, true, "POST", "/v1/plans/"+oldPlan["id"].(string)+"/apply", map[string]any{"approved": true, "fingerprint": oldPlan["fingerprint"], "requestId": "old"}, "")
-	// Require the expected HTTP status for this request.
 	if status != 409 || code(out) != "STALE_PLAN" {
 		t.Fatal(status, out)
 	}
@@ -106,7 +100,6 @@ func TestPendingResourceDeletionCannotRaceDependencyApproval(t *testing.T) {
 	spec.Dependencies = map[string]model.Dependency{"db": {Type: "postgres", Source: "existing", Instance: "shared"}}
 	spec.Bindings = map[string]string{"DATABASE_URL": "db.url"}
 	status, out := call(t, c, true, "POST", "/v1/plans", map[string]any{"spec": spec}, "")
-	// Require the expected HTTP status for this request.
 	if status != 409 || code(out) != "RESOURCE_BUSY" {
 		t.Fatal(status, out)
 	}
@@ -147,7 +140,6 @@ func TestRealTLSBackupExtendsDeadlineAndDoesNotBlockStatus(t *testing.T) {
 	pool.AddCert(parsed)
 	manager := &slowBackupResources{recordingResources: &recordingResources{}, started: make(chan struct{})}
 	c, err := New(Options{StateDir: t.TempDir(), Config: model.ServerConfig{Version: 1, Domains: []string{"example.com"}}, Runtime: &recordingRuntime{}, ResourceManager: manager, WriteTimeout: 100 * time.Millisecond, LongOperationTimeout: 2 * time.Second})
-	// Fail immediately if fixture setup or execution fails.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +148,6 @@ func TestRealTLSBackupExtendsDeadlineAndDoesNotBlockStatus(t *testing.T) {
 	resourceApply(t, c, plan, "create")
 	_, issued := call(t, c, true, "POST", "/v1/pairing/tokens", map[string]any{"name": "tls"}, "")
 	_, paired := call(t, c, false, "POST", "/v1/pairing/redeem", map[string]any{"token": issued["token"], "name": "tls"}, "")
-	// Fail immediately if fixture setup or execution fails.
 	if err = c.Listen(ListenOptions{TCP: true, TLSConfig: &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}}); err != nil {
 		t.Fatal(err)
 	}
@@ -168,9 +159,7 @@ func TestRealTLSBackupExtendsDeadlineAndDoesNotBlockStatus(t *testing.T) {
 	f.token = paired["token"].(string)
 	approval := f.propose(t, "POST", "/v1/resources/source/backups", map[string]any{})
 	signPendingFixture(t, f, approval)
-	// Keep this callback bounded to the current request and its captured state.
 	wrappedRequest := func(method, path string) (int, map[string]any, error) {
-		// Select the fixture behavior required to exercise this boundary.
 		if isFixtureBackup(method, path) {
 			path = "/v1/approvals/" + approval["id"].(string) + "/execute"
 		}
@@ -204,7 +193,6 @@ func TestDomainAPIRejectsEmptyConfigAndPendingExternalEdits(t *testing.T) {
 	initial := "version: 1\ndomains:\n  - example.com\n"
 	os.WriteFile(path, []byte(initial), 0644)
 	c, err := New(Options{StateDir: filepath.Join(dir, "state"), ConfigPath: path, Config: model.ServerConfig{Version: 1, Domains: []string{"example.com"}}, Runtime: &recordingRuntime{}})
-	// Fail immediately if fixture setup or execution fails.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +210,6 @@ func TestDomainAPIRejectsEmptyConfigAndPendingExternalEdits(t *testing.T) {
 	edited := "version: 1\ndomains:\n  - example.com\n  - pending.test\n"
 	os.WriteFile(path, []byte(edited), 0644)
 	status, out := call(t, c, true, "POST", "/v1/domains", map[string]any{"domain": "api.test"}, "")
-	// Require the expected HTTP status for this request.
 	if status != 409 || code(out) != "CONFIG_CHANGED" {
 		t.Fatal(status, out)
 	}
@@ -241,7 +228,6 @@ func TestPendingEnrollmentCanPollBeyondOneMinuteWithoutConsumingIssuanceQuota(t 
 	// Exercise each fixture case before evaluating the result.
 	for i := 0; i < 65; i++ {
 		status, out := call(t, c, false, "POST", "/v1/pairing/poll", map[string]any{"requestId": req["requestId"], "requestSecret": req["requestSecret"]}, "")
-		// Require the expected HTTP status for this request.
 		if status != 200 {
 			t.Fatal(i, status, out)
 		}
@@ -264,11 +250,9 @@ func TestProvisionedDependencyIdentityCollisionRequiresExplicitSharing(t *testin
 	first.Dependencies = map[string]model.Dependency{"c": {Type: "postgres", Source: "provision", Storage: "1Gi"}}
 	first.Bindings = map[string]string{"DATABASE_URL": "c.url"}
 	status, plan := call(t, c, true, "POST", "/v1/plans", map[string]any{"spec": first}, "")
-	// Require the expected HTTP status for this request.
 	if status != 200 {
 		t.Fatal(plan)
 	}
-	// Require the expected operation state.
 	if op := resourceApply(t, c, plan, "first"); op["status"] != "succeeded" {
 		t.Fatal(op)
 	}
@@ -308,12 +292,10 @@ func TestSuccessfulReplacementReleasesInterruptedRouteReservations(t *testing.T)
 	replacement.Route = "new.example.com"
 	_, plan := call(t, c, true, "POST", "/v1/plans", map[string]any{"spec": replacement}, "")
 	succeeded := resourceApply(t, c, plan, "replace")
-	// Require the expected operation state.
 	if succeeded["status"] != "succeeded" {
 		t.Fatal(succeeded)
 	}
 	_, oldOp := call(t, c, true, "GET", "/v1/operations/interrupted", nil, "")
-	// Require the expected operation state.
 	if oldOp["status"] != "superseded" || oldOp["supersededBy"] != succeeded["id"] {
 		t.Fatal(oldOp)
 	}
@@ -329,17 +311,14 @@ func TestSuccessfulReplacementReleasesInterruptedRouteReservations(t *testing.T)
 	c.state.Operations["delete-interrupted"] = &Operation{ID: "delete-interrupted", Kind: "deploy", Name: replacement.Name, Status: "interrupted", Spec: replacement}
 	c.mu.Unlock()
 	_, deletion := call(t, c, true, "POST", "/v1/apps/sample/action", map[string]any{"action": "delete"}, "")
-	// Require the expected operation state.
 	if result := wait(t, c, deletion["operationId"].(string)); result["status"] != "succeeded" {
 		t.Fatal(result)
 	}
 	_, prior := call(t, c, true, "GET", "/v1/operations/delete-interrupted", nil, "")
-	// Require the expected operation state.
 	if prior["status"] != "superseded" {
 		t.Fatal(prior)
 	}
 	status, out = call(t, c, true, "POST", "/v1/domains", map[string]any{"domain": "remaining.test"}, "")
-	// Require the expected HTTP status for this request.
 	if status != 200 {
 		t.Fatal(out)
 	}
@@ -353,7 +332,6 @@ func TestSuccessfulReplacementReleasesInterruptedRouteReservations(t *testing.T)
 // controllerFromConfigFile loads the authoritative config before constructing a controller.
 func controllerFromConfigFile(dir, path string) (*Controller, error) {
 	cfg, err := config.ReadServer(path)
-	// Fail immediately if fixture setup or execution fails.
 	if err != nil {
 		return nil, err
 	}
@@ -367,14 +345,12 @@ func authenticatedTLSRequest(client *http.Client, address, token string) func(st
 		req, _ := http.NewRequest(method, "https://"+address+path, strings.NewReader("{}"))
 		req.Header.Set("Authorization", "Bearer "+token)
 		res, e := client.Do(req)
-		// Fail immediately if fixture setup or execution fails.
 		if e != nil {
 			return 0, nil, e
 		}
 		defer res.Body.Close()
 		raw, e := io.ReadAll(res.Body)
 		out := map[string]any{}
-		// Fail immediately if fixture setup or execution fails.
 		if e == nil {
 			e = json.Unmarshal(raw, &out)
 		}
@@ -408,7 +384,6 @@ func assertActiveDomainRemovalAndLockRecovery(t *testing.T, c *Controller, dir, 
 // requestBackupResult reports both transport failures and invalid backup responses to the waiting test.
 func requestBackupResult(request func(string, string) (int, map[string]any, error), done chan<- error) {
 	status, out, e := request("POST", "/v1/resources/source/backups")
-	// Fail immediately if fixture setup or execution fails.
 	if e == nil && (status != 200 || out["backupId"] == nil) {
 		e = model.Err("BAD_RESPONSE", "Backup response missing")
 	}
@@ -422,7 +397,6 @@ func signPendingFixture(t *testing.T, f *humanFixture, approval map[string]any) 
 	startProof := f.beginDecision(t, approval, "approve")
 	ceremony := f.session(t, startProof)
 	statusProof, resultProof := humanHTTP(t, c, false, "POST", "/v1/human/decision/finish", map[string]any{"ceremony": startProof["ceremony"], "signature": f.signature(t, ceremony.Message, 5)}, "", "")
-	// Stop when fixture setup or the exercised operation fails.
 	if statusProof != 200 {
 		t.Fatal(statusProof, resultProof)
 	}

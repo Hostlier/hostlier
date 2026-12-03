@@ -14,7 +14,6 @@ func publicAccessEndpoint(r *http.Request) bool {
 
 // apiAccess routes browser and terminal enrollment without granting ordinary API tokens owner authority.
 func (c *Controller) apiAccess(r *http.Request, p []string, actor string) (any, error) {
-	// Proceed only for this explicitly validated protocol state.
 	if r.Method != "POST" {
 		return c.accessRead(r, p)
 	}
@@ -22,7 +21,6 @@ func (c *Controller) apiAccess(r *http.Request, p []string, actor string) (any, 
 	if r.URL.Path == "/v1/access/setup" {
 		return c.setupCLIFromAdministrator(r, actor)
 	}
-	// Proceed only for this explicitly validated protocol state.
 	if r.URL.Path == "/v1/access/bootstrap" {
 		return c.passkeyBootstrap(r, actor)
 	}
@@ -30,7 +28,6 @@ func (c *Controller) apiAccess(r *http.Request, p []string, actor string) (any, 
 	if r.URL.Path == "/v1/access/tokens" {
 		return c.createAccessToken(r, actor)
 	}
-	// Proceed only for this explicitly validated protocol state.
 	if r.URL.Path == "/v1/access/pair/code" {
 		// Reject the request: Pairing codes require protected server administration or a passkey.
 		if actor != "local" {
@@ -46,7 +43,6 @@ func (c *Controller) apiAccess(r *http.Request, p []string, actor string) (any, 
 		return c.adminApproveOAuth(r)
 	}
 	handlers := map[string]func(*http.Request) (any, error){"/v1/access/pair/start": c.startCLIPairing, "/v1/access/pair/redeem": c.redeemCLIPairing, "/v1/access/pair/poll": c.pollCLIPairing, "/v1/access/passkey/register/begin": c.beginPasskeyRegistration, "/v1/access/passkey/register/finish": c.finishPasskeyRegistration, "/v1/access/passkey/decision/begin": c.beginPasskeyDecision, "/v1/access/passkey/decision/finish": c.finishPasskeyDecision, "/v1/access/passkey/pair/begin": c.beginPasskeyPairing, "/v1/access/passkey/pair/finish": c.finishPasskeyPairing, "/v1/access/passkey/oauth/begin": c.beginPasskeyOAuth, "/v1/access/passkey/oauth/finish": c.finishPasskeyOAuth}
-	// Proceed only for this explicitly validated protocol state.
 	if handler := handlers[r.URL.Path]; handler != nil {
 		return handler(r)
 	}

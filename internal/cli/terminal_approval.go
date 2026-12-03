@@ -23,17 +23,14 @@ func (s *session) approveCommand() error {
 	if len(s.parsed.args) != 2 || s.flags["key"] == "" || !s.interactive || s.flags["yes"] != "" {
 		return model.Err("ARGUMENTS", "Usage: approve CODE --key KEY_FILE [--url https://CONTROLLER]; an interactive terminal is required")
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if s.flags["url"] != "" {
 		remote, err := client.NewGRPC(client.Options{URL: s.flags["url"]})
-		// Propagate failure rather than continuing with incomplete or unverified state.
 		if err != nil {
 			return err
 		}
 		s.remote = remote
 		s.serverTarget = remote.Target
 	} else {
-		// Propagate failure rather than continuing with incomplete or unverified state.
 		if err := s.connectRemote(); err != nil {
 			return err
 		}
@@ -53,7 +50,6 @@ func (s *session) signHumanApproval(id string) error {
 		return model.Err("KEY_FILE", "Cannot read the hardware key's public file")
 	}
 	key, err := securitykey.Parse(string(public))
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil {
 		return err
 	}
@@ -62,7 +58,6 @@ func (s *session) signHumanApproval(id string) error {
 		Fingerprint string          `json:"fingerprint"`
 		Review      json.RawMessage `json:"review"`
 	}
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err = s.remote.Request(s.ctx, "GET", "/v1/human/review/"+url.PathEscape(id), nil, &review); err != nil {
 		return err
 	}
@@ -71,7 +66,6 @@ func (s *session) signHumanApproval(id string) error {
 	if err = s.showApprovalReview(review.Review); err != nil {
 		return err
 	}
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err = s.confirmExactApproval(); err != nil {
 		return err
 	}
@@ -80,16 +74,13 @@ func (s *session) signHumanApproval(id string) error {
 		Message string `json:"message"`
 	}
 	body := map[string]string{"id": review.ID, "fingerprint": review.Fingerprint, "decision": "approve", "keyFingerprint": ssh.FingerprintSHA256(key)}
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err = s.remote.Request(s.ctx, "POST", "/v1/human/decision/begin", body, &ceremony); err != nil {
 		return err
 	}
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err = checkSigningIntent(ceremony.Message, review.ID, review.Fingerprint, ssh.FingerprintSHA256(key), s.serverTarget); err != nil {
 		return err
 	}
 	signature, err := s.hardwareSign(ceremony.Message)
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil {
 		return err
 	}
@@ -140,7 +131,6 @@ func hardwareEnvironment() []string {
 	// Remove inherited agent and graphical signing hooks from the human ceremony.
 	for _, value := range os.Environ() {
 		key, _, _ := strings.Cut(value, "=")
-		// Apply this check before granting authority or advancing protocol state.
 		if key != "SSH_AUTH_SOCK" && key != "SSH_ASKPASS" && key != "SSH_ASKPASS_REQUIRE" && key != "SSH_SK_PROVIDER" {
 			env = append(env, value)
 		}
@@ -155,11 +145,9 @@ func (s *session) securityKeygen() error {
 	if path == "" || !s.interactive {
 		return model.Err("ARGUMENTS", "Usage: security keygen --key FILE in an interactive terminal")
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(s.cwd, path)
 	}
-	// Validate each entry before accepting the complete collection.
 	for _, file := range []string{path, path + ".pub"} {
 		// Reject the request before side effects: Key file exists or is inaccessible.
 		if _, err := os.Lstat(file); !os.IsNotExist(err) {
@@ -177,7 +165,6 @@ func (s *session) securityKeygen() error {
 // confirmExactApproval keeps the human review decision before any hardware operation.
 func (s *session) confirmExactApproval() error {
 	answer, err := s.ask("Approve this exact request? [y/N] ", false)
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil {
 		return err
 	}

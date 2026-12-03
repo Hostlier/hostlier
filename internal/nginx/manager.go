@@ -33,27 +33,21 @@ type Options struct {
 
 // defaults supplies production paths and listeners for explicitly selected Nginx installations.
 func defaults(o Options) Options {
-	// Validate the selected edge ownership and configuration before proceeding.
 	if o.Directory == "" {
 		o.Directory = "/etc/hostlier/nginx"
 	}
-	// Validate the selected edge ownership and configuration before proceeding.
 	if o.CertificateDirectory == "" {
 		o.CertificateDirectory = "/etc/hostlier/nginx-certificates"
 	}
-	// Validate the selected edge ownership and configuration before proceeding.
 	if o.ChallengeDirectory == "" {
 		o.ChallengeDirectory = "/var/lib/hostlier-acme"
 	}
-	// Validate the selected edge ownership and configuration before proceeding.
 	if o.HTTPAddress == "" {
 		o.HTTPAddress = "80"
 	}
-	// Validate the selected edge ownership and configuration before proceeding.
 	if o.HTTPSAddress == "" {
 		o.HTTPSAddress = "443"
 	}
-	// Validate the selected edge ownership and configuration before proceeding.
 	if o.Run == nil {
 		o.Run = runCommand
 	}
@@ -69,7 +63,6 @@ func runCommand(ctx context.Context, file string, args ...string) error {
 		cmd.Stdout = &output
 		cmd.Stderr = &output
 	}
-	// Stop activation when the required local operation fails.
 	if err := cmd.Run(); err != nil {
 		// Report the certificate authority's diagnostic without printing the full Certbot log.
 		if file == "certbot" {
@@ -113,16 +106,13 @@ func certbotFailureDetail(output string) string {
 
 // rollback restores the last validated configuration and reports reload failure even after recovery.
 func rollback(ctx context.Context, o Options, path string, previous []byte, readErr, errorCause error) error {
-	// Stop activation when the required local operation fails.
 	if readErr != nil {
 		os.Remove(path)
 		return errorCause
 	}
-	// Stop activation when the required local operation fails.
 	if err := writeConfig(path, previous); err != nil {
 		return fmt.Errorf("nginx reload failed and configuration rollback failed: %w", err)
 	}
-	// Stop activation when the required local operation fails.
 	if err := o.Run(ctx, "nginx", "-s", "reload", "-c", path); err != nil {
 		return fmt.Errorf("nginx reload failed and previous configuration reload failed: %w", err)
 	}
@@ -131,7 +121,6 @@ func rollback(ctx context.Context, o Options, path string, previous []byte, read
 
 // writeConfig refuses redirected files and flushes the staging configuration before activation.
 func writeConfig(path string, data []byte) error {
-	// Validate the selected edge ownership and configuration before proceeding.
 	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
 		return errors.New("unsafe nginx configuration path")
 	}

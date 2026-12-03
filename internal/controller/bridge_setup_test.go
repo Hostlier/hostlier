@@ -69,7 +69,6 @@ func TestBridgeHTTPSetupAndForwarding(t *testing.T) {
 	}
 	data, _ := io.ReadAll(response.Body)
 	response.Body.Close()
-	// Fail if setup, signature verification or the local-only configuration boundary is violated.
 	if string(data) != "local service reached" {
 		t.Fatal(string(data))
 	}
@@ -90,7 +89,6 @@ func TestBridgeHTTPSetupAndForwarding(t *testing.T) {
 func bridgeSetupCredential(t *testing.T, c *Controller, token string) string {
 	t.Helper()
 	public, private, err := ed25519.GenerateKey(rand.Reader)
-	// Fail if setup, signature verification or the local-only configuration boundary is violated.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +118,6 @@ func startBridgeSetupProcess(t *testing.T, binary string, args []string, credent
 	t.Cleanup(cancel)
 	log := filepath.Join(t.TempDir(), "output.log")
 	output, err := os.OpenFile(log, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	// Fail if setup, signature verification or the local-only configuration boundary is violated.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +125,6 @@ func startBridgeSetupProcess(t *testing.T, binary string, args []string, credent
 	command.Env = append(os.Environ(), "TEST_HOSTLIER_MANAGEMENT="+credential, "FUSED_BRIDGE_HOSTLIER_HOME="+home, "HOSTLIER_TOKEN=")
 	command.Stdout = output
 	command.Stderr = output
-	// Fail if setup, signature verification or the local-only configuration boundary is violated.
 	if err = command.Start(); err != nil {
 		output.Close()
 		t.Fatal(err)
@@ -147,11 +143,9 @@ func (p bridgeSetupProcess) finish(t *testing.T) {
 	// Distinguish observed process termination from the fixture deadline.
 	case err := <-p.done:
 		data, _ := os.ReadFile(p.log)
-		// Fail if setup, signature verification or the local-only configuration boundary is violated.
 		if err != nil {
 			t.Fatalf("Bridge setup: %v\n%s", err, data)
 		}
-		// Fail if setup, signature verification or the local-only configuration boundary is violated.
 		if strings.Contains(string(data), "device-v1:") {
 			t.Fatal("credential exposed in diagnostics")
 		}
@@ -174,12 +168,10 @@ func waitBridgeSetupApproval(t *testing.T, c *Controller, method, localTarget st
 			// Inspect only the pending mutation initiated by this test phase.
 			if approval.Status == "pending" && approval.Method == method {
 				request, err := c.openHumanRequest(approval)
-				// Fail if setup, signature verification or the local-only configuration boundary is violated.
 				if err != nil {
 					c.mu.Unlock()
 					t.Fatal(err)
 				}
-				// Fail if setup, signature verification or the local-only configuration boundary is violated.
 				if strings.Contains(string(request.Body), localTarget) || strings.Contains(string(request.Body), `"target"`) {
 					c.mu.Unlock()
 					t.Fatal("local target sent to Hostlier")
@@ -205,7 +197,6 @@ func approveBridgeSetup(t *testing.T, human *humanFixture, approval map[string]a
 	ceremony := human.session(t, start)
 	proof := map[string]any{"ceremony": start["ceremony"], "signature": human.signature(t, ceremony.Message, 0x05)}
 	status, result := humanHTTP(t, human.c, false, "POST", "/v1/human/decision/finish", proof, "", "")
-	// Fail if setup, signature verification or the local-only configuration boundary is violated.
 	if status != 200 {
 		t.Fatal(status, result)
 	}
@@ -215,16 +206,13 @@ func approveBridgeSetup(t *testing.T, human *humanFixture, approval map[string]a
 func assertBridgeLocalConfig(t *testing.T, config, target, credential string) {
 	t.Helper()
 	data, err := os.ReadFile(config)
-	// Fail if setup, signature verification or the local-only configuration boundary is violated.
 	if err != nil {
 		t.Fatal(err)
 	}
 	var saved map[string]any
-	// Fail if setup, signature verification or the local-only configuration boundary is violated.
 	if json.Unmarshal(data, &saved) != nil || saved["target"] != target || saved["pendingAction"] != nil {
 		t.Fatal("invalid local setup state")
 	}
-	// Fail if setup, signature verification or the local-only configuration boundary is violated.
 	if strings.Contains(string(data), credential) || strings.Contains(string(data), "device-v1:") {
 		t.Fatal("management credential persisted in connector config")
 	}

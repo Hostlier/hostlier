@@ -69,7 +69,6 @@ func (c *Controller) prepareResource(ctx context.Context, input model.ResourceSp
 	}
 	// Ordinary provisioning and application redeployment retain approved database allocation.
 	if existing := c.state.Resources[input.Name]; existing != nil && input.CPU == "" && input.Memory == "" {
-		// Advance only after the required recovery invariant holds.
 		if input.Image == "" {
 			input.Image = existing.Spec.Image
 		}
@@ -95,7 +94,6 @@ func (c *Controller) prepareResource(ctx context.Context, input model.ResourceSp
 // prepareDependencies resolves private dependencies and validates bindings before deployment approval.
 func (c *Controller) prepareDependencies(ctx context.Context, spec model.Project) (map[string]DependencyPlan, error) {
 	out := map[string]DependencyPlan{}
-	// Require the controller to accept this request before advancing the command workflow.
 	if len(spec.Dependencies) == 0 {
 		return out, nil
 	}
@@ -123,7 +121,6 @@ func (c *Controller) prepareDependencies(ctx context.Context, spec model.Project
 // makeResourcePlan creates an actor-bound resource plan without generating credentials or provisioning.
 func (c *Controller) makeResourcePlan(r *http.Request, actor string) (any, error) {
 	var body resourcePlanRequest
-	// Reject malformed JSON and unrecognized request fields before using caller input.
 	if err := decode(r, &body); err != nil {
 		return nil, err
 	}
@@ -406,11 +403,9 @@ func (c *Controller) redactResource(value string) string {
 
 // resourceBusy protects resources used by unfinished provisioning or lifecycle work.
 func (c *Controller) resourceBusy(name string) bool {
-	// Advance only after the required recovery invariant holds.
 	if c.recoveryReserved(name) {
 		return true
 	}
-	// Inspect accepted operations as well as active state before allowing conflicting work.
 	for _, op := range c.state.Operations {
 		// Finished operations no longer reserve the resource.
 		if op.Status != "queued" && op.Status != "running" {
@@ -433,7 +428,6 @@ func (c *Controller) resourceBusy(name string) bool {
 
 // inferResourceOwners recovers owned-resource associations from retained application revisions.
 func (c *Controller) inferResourceOwners() {
-	// Inspect accepted operations as well as active state before allowing conflicting work.
 	for _, operation := range c.state.Operations {
 		// Only application deployments establish dependency ownership.
 		if operation.Kind != "deploy" {
@@ -529,7 +523,6 @@ func (c *Controller) resourceLogs(r *http.Request, resource *ResourceRecord) (an
 // resourceAction validates private resource identity before the shared lifecycle workflow.
 func (c *Controller) resourceAction(r *http.Request, resource *ResourceRecord) (any, error) {
 	var body actionRequest
-	// Reject malformed JSON and unrecognized request fields before using caller input.
 	if err := decode(r, &body); err != nil {
 		return nil, err
 	}
@@ -606,7 +599,6 @@ func resourcePackagePreflight(err error) bool {
 
 // restorePlanImage retains the authenticated snapshot's immutable image when no explicit restore target was selected.
 func (c *Controller) restorePlanImage(body *resourcePlanRequest) {
-	// Advance only after the required recovery invariant holds.
 	if backup, ok := c.state.Backups[body.RestoreBackupID]; ok && backup.Spec != nil && body.Spec.Image == "" {
 		body.Spec.Image = backup.Spec.Image
 	}

@@ -12,13 +12,10 @@ import (
 
 // findHumanRequest accepts the full opaque ID or the independent human-friendly locator.
 func (c *Controller) findHumanRequest(id string) *HumanApproval {
-	// Apply this check before granting authority or advancing protocol state.
 	if a := c.state.HumanApprovals[id]; a != nil {
 		return a
 	}
-	// Validate each entry before accepting the complete collection.
 	for _, a := range c.state.HumanApprovals {
-		// Apply this check before granting authority or advancing protocol state.
 		if a.Code != "" && strings.EqualFold(a.Code, id) {
 			return a
 		}
@@ -29,7 +26,6 @@ func (c *Controller) findHumanRequest(id string) *HumanApproval {
 // reviewHumanRequest reveals sanitized intent while requiring a separate signature to grant authority.
 func (c *Controller) reviewHumanRequest(id string) (any, error) {
 	a := c.findHumanRequest(id)
-	// Apply this check before granting authority or advancing protocol state.
 	if a == nil || a.ExpiresAt <= c.opts.Now().UnixMilli() {
 		return endpointNotFound()
 	}
@@ -44,12 +40,10 @@ func (c *Controller) beginHumanDecision(r *http.Request) (any, error) {
 		Decision       string `json:"decision"`
 		KeyFingerprint string `json:"keyFingerprint"`
 	}
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err := decode(r, &body); err != nil {
 		return nil, err
 	}
 	a := c.findHumanRequest(body.ID)
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err := c.checkHumanDecision(a, body.Fingerprint, body.Decision); err != nil {
 		return nil, err
 	}
@@ -84,9 +78,7 @@ func (c *Controller) checkHumanDecision(a *HumanApproval, fingerprint, decision 
 
 // retainHumanCeremony bounds unauthenticated challenge allocation and invalidates expired challenges.
 func (c *Controller) retainHumanCeremony(id string, session humanCeremony) (any, error) {
-	// Validate each entry before accepting the complete collection.
 	for key, existing := range c.human.Ceremonies {
-		// Apply this check before granting authority or advancing protocol state.
 		if !c.opts.Now().Before(existing.ExpiresAt) {
 			delete(c.human.Ceremonies, key)
 		}
@@ -105,7 +97,6 @@ func (c *Controller) finishHumanDecision(r *http.Request) (any, error) {
 		Ceremony  string `json:"ceremony"`
 		Signature string `json:"signature"`
 	}
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err := decode(r, &body); err != nil {
 		return nil, err
 	}
@@ -116,7 +107,6 @@ func (c *Controller) finishHumanDecision(r *http.Request) (any, error) {
 		return nil, model.Err("HUMAN_CEREMONY", "Signing challenge expired or already consumed")
 	}
 	a := c.state.HumanApprovals[session.ApprovalID]
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err := c.checkHumanDecision(a, session.Fingerprint, session.Decision); err != nil {
 		return nil, err
 	}
@@ -129,7 +119,6 @@ func (c *Controller) finishHumanDecision(r *http.Request) (any, error) {
 	key.Counter = counter
 	c.state.Human.Keys[session.KeyFingerprint] = key
 	a.Status = "rejected"
-	// Apply this check before granting authority or advancing protocol state.
 	if session.Decision == "approve" {
 		a.Status = "approved"
 	}

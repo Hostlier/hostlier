@@ -48,7 +48,6 @@ func (c *Controller) startCLIPairing(r *http.Request) (any, error) {
 		Name      string `json:"name"`
 		PublicKey string `json:"publicKey"`
 	}
-	// Reject malformed or unknown request fields before changing state.
 	if err := decode(r, &b); err != nil {
 		return nil, err
 	}
@@ -56,7 +55,6 @@ func (c *Controller) startCLIPairing(r *http.Request) (any, error) {
 	if required(b.Name) != nil || len(b.Name) > 100 {
 		return nil, model.Err("INVALID_REQUEST", "A bounded device name is required")
 	}
-	// Stop when validation or proof verification fails.
 	if _, err := emailauth.PublicKey(b.PublicKey); err != nil {
 		return nil, model.Err("INVALID_REQUEST", "A device signing public key is required")
 	}
@@ -74,7 +72,6 @@ func (c *Controller) startCLIPairing(r *http.Request) (any, error) {
 // pairReview reveals device identity and fingerprint without exposing a redemption code or secret.
 func (c *Controller) pairReview(id string) (any, error) {
 	p, err := c.livePairing(id)
-	// Stop when validation or proof verification fails.
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +156,6 @@ func (c *Controller) validateDeploymentScope(s deploymentScope) error {
 // adminPairCode is the explicit server-operator bootstrap alternative to browser approval.
 func (c *Controller) adminPairCode(r *http.Request) (any, error) {
 	var b scopedPairingRequest
-	// Reject malformed or unknown request fields before changing state.
 	if err := decode(r, &b); err != nil {
 		return nil, err
 	}
@@ -169,7 +165,6 @@ func (c *Controller) adminPairCode(r *http.Request) (any, error) {
 // issuePairCode shows a high-entropy one-time code only after authority and exact scope are established.
 func (c *Controller) issuePairCode(id string, s deploymentScope, issuer string) (any, error) {
 	p, err := c.livePairing(id)
-	// Stop when validation or proof verification fails.
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +176,6 @@ func (c *Controller) issuePairCode(id string, s deploymentScope, issuer string) 
 	if err != nil {
 		return nil, err
 	}
-	// Stop when validation or proof verification fails.
 	if err = c.validateDeploymentScope(s); err != nil {
 		return nil, err
 	}
@@ -205,12 +199,10 @@ func (c *Controller) redeemCLIPairing(r *http.Request) (any, error) {
 		Code      string `json:"code"`
 		Signature string `json:"signature"`
 	}
-	// Reject malformed or unknown request fields before changing state.
 	if err := decode(r, &b); err != nil {
 		return nil, err
 	}
 	p, err := c.livePairing(b.ID)
-	// Stop when validation or proof verification fails.
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +238,6 @@ func (c *Controller) completeCLIPairing(p *cliPairing) (any, error) {
 		return nil, err
 	}
 	p.Scope = s
-	// Stop when validation or proof verification fails.
 	if err := c.validateDeploymentScope(p.Scope); err != nil {
 		return nil, err
 	}

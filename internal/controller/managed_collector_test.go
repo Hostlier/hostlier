@@ -40,7 +40,6 @@ func (r *supervisedFixture) EnsureCollector(_ context.Context, value model.Colle
 	r.guard.Lock()
 	defer r.guard.Unlock()
 	r.attempts = append(r.attempts, value)
-	// Require the fixture result before continuing the authority or lifecycle check.
 	if r.failure {
 		return errors.New("sensitive runtime failure " + value.Token)
 	}
@@ -53,19 +52,15 @@ func managedFixture(t *testing.T) (*Controller, *supervisedFixture, *testClock) 
 	root := t.TempDir()
 	clock := newTestClock(time.Date(2026, 10, 29, 18, 0, 0, 0, time.UTC))
 	runtime := &supervisedFixture{}
-	// Require the fixture result before continuing the authority or lifecycle check.
 	c := newTestController(t, root, runtime, clock.Now)
 	c.opts.ManagedCollector = true
 	binary := filepath.Join(t.TempDir(), "binary")
-	// Require the fixture result before continuing the authority or lifecycle check.
 	if err := os.WriteFile(binary, []byte("inert fixture"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	// Require the fixture result before continuing the authority or lifecycle check.
 	if err := collectorimage.Build(filepath.Join(root, "collector-image"), []collectorimage.PlatformInput{{Architecture: "arm64", BinaryPath: binary, CAPath: binary}}); err != nil {
 		t.Fatal(err)
 	}
-	// Require the fixture result before continuing the authority or lifecycle check.
 	t.Cleanup(func() { c.Close(context.Background()) })
 	return c, runtime, clock
 }
@@ -73,7 +68,6 @@ func managedFixture(t *testing.T) (*Controller, *supervisedFixture, *testClock) 
 // TestManagedCollectorRotation retains working authority until healthy replacement and retries pending credentials.
 func TestManagedCollectorRotation(t *testing.T) {
 	c, runtime, clock := managedFixture(t)
-	// Require the fixture result before continuing the authority or lifecycle check.
 	if err := c.reconcileManagedCollector(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -82,18 +76,15 @@ func TestManagedCollectorRotation(t *testing.T) {
 	runtime.failure = true
 	err := c.reconcileManagedCollector(context.Background())
 	c.recordManagedCollector(err)
-	// Require the fixture result before continuing the authority or lifecycle check.
 	if err == nil || len(c.state.TelemetryCollectors) != 2 {
 		t.Fatal("replacement did not retain active verifier", err)
 	}
 	pending := runtime.attempts[1].Token
 	verifyPendingRotation(t, c, runtime, first, pending)
 	runtime.failure = false
-	// Require the fixture result before continuing the authority or lifecycle check.
 	if err = c.reconcileManagedCollector(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	// Require the fixture result before continuing the authority or lifecycle check.
 	if managedTokenValid(c, first) || !managedTokenValid(c, pending) || len(c.state.TelemetryCollectors) != 1 {
 		t.Fatal("old verifier not retired")
 	}
@@ -104,21 +95,17 @@ func TestManagedCollectorRotation(t *testing.T) {
 func verifyManagedRestart(t *testing.T, c *Controller, runtime *supervisedFixture, token string) {
 	t.Helper()
 	options := c.opts
-	// Require the fixture result before continuing the authority or lifecycle check.
 	if err := c.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	next, err := New(options)
-	// Require the fixture result before continuing the authority or lifecycle check.
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer next.Close(context.Background())
-	// Require the fixture result before continuing the authority or lifecycle check.
 	if err = next.reconcileManagedCollector(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	// Require the fixture result before continuing the authority or lifecycle check.
 	if runtime.attempts[len(runtime.attempts)-1].Token != token {
 		t.Fatal("restart rotated an unexpired working token")
 	}
@@ -135,12 +122,10 @@ func managedTokenValid(c *Controller, token string) bool {
 // TestManagedRegistryAuthority exercises the real controller wrapper around the read-only OCI handler.
 func TestManagedRegistryAuthority(t *testing.T) {
 	c, runtime, _ := managedFixture(t)
-	// Require the fixture result before continuing the authority or lifecycle check.
 	if err := c.reconcileManagedCollector(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	token := runtime.attempts[0].Token
-	// Require the fixture result before continuing the authority or lifecycle check.
 	for _, test := range []struct {
 		method, path, auth string
 		status             int
@@ -153,21 +138,17 @@ func TestManagedRegistryAuthority(t *testing.T) {
 		{"GET", "/v1/status", "basic", 401},
 	} {
 		request := httptest.NewRequest(test.method, test.path, nil)
-		// Require the fixture result before continuing the authority or lifecycle check.
 		if test.auth == "basic" {
 			request.SetBasicAuth("collector", token)
 		}
-		// Require the fixture result before continuing the authority or lifecycle check.
 		if test.auth == "bearer" {
 			request.Header.Set("Authorization", "Bearer "+token)
 		}
 		response := httptest.NewRecorder()
 		c.Handler().ServeHTTP(response, request)
-		// Require the fixture result before continuing the authority or lifecycle check.
 		if response.Code != test.status {
 			t.Fatalf("%s %s: %d", test.method, test.path, response.Code)
 		}
-		// Require the fixture result before continuing the authority or lifecycle check.
 		if test.auth == "" && !strings.HasPrefix(response.Header().Get("WWW-Authenticate"), "Basic ") {
 			t.Fatal("missing registry challenge")
 		}
@@ -178,7 +159,6 @@ func TestManagedRegistryAuthority(t *testing.T) {
 func TestManagedCredentialRevocationRace(t *testing.T) {
 	c, _, _ := managedFixture(t)
 	credentials, err := c.prepareManagedCredential()
-	// Require the fixture result before continuing the authority or lifecycle check.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,11 +166,9 @@ func TestManagedCredentialRevocationRace(t *testing.T) {
 	c.mu.Lock()
 	_, err = c.revokeTelemetryCollector(token.ID)
 	c.mu.Unlock()
-	// Require the fixture result before continuing the authority or lifecycle check.
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Require the fixture result before continuing the authority or lifecycle check.
 	if err = c.completeManagedCredential(credentials, token); err == nil || managedTokenValid(c, token.Token) {
 		t.Fatal("revoked credential resurrected")
 	}
@@ -200,20 +178,16 @@ func TestManagedCredentialRevocationRace(t *testing.T) {
 func TestManagedCredentialPrivateFile(t *testing.T) {
 	c, _, _ := managedFixture(t)
 	target := filepath.Join(t.TempDir(), "foreign")
-	// Require the fixture result before continuing the authority or lifecycle check.
 	if err := os.WriteFile(target, []byte("unchanged"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	// Require the fixture result before continuing the authority or lifecycle check.
 	if err := os.Symlink(target, filepath.Join(c.opts.StateDir, "managed-collector.json")); err != nil {
 		t.Fatal(err)
 	}
-	// Require the fixture result before continuing the authority or lifecycle check.
 	if _, err := c.prepareManagedCredential(); err == nil || len(c.state.TelemetryCollectors) != 0 {
 		t.Fatal("redirected credentials accepted")
 	}
 	data, _ := os.ReadFile(target)
-	// Require the fixture result before continuing the authority or lifecycle check.
 	if string(data) != "unchanged" {
 		t.Fatal("unrelated file changed")
 	}
@@ -222,15 +196,12 @@ func TestManagedCredentialPrivateFile(t *testing.T) {
 // verifyPendingRotation checks overlapping authority and retry identity before a replacement is ready.
 func verifyPendingRotation(t *testing.T, c *Controller, runtime *supervisedFixture, first, pending string) {
 	t.Helper()
-	// Require the fixture result before continuing the authority or lifecycle check.
 	if pending == first || !managedTokenValid(c, first) || !managedTokenValid(c, pending) {
 		t.Fatal("rotation interrupted authority")
 	}
-	// Require the fixture result before continuing the authority or lifecycle check.
 	if strings.Contains(c.managedCollectorHealth().Reason, pending) {
 		t.Fatal("token leaked to status")
 	}
-	// Require the fixture result before continuing the authority or lifecycle check.
 	if err := c.reconcileManagedCollector(context.Background()); err == nil || runtime.attempts[2].Token != pending {
 		t.Fatal("failed attempt minted duplicate credential")
 	}

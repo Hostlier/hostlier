@@ -23,11 +23,9 @@ type K3s struct {
 
 // newK3s constructs an explicitly configured local cluster adapter.
 func newK3s(o Options) (model.Runtime, error) {
-	// Require the declared confinement contract before accepting this workload.
 	if o.K3sSecurity == nil {
 		var err error
 		o.K3sSecurity, err = loadK3sSecurity(o.StateDir)
-		// Preserve failure before advancing to the next external-effect boundary.
 		if err != nil {
 			return nil, err
 		}
@@ -303,7 +301,6 @@ func (k *K3s) Deploy(ctx context.Context, spec model.Project, dc model.DeployCon
 	}
 	// Validate delegation constraints before any namespace, image or workload mutation.
 	if spec.Autoscaling != nil {
-		// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 		if _, err = config.ValidateProject(spec); err != nil {
 			return out, err
 		}
@@ -431,7 +428,6 @@ func (k *K3s) Status(ctx context.Context, name string) (map[string]any, error) {
 	// Native conditions and lastScaleTime remain observation, separate from approved manual intent.
 	if app.Autoscaling != nil {
 		hpa, err := k.get(ctx, "horizontalpodautoscaler", "autoscaler", k.namespace(name))
-		// Require a successful fixture operation or authoritative observation before continuing safety assertions.
 		if err != nil {
 			return nil, err
 		}

@@ -5,7 +5,6 @@ import "strings"
 // FleetPath extracts one explicitly selected enrolled host and its versioned API path.
 func FleetPath(path string) (string, string, bool) {
 	p := strings.Split(strings.TrimPrefix(path, "/"), "/")
-	// Apply this check before granting authority or advancing protocol state.
 	if len(p) < 5 || p[0] != "v1" || p[1] != "hosts" || p[3] != "proxy" || p[2] == "" {
 		return "", "", false
 	}
@@ -15,7 +14,6 @@ func FleetPath(path string) (string, string, bool) {
 // FleetRoute limits delegated host authority to workload operations, excluding trust administration.
 func FleetRoute(path string) bool {
 	p := strings.Split(strings.TrimPrefix(path, "/"), "/")
-	// Fail closed when the required identity, scope or format does not match.
 	if len(p) < 2 || p[0] != "v1" || strings.Contains(path, "..") {
 		return false
 	}

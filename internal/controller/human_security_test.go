@@ -32,7 +32,6 @@ type humanFixture struct {
 func newHumanFixture(t *testing.T) *humanFixture {
 	t.Helper()
 	c := newTestController(t, t.TempDir(), &recordingRuntime{}, time.Now)
-	// Keep this callback bounded to the current request and its captured state.
 	t.Cleanup(func() { closeController(t, c) })
 	return attachHumanFixture(t, c)
 }
@@ -41,7 +40,6 @@ func newHumanFixture(t *testing.T) *humanFixture {
 func attachHumanFixture(t *testing.T, c *Controller) *humanFixture {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	// Stop when fixture setup or the exercised operation fails.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,13 +49,11 @@ func attachHumanFixture(t *testing.T, c *Controller) *humanFixture {
 		Application string
 	}{ssh.KeyAlgoSKECDSA256, "nistp256", elliptic.Marshal(key.Curve, key.X, key.Y), "ssh:hostlier"})
 	public, err := ssh.ParsePublicKey(wire)
-	// Stop when fixture setup or the exercised operation fails.
 	if err != nil {
 		t.Fatal(err)
 	}
 	f := &humanFixture{c: c, key: key, public: public, token: testCredentials(c, "agent")["token"].(string)}
 	status, result := humanHTTP(t, c, true, "POST", "/v1/human/enroll", map[string]string{"name": "Owner", "publicKey": string(ssh.MarshalAuthorizedKey(public))}, "", "")
-	// Stop when fixture setup or the exercised operation fails.
 	if status != 200 {
 		t.Fatal(status, result)
 	}
@@ -99,7 +95,6 @@ func (f *humanFixture) session(t *testing.T, start map[string]any) humanCeremony
 	t.Helper()
 	id, _ := start["ceremony"].(string)
 	session, ok := f.c.human.Ceremonies[id]
-	// Select the fixture behavior required to exercise this boundary.
 	if !ok {
 		t.Fatal(start)
 	}
@@ -112,7 +107,6 @@ func (f *humanFixture) signature(t *testing.T, message string, flags byte) strin
 	f.counter++
 	envelope := securitykey.Envelope{Version: 1, PublicKey: f.public.Marshal(), Namespace: securitykey.Namespace, HashAlgorithm: "sha512"}
 	data, err := securitykey.SignedData(envelope, []byte(message))
-	// Stop when fixture setup or the exercised operation fails.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +117,6 @@ func (f *humanFixture) signature(t *testing.T, message string, flags byte) strin
 	authenticator = append(authenticator, digest[:]...)
 	signed := sha256.Sum256(authenticator)
 	r, s, err := ecdsa.Sign(rand.Reader, f.key, signed[:])
-	// Stop when fixture setup or the exercised operation fails.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +132,6 @@ func (f *humanFixture) signature(t *testing.T, message string, flags byte) strin
 func (f *humanFixture) propose(t *testing.T, method, path string, body any) map[string]any {
 	t.Helper()
 	status, result := humanHTTP(t, f.c, false, "POST", "/v1/approvals", map[string]any{"method": method, "path": path, "body": body}, f.token, "")
-	// Stop when fixture setup or the exercised operation fails.
 	if status != 200 {
 		t.Fatal(status, result)
 	}
@@ -150,7 +142,6 @@ func (f *humanFixture) propose(t *testing.T, method, path string, body any) map[
 func (f *humanFixture) beginDecision(t *testing.T, a map[string]any, decision string) map[string]any {
 	t.Helper()
 	status, result := humanHTTP(t, f.c, false, "POST", "/v1/human/decision/begin", map[string]any{"id": a["id"], "fingerprint": a["fingerprint"], "decision": decision, "keyFingerprint": ssh.FingerprintSHA256(f.public)}, "", "")
-	// Stop when fixture setup or the exercised operation fails.
 	if status != 200 {
 		t.Fatal(status, result)
 	}
@@ -173,7 +164,6 @@ func TestHumanHardwareApprovalAndReplay(t *testing.T) {
 		t.Fatal("review leaked a secret")
 	}
 	status, first := approveFixtureRequest(t, f, a)
-	// Stop when fixture setup or the exercised operation fails.
 	if status != 200 {
 		t.Fatal(status, first)
 	}
@@ -186,7 +176,6 @@ func TestHumanHardwareApprovalAndReplay(t *testing.T) {
 
 // TestHumanRequiresSignedTouchAndVerification rejects signatures missing either independent authenticator flag.
 func TestHumanRequiresSignedTouchAndVerification(t *testing.T) {
-	// Exercise every case independently, including denied inputs.
 	for _, flags := range []byte{0, 1, 4} {
 		// Isolate this case so credentials and mutable state cannot leak between scenarios.
 		t.Run(string(rune('0'+flags)), func(t *testing.T) {

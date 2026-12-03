@@ -71,15 +71,12 @@ func validateTunnelRequest(b tunnelRequest) error {
 // createTunnel persists reservations before admitting connector traffic; identical retries are safe.
 func (c *Controller) createTunnel(r *http.Request, actor string) (any, error) {
 	var b tunnelRequest
-	// Propagate the failed prerequisite before reporting success or serving traffic.
 	if err := decode(r, &b); err != nil {
 		return nil, err
 	}
-	// Propagate the failed prerequisite before reporting success or serving traffic.
 	if err := validateTunnelRequest(b); err != nil {
 		return nil, err
 	}
-	// Propagate the failed prerequisite before reporting success or serving traffic.
 	if _, err := config.NormalizeDomain(b.Name + "." + c.opts.TunnelDomain); err != nil {
 		return nil, err
 	}
@@ -98,7 +95,6 @@ func (c *Controller) createTunnel(r *http.Request, actor string) (any, error) {
 // installTunnel atomically commits a new lease before publishing its broker.
 func (c *Controller) installTunnel(ctx context.Context, b tunnelRequest, actor string) (any, error) {
 	broker, err := tunnel.NewBroker(b.Connections)
-	// Propagate the failed prerequisite before reporting success or serving traffic.
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +106,6 @@ func (c *Controller) installTunnel(ctx context.Context, b tunnelRequest, actor s
 	}
 	old, existed := c.state.Tunnels[b.Name]
 	c.state.Tunnels[b.Name] = lease
-	// Propagate the failed prerequisite before reporting success or serving traffic.
 	if err := c.store.Save(c.state); err != nil {
 		delete(c.state.Tunnels, b.Name)
 		// Restore the prior record if durable issuance fails.
@@ -130,7 +125,6 @@ func (c *Controller) revokeTunnel(lease TunnelLease) (any, error) {
 	old := lease
 	lease.Revoked = true
 	c.state.Tunnels[lease.Name] = lease
-	// Propagate the failed prerequisite before reporting success or serving traffic.
 	if err := c.store.Save(c.state); err != nil {
 		c.state.Tunnels[lease.Name] = old
 		return nil, err

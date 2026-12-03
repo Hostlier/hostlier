@@ -58,7 +58,6 @@ func (p Package) Handle(ctx context.Context, req workflow.Request) (workflow.Res
 	if p.Provider != "aiven" && p.Provider != "railway" {
 		return workflow.Response{}, errors.New("unsupported provider")
 	}
-	// Validate provider state before advancing the workflow.
 	if c.Mode != "new-instance" {
 		return p.existing(ctx, req, c)
 	}
@@ -76,7 +75,6 @@ func (p Package) existing(ctx context.Context, req workflow.Request, c config) (
 		return workflow.Response{}, errors.New("existing connection cannot include instance settings")
 	}
 	engine := c.Engine
-	// Validate provider state before advancing the workflow.
 	if engine == "valkey" {
 		engine = "redis"
 	}
@@ -87,7 +85,6 @@ func (p Package) existing(ctx context.Context, req workflow.Request, c config) (
 	copyConfig := map[string]any{}
 	// Copy public engine options without mutating the caller's configuration.
 	for k, v := range req.Step.Config {
-		// Validate provider state before advancing the workflow.
 		if k != "engine" {
 			copyConfig[k] = v
 		}

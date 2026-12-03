@@ -292,9 +292,7 @@ func (d *k3sDeployment) validateInputs() error {
 	if err := d.runtime.validateK3sSecurity(d.spec); err != nil {
 		return err
 	}
-	// Require the declared confinement contract before accepting this workload.
 	if hasContainerSecurity(d.spec) {
-		// Preserve failure before advancing to the next external-effect boundary.
 		if err := d.runtime.verifyK3sSecurity(d.ctx); err != nil {
 			return err
 		}

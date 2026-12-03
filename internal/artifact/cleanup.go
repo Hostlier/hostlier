@@ -60,7 +60,6 @@ func (s Store) Sweep(now time.Time, protected map[string]bool) (CleanupResult, e
 	}
 	// Only recognized regular staging files are eligible; volumes and unknown files are untouched.
 	for _, entry := range entries {
-		// Leave remaining cleanup work retryable if this operation fails.
 		if err = s.removeExpiredArchive(entry, now, keep, &result); err != nil {
 			return result, err
 		}
@@ -74,12 +73,10 @@ func (s Store) cleanupReceipts(entries []os.DirEntry) ([]retainedReceipt, error)
 	// Unknown filenames and symlinks are outside garbage collection's authority.
 	for _, entry := range entries {
 		id := strings.TrimSuffix(entry.Name(), ".json")
-		// Require the bounded cleanup precondition before changing owned state.
 		if !strings.HasSuffix(entry.Name(), ".json") || !digestRE.MatchString(id) {
 			continue
 		}
 		receipt, err := s.cleanupReceipt(entry, id)
-		// Leave remaining cleanup work retryable if this operation fails.
 		if err != nil {
 			return nil, err
 		}
@@ -91,13 +88,11 @@ func (s Store) cleanupReceipts(entries []os.DirEntry) ([]retainedReceipt, error)
 // cleanupReceipt validates one bounded receipt without following symlinks.
 func (s Store) cleanupReceipt(entry os.DirEntry, id string) (retainedReceipt, error) {
 	info, err := entry.Info()
-	// Leave remaining cleanup work retryable if this operation fails.
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
 		return retainedReceipt{}, fmt.Errorf("invalid artifact receipt metadata")
 	}
 	raw, err := os.ReadFile(filepath.Join(s.Root, entry.Name()))
 	var receipt Result
-	// Leave remaining cleanup work retryable if this operation fails.
 	if err != nil || json.Unmarshal(raw, &receipt) != nil || receipt.Image != "hostlier.local/artifacts@sha256:"+id || !digestRE.MatchString(receipt.ArchiveDigest) {
 		return retainedReceipt{}, fmt.Errorf("invalid artifact receipt identity")
 	}
@@ -118,7 +113,6 @@ func (s Store) retireReceipt(receipt retainedReceipt, result *CleanupResult) err
 func (s Store) removeExpiredArchive(entry os.DirEntry, now time.Time, keep map[string]bool, result *CleanupResult) error {
 	// Receipt temporary files are also bounded abandoned writes, never executable content.
 	known := stagedArchiveRE.MatchString(entry.Name()) || strings.HasSuffix(entry.Name(), ".json.tmp") && digestRE.MatchString(strings.TrimSuffix(entry.Name(), ".json.tmp"))
-	// Require the bounded cleanup precondition before changing owned state.
 	if !known || keep[entry.Name()] {
 		return nil
 	}
@@ -127,7 +121,6 @@ func (s Store) removeExpiredArchive(entry os.DirEntry, now time.Time, keep map[s
 	if err != nil {
 		return err
 	}
-	// Require the bounded cleanup precondition before changing owned state.
 	if !info.Mode().IsRegular() || now.Sub(info.ModTime()) < CleanupGrace {
 		return nil
 	}
@@ -141,7 +134,6 @@ func removeCleanupFile(path string, result *CleanupResult) error {
 	if os.IsNotExist(err) {
 		return nil
 	}
-	// Leave remaining cleanup work retryable if this operation fails.
 	if err != nil {
 		return err
 	}
@@ -149,7 +141,6 @@ func removeCleanupFile(path string, result *CleanupResult) error {
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("artifact cleanup requires a regular file")
 	}
-	// Leave remaining cleanup work retryable if this operation fails.
 	if err = os.Remove(path); err != nil {
 		return err
 	}
@@ -165,7 +156,6 @@ func (s Store) PendingImages() ([]string, error) {
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
-	// Leave remaining cleanup work retryable if this operation fails.
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +163,6 @@ func (s Store) PendingImages() ([]string, error) {
 	// Marker filenames alone determine the immutable image target.
 	for _, entry := range entries {
 		id := strings.TrimSuffix(entry.Name(), ".gc")
-		// Require the bounded cleanup precondition before changing owned state.
 		if strings.HasSuffix(entry.Name(), ".gc") && digestRE.MatchString(id) && entry.Type().IsRegular() {
 			images = append(images, "hostlier.local/artifacts@sha256:"+id)
 		}
@@ -189,7 +178,6 @@ func (s Store) ForgetImage(image string) error {
 		return fmt.Errorf("invalid cleanup image")
 	}
 	err := os.Remove(filepath.Join(s.Root, id+".gc"))
-	// Leave remaining cleanup work retryable if this operation fails.
 	if os.IsNotExist(err) {
 		return nil
 	}

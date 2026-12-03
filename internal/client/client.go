@@ -22,7 +22,6 @@ func ControllerURL(value string) (string, error) { return model.ControllerURL(va
 // every request travels as a Controller.Command or a watch RPC.
 func New(options Options) (*Client, error) {
 	token, deviceKey, err := decodeDeviceCredential(options.Token)
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil {
 		return nil, err
 	}

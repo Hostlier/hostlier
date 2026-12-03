@@ -59,10 +59,8 @@ func (s *session) authorize() error {
 	if err := s.addAuthorizeApps(body); err != nil {
 		return err
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	s.addPairingSecrets(body)
 	var result any
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err := s.request("POST", "/v1/authorizations", body, &result); err != nil {
 		return err
 	}
@@ -119,14 +117,11 @@ func optionalCount(value string, fallback int, message string) (int, error) {
 
 // authorizations inspects or explicitly revokes retained delegation windows.
 func (s *session) authorizations() error {
-	// Apply this check before granting authority or advancing protocol state.
 	if s.sub == "" || s.sub == "list" {
 		return s.getPrint("/v1/authorizations")
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if s.sub == "revoke" && s.target != "" {
 		var result any
-		// Propagate failure rather than continuing with incomplete or unverified state.
 		if err := s.request("POST", "/v1/authorizations/"+url.PathEscape(s.target)+"/revoke", map[string]any{}, &result); err != nil {
 			return err
 		}

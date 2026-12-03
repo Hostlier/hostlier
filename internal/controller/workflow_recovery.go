@@ -412,7 +412,6 @@ func (c *Controller) workflowOperation(plan WorkflowPlan) *Operation {
 func ownsWorkflowPlan(plans []WorkflowPlan, id string) bool {
 	// Inspect only declared product graph entries.
 	for _, plan := range plans {
-		// Reject a missing or out-of-policy declaration before runtime mutation.
 		if plan.ID == id {
 			return true
 		}

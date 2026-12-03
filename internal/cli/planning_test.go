@@ -104,10 +104,8 @@ func TestWorkflowPlanningReconnectRequiresExactApproval(t *testing.T) {
 	defer cancel()
 	var stdout, stderr bytes.Buffer
 	approvals := 0
-	// Exercise each controlled fixture path without real provider mutations.
 	s := &session{ctx: ctx, remote: remote, out: &stdout, errOut: &stderr, interactive: true, flags: map[string]string{}, options: Options{PollInterval: time.Millisecond, Prompt: func(string, bool) (string, error) {
 		approvals++
-		// Verify the expected preparation and approval boundary.
 		if !fixture.completed.Load() {
 			t.Error("approval preceded completed review")
 		}
@@ -115,15 +113,12 @@ func TestWorkflowPlanningReconnectRequiresExactApproval(t *testing.T) {
 	}}}
 	flow := planFlow{path: "/v1/plans", body: map[string]any{"spec": model.Project{Workflow: &workflow.Spec{}}}, prompt: "Approve?"}
 	receipt, err := s.reviewPlanAttempt(flow)
-	// Verify the expected preparation and approval boundary.
 	if err != nil || receipt.OperationID != "deployment" {
 		t.Fatal(receipt, err)
 	}
-	// Verify the expected preparation and approval boundary.
 	if fixture.posts.Load() != 2 || fixture.subscriptions.Load() != 2 || fixture.applies.Load() != 1 || approvals != 1 || fixture.invalid.Load() {
 		t.Fatal("reconnect changed planning or approval identity")
 	}
-	// Verify the expected preparation and approval boundary.
 	if !strings.Contains(stderr.String(), "no deployment approved") {
 		t.Fatal("preparation progress missing")
 	}
@@ -131,11 +126,9 @@ func TestWorkflowPlanningReconnectRequiresExactApproval(t *testing.T) {
 
 // TestNonworkflowPlansRemainSynchronous preserves compatibility with existing controller endpoints.
 func TestNonworkflowPlansRemainSynchronous(t *testing.T) {
-	// Verify the expected preparation and approval boundary.
 	if asynchronousPlan(planFlow{path: "/v1/plans", body: map[string]any{"spec": model.Project{}}}) {
 		t.Fatal("legacy plan became asynchronous")
 	}
-	// Verify the expected preparation and approval boundary.
 	if asynchronousPlan(planFlow{path: "/v1/resource-plans", body: map[string]any{"spec": model.Project{Workflow: &workflow.Spec{}}}}) {
 		t.Fatal("resource route changed")
 	}

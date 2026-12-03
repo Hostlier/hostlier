@@ -164,7 +164,6 @@ func normalize(spec model.ResourceSpec) (model.ResourceSpec, error) {
 	if !supportedDatabaseImage(spec) {
 		return spec, model.Err("RESOURCE_VERSION", "Only the pinned built-in engine version is supported; major upgrades require a separate workflow")
 	}
-	// Advance only after the required recovery invariant holds.
 	if spec.Image == "" {
 		spec.Image = Images[spec.Type]
 	}
@@ -238,12 +237,10 @@ func (m *Manager) save(state map[string]record) error {
 		return err
 	}
 	data, err := json.Marshal(state)
-	// Propagate the preceding persistence failure before advancing the atomic save.
 	if err != nil {
 		return err
 	}
 	file, err := os.CreateTemp(m.options.StateDir, ".resources-*")
-	// Propagate the preceding persistence failure before advancing the atomic save.
 	if err != nil {
 		return err
 	}
@@ -255,7 +252,6 @@ func (m *Manager) save(state map[string]record) error {
 		err = file.Sync()
 	}
 	closeErr := file.Close()
-	// Propagate the preceding persistence failure before advancing the atomic save.
 	if err != nil {
 		return err
 	}
@@ -273,7 +269,6 @@ func (m *Manager) save(state map[string]record) error {
 // find looks up an existing resource by its logical name.
 func (m *Manager) find(name string) (record, error) {
 	state, err := m.read()
-	// Require valid persisted resource state before looking up or changing records.
 	if err != nil {
 		return record{}, err
 	}
@@ -289,7 +284,6 @@ func (m *Manager) find(name string) (record, error) {
 func (m *Manager) inspect(ctx context.Context, name string) (container, error) {
 	var value container
 	_, err := m.api(ctx, "GET", "/containers/"+url.PathEscape(m.container(name))+"/json", nil, &value)
-	// Require the owned Docker API request to complete before using its result.
 	if err != nil {
 		return value, err
 	}
@@ -341,7 +335,6 @@ func (m *Manager) Plan(ctx context.Context, input model.ResourceSpec) (model.Res
 		return model.ResourcePlan{}, err
 	}
 	state, err := m.read()
-	// Require valid persisted resource state before looking up or changing records.
 	if err != nil {
 		return model.ResourcePlan{}, err
 	}
@@ -426,7 +419,6 @@ func demultiplex(data []byte) ([]byte, []byte, error) {
 // execute runs an authenticated engine command and decodes its Docker output.
 func (m *Manager) execute(ctx context.Context, name string, command, env []string) ([]byte, error) {
 	current, err := m.inspect(ctx, name)
-	// Require a verified owned container before changing or reporting its state.
 	if err != nil {
 		return nil, err
 	}
@@ -434,18 +426,15 @@ func (m *Manager) execute(ctx context.Context, name string, command, env []strin
 		ID string `json:"Id"`
 	}
 	_, err = m.api(ctx, "POST", "/containers/"+current.ID+"/exec", map[string]any{"AttachStdout": true, "AttachStderr": true, "Tty": false, "Cmd": command, "Env": env}, &created)
-	// Require the owned Docker API request to complete before using its result.
 	if err != nil {
 		return nil, err
 	}
 	data, err := m.api(ctx, "POST", "/exec/"+created.ID+"/start", map[string]any{"Detach": false, "Tty": false}, nil)
-	// Require the owned Docker API request to complete before using its result.
 	if err != nil {
 		return nil, err
 	}
 	var status struct{ ExitCode int }
 	_, err = m.api(ctx, "GET", "/exec/"+created.ID+"/json", nil, &status)
-	// Require the owned Docker API request to complete before using its result.
 	if err != nil {
 		return nil, err
 	}

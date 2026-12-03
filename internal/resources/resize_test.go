@@ -9,7 +9,6 @@ import (
 // TestResizePlanPreservesIdentity rejects allocation requests that alter durable storage.
 func TestResizePlanPreservesIdentity(t *testing.T) {
 	manager, err := New(Options{StateDir: t.TempDir()})
-	// Require the selected resource backend to initialize successfully.
 	if err != nil {
 		t.Fatal(err)
 	}

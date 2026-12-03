@@ -39,7 +39,6 @@ func (s *session) runController() error {
 	var e error
 
 	stateDir := defaultValue(s.flags["state-dir"], "/var/lib/hostlier")
-	// Preserve failure before advancing to the next external-effect boundary.
 	if err := migration.CheckStartup(stateDir); err != nil {
 		return err
 	}
@@ -67,12 +66,10 @@ func (s *session) runController() error {
 		return managerError
 	}
 	emailEnrollment, e := s.controllerEmail(hostname)
-	// Advance only after the required recovery invariant holds.
 	if e != nil {
 		return e
 	}
 	destinations, e := s.loadRecoveryDestinations()
-	// Advance only after the required recovery invariant holds.
 	if e != nil {
 		return e
 	}
@@ -108,7 +105,6 @@ func (s *session) serveController(server *controller.Controller, listeners contr
 		server.Close(context.Background())
 		return e
 	}
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if e := s.printAgentIdentity(server); e != nil {
 		server.Close(context.Background())
 		return e
@@ -186,10 +182,8 @@ func (s *session) selectedProxy(installed string) (string, error) {
 
 // printAgentIdentity publishes only the host certificate pin needed for trusted enrollment.
 func (s *session) printAgentIdentity(server *controller.Controller) error {
-	// Apply this check before granting authority or advancing protocol state.
 	if s.command == "agent" {
 		pin, err := server.FleetFingerprint()
-		// Propagate failure rather than continuing with incomplete or unverified state.
 		if err != nil {
 			return err
 		}
@@ -201,7 +195,6 @@ func (s *session) printAgentIdentity(server *controller.Controller) error {
 // loadRecoveryDestinations keeps independently recoverable encryption keys in owner-only operator files.
 func (s *session) loadRecoveryDestinations() (map[string]*recovery.Destination, error) {
 	path := defaultValue(s.flags["data-config"], os.Getenv("HOSTLIER_DATA_CONFIG"))
-	// Advance only after the required recovery invariant holds.
 	if path == "" {
 		return nil, nil
 	}
@@ -211,7 +204,6 @@ func (s *session) loadRecoveryDestinations() (map[string]*recovery.Destination, 
 // controllerEmail loads optional enrollment transport without weakening recovery startup validation.
 func (s *session) controllerEmail(hostname string) (*emailauth.Service, error) {
 	path := defaultValue(s.flags["auth-config"], os.Getenv("HOSTLIER_AUTH_CONFIG"))
-	// Advance only after the required recovery invariant holds.
 	if path == "" {
 		return nil, nil
 	}

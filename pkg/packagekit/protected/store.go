@@ -45,21 +45,17 @@ func Open(root string) (*Store, error) {
 	if !filepath.IsAbs(root) {
 		return nil, errors.New("state root must be absolute")
 	}
-	// Stop on storage failure without returning partial private content.
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return nil, err
 	}
-	// Stop on storage failure without returning partial private content.
 	if err := safeDirectory(root); err != nil {
 		return nil, err
 	}
 	key, err := loadKey(filepath.Join(root, "artifact.key"))
-	// Stop on storage failure without returning partial private content.
 	if err != nil {
 		return nil, err
 	}
 	block, err := aes.NewCipher(key)
-	// Stop on storage failure without returning partial private content.
 	if err != nil {
 		return nil, err
 	}
@@ -74,19 +70,16 @@ func (s *Store) Save(b Binding, data []byte, ttl time.Duration) (Handle, error) 
 		return Handle{}, errors.New("invalid artifact")
 	}
 	id := make([]byte, 24)
-	// Stop on storage failure without returning partial private content.
 	if _, err := rand.Read(id); err != nil {
 		return Handle{}, err
 	}
 	sum := sha256.Sum256(data)
 	h := Handle{ID: hex.EncodeToString(id), SHA256: hex.EncodeToString(sum[:]), Expires: time.Now().UTC().Add(ttl)}
 	plain, err := json.Marshal(record{Binding: b, Handle: h, Data: data})
-	// Stop on storage failure without returning partial private content.
 	if err != nil {
 		return Handle{}, err
 	}
 	nonce := make([]byte, s.aead.NonceSize())
-	// Stop on storage failure without returning partial private content.
 	if _, err = rand.Read(nonce); err != nil {
 		return Handle{}, err
 	}
@@ -106,13 +99,11 @@ func (s *Store) Load(h Handle, b Binding) ([]byte, error) {
 		return nil, errors.New("invalid artifact handle")
 	}
 	sealed, err := s.readArtifact(h)
-	// Stop on storage failure without returning partial private content.
 	if err != nil {
 		return nil, err
 	}
 	n := s.aead.NonceSize()
 	plain, err := s.aead.Open(nil, sealed[:n], sealed[n:], []byte(h.ID))
-	// Stop on storage failure without returning partial private content.
 	if err != nil {
 		return nil, errors.New("invalid artifact")
 	}
@@ -133,7 +124,6 @@ func (s *Store) Load(h Handle, b Binding) ([]byte, error) {
 func (s *Store) Workspace(owner, operation string) (string, func(), error) {
 	sum := sha256.Sum256([]byte(owner + "\x00" + operation))
 	path, err := os.MkdirTemp(s.root, "work-"+hex.EncodeToString(sum[:8])+"-")
-	// Stop on storage failure without returning partial private content.
 	return path, func() { os.RemoveAll(path) }, err
 }
 
@@ -142,7 +132,6 @@ func (s *Store) Lock(owner string) (func(), error) {
 	sum := sha256.Sum256([]byte(owner))
 	path := filepath.Join(s.root, "lock-"+hex.EncodeToString(sum[:]))
 	err := os.Mkdir(path, 0700)
-	// Stop on storage failure without returning partial private content.
 	if err != nil {
 		return nil, errors.New("owner is locked; investigate abandoned operations")
 	}
@@ -153,12 +142,10 @@ func (s *Store) Lock(owner string) (func(), error) {
 // safeDirectory refuses redirected and publicly accessible storage roots.
 func safeDirectory(path string) error {
 	resolved, err := filepath.EvalSymlinks(path)
-	// Stop on storage failure without returning partial private content.
 	if err != nil {
 		return err
 	}
 	absolute, err := filepath.Abs(path)
-	// Stop on storage failure without returning partial private content.
 	if err != nil || resolved != absolute {
 		return errors.New("redirected state directory")
 	}
@@ -173,7 +160,6 @@ func safeDirectory(path string) error {
 // exclusiveWrite prevents existing private artifacts from being overwritten.
 func exclusiveWrite(path string, data []byte) error {
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	// Stop on storage failure without returning partial private content.
 	if err != nil {
 		return err
 	}
@@ -194,7 +180,6 @@ func loadKey(keyPath string) ([]byte, error) {
 	// Create encryption material only for a previously uninitialized store.
 	if os.IsNotExist(err) {
 		key = make([]byte, 32)
-		// Stop on storage failure without returning partial private content.
 		if _, err = rand.Read(key); err != nil {
 			return nil, err
 		}
@@ -204,7 +189,6 @@ func loadKey(keyPath string) ([]byte, error) {
 			key, err = os.ReadFile(keyPath)
 		}
 	}
-	// Stop on storage failure without returning partial private content.
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +209,6 @@ func (s *Store) readArtifact(h Handle) ([]byte, error) {
 		return nil, errors.New("unsafe artifact")
 	}
 	sealed, err := os.ReadFile(path)
-	// Stop on storage failure without returning partial private content.
 	if err != nil || len(sealed) < s.aead.NonceSize() {
 		return nil, errors.New("invalid artifact")
 	}

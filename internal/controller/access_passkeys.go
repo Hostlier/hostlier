@@ -14,7 +14,6 @@ import (
 func (c *Controller) passkeyVerifier() (*webauthn.WebAuthn, error) {
 	origin := c.publicOrigin()
 	u, err := url.Parse(origin)
-	// Stop when validation or proof verification fails.
 	if err != nil {
 		return nil, err
 	}
@@ -30,7 +29,6 @@ func (c *Controller) passkeyBootstrap(r *http.Request, actor string) (any, error
 	var b struct {
 		Name string `json:"name"`
 	}
-	// Reject malformed or unknown request fields before changing state.
 	if err := decode(r, &b); err != nil {
 		return nil, err
 	}
@@ -53,7 +51,6 @@ func (c *Controller) ownerEnrollmentLink(name string) (string, int64, error) {
 	if len(c.access.Bootstraps) >= 10 {
 		return "", 0, model.Err("RATE_LIMITED", "Too many active enrollment links")
 	}
-	// Proceed only for this explicitly validated protocol state.
 	if c.state.Human == nil {
 		c.state.Human = &HumanIdentity{ID: random(), Name: name}
 	}
@@ -73,7 +70,6 @@ func (c *Controller) beginPasskeyRegistration(r *http.Request) (any, error) {
 	var b struct {
 		Token string `json:"token"`
 	}
-	// Reject malformed or unknown request fields before changing state.
 	if err := decode(r, &b); err != nil {
 		return nil, err
 	}
@@ -88,7 +84,6 @@ func (c *Controller) beginPasskeyRegistration(r *http.Request) (any, error) {
 		return nil, model.Err("KEY_LIMIT", "At most ten passkeys may be retained")
 	}
 	w, err := c.passkeyVerifier()
-	// Stop when validation or proof verification fails.
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +93,6 @@ func (c *Controller) beginPasskeyRegistration(r *http.Request) (any, error) {
 		excluded = append(excluded, key.Descriptor())
 	}
 	options, session, err := w.BeginRegistration(c.state.Human, webauthn.WithExclusions(excluded))
-	// Stop when validation or proof verification fails.
 	if err != nil {
 		return nil, model.Err("PASSKEY_FAILED", "Could not begin passkey enrollment")
 	}
@@ -108,7 +102,6 @@ func (c *Controller) beginPasskeyRegistration(r *http.Request) (any, error) {
 // finishPasskeyRegistration verifies origin, RP ID, challenge, user presence and user verification before enrollment.
 func (c *Controller) finishPasskeyRegistration(r *http.Request) (any, error) {
 	v, err := c.takeBrowserCeremony(r, "register")
-	// Stop when validation or proof verification fails.
 	if err != nil {
 		return nil, err
 	}
@@ -122,17 +115,14 @@ func (c *Controller) finishPasskeyRegistration(r *http.Request) (any, error) {
 		return nil, model.Err("KEY_LIMIT", "Owner unavailable or passkey limit reached")
 	}
 	w, err := c.passkeyVerifier()
-	// Stop when validation or proof verification fails.
 	if err != nil {
 		return nil, err
 	}
 	key, err := w.FinishRegistration(c.state.Human, v.Session, r)
-	// Stop when validation or proof verification fails.
 	if err != nil {
 		return nil, model.Err("PASSKEY_FAILED", "Passkey registration could not be verified")
 	}
 	id := "passkey:" + base64.RawURLEncoding.EncodeToString(key.ID)
-	// Proceed only for this explicitly validated protocol state.
 	if c.state.Human.Passkeys == nil {
 		c.state.Human.Passkeys = map[string]Passkey{}
 	}
@@ -154,12 +144,10 @@ func (c *Controller) beginPasskeyProof(v browserCeremony) (any, error) {
 		return nil, model.Err("HUMAN_NOT_ENROLLED", "Enroll a browser passkey first")
 	}
 	w, err := c.passkeyVerifier()
-	// Stop when validation or proof verification fails.
 	if err != nil {
 		return nil, err
 	}
 	options, session, err := w.BeginLogin(c.state.Human, webauthn.WithUserVerification(protocol.VerificationRequired))
-	// Stop when validation or proof verification fails.
 	if err != nil {
 		return nil, model.Err("PASSKEY_FAILED", "Could not begin passkey approval")
 	}
@@ -174,12 +162,10 @@ func (c *Controller) finishPasskeyProof(r *http.Request, v browserCeremony) (str
 		return "", model.Err("HUMAN_NOT_ENROLLED", "Owner unavailable")
 	}
 	w, err := c.passkeyVerifier()
-	// Stop when validation or proof verification fails.
 	if err != nil {
 		return "", err
 	}
 	key, err := w.FinishLogin(c.state.Human, v.Session, r)
-	// Stop when validation or proof verification fails.
 	if err != nil || key.Authenticator.CloneWarning {
 		return "", model.Err("PASSKEY_FAILED", "Passkey assertion could not be verified")
 	}

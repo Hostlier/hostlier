@@ -13,13 +13,11 @@ func (c *Controller) serveCollectorRegistry(w http.ResponseWriter, r *http.Reque
 		return false
 	}
 	w.Header().Set("Docker-Distribution-Api-Version", "registry/2.0")
-	// Stop before publishing authority or readiness when the prerequisite fails.
 	if r.Method != "GET" && r.Method != "HEAD" {
 		http.Error(w, "Read-only collector registry", http.StatusMethodNotAllowed)
 		return true
 	}
 	auth := r.Clone(r.Context())
-	// Handle this lifecycle state before continuing bounded reconciliation.
 	if username, password, ok := r.BasicAuth(); ok && username == "collector" {
 		auth.Header = r.Header.Clone()
 		auth.Header.Set("Authorization", "Bearer "+password)
@@ -32,7 +30,6 @@ func (c *Controller) serveCollectorRegistry(w http.ResponseWriter, r *http.Reque
 	}
 	c.managed.mu.RLock()
 	defer c.managed.mu.RUnlock()
-	// Stop before publishing authority or readiness when the prerequisite fails.
 	if c.managed.image == nil {
 		http.Error(w, "Collector image unavailable", http.StatusServiceUnavailable)
 		return true

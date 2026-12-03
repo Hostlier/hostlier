@@ -63,11 +63,9 @@ func collectConfigurationFile(files map[string][]byte, root, path string) error 
 	if err != nil {
 		return err
 	}
-	// Validate the precondition before accepting protected state.
 	if resolved != root && !strings.HasPrefix(resolved, root+string(os.PathSeparator)) {
 		return errors.New("configuration link escapes protected root")
 	}
-	// Propagate failures before publishing recovery state.
 	if err = regularOrMissing(resolved); err != nil {
 		return err
 	}
@@ -76,7 +74,6 @@ func collectConfigurationFile(files map[string][]byte, root, path string) error 
 	if err != nil {
 		return err
 	}
-	// Validate the precondition before accepting protected state.
 	if info.Size() > 16<<20 {
 		return errors.New("configuration file exceeds recovery limit")
 	}
@@ -159,15 +156,12 @@ func restoreConfigurationLink(root, name, target string) error {
 	}
 	// The resolved target must also be a present regular archive member.
 	info, err := os.Lstat(resolved)
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		return err
 	}
-	// Validate the precondition before accepting protected state.
 	if !info.Mode().IsRegular() {
 		return errors.New("configuration link target is not regular")
 	}
-	// Propagate failures before publishing recovery state.
 	if err = os.Remove(path); err != nil {
 		return err
 	}

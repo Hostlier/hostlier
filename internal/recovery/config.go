@@ -53,12 +53,10 @@ func Load(path string) (map[string]*Destination, error) {
 	destinations := map[string]*Destination{}
 	// Each alias binds an explicit operator-controlled storage boundary.
 	for _, entry := range config.Destinations {
-		// Advance only after the required recovery invariant holds.
 		if destinations[entry.ID] != nil {
 			return nil, errors.New("duplicate recovery destination")
 		}
 		destination, err := loadDestination(entry, filepath.Dir(path))
-		// Propagate failure before performing the next recovery side effect.
 		if err != nil {
 			return nil, err
 		}
@@ -70,7 +68,6 @@ func Load(path string) (map[string]*Destination, error) {
 // validDestination requires a canonical HTTPS origin and a bounded, unambiguous storage namespace.
 func validDestination(entry destinationConfig) bool {
 	endpoint, err := url.Parse(entry.Endpoint)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return false
 	}
@@ -81,27 +78,22 @@ func validDestination(entry destinationConfig) bool {
 
 // loadDestination resolves credentials relative to the protected configuration without serializing secrets.
 func loadDestination(entry destinationConfig, dir string) (*Destination, error) {
-	// Advance only after the required recovery invariant holds.
 	if !validDestination(entry) {
 		return nil, errors.New("recovery destination requires a unique alias, HTTPS origin, region, bucket and prefix")
 	}
 	access, err := credentialFile(dir, entry.AccessKeyFile)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return nil, err
 	}
 	secret, err := credentialFile(dir, entry.SecretKeyFile)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return nil, err
 	}
 	encoded, err := credentialFile(dir, entry.EncryptionKeyFile)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return nil, err
 	}
 	key, err := hex.DecodeString(encoded)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil || len(key) != 32 {
 		return nil, errors.New("recovery encryption key requires 64 hexadecimal characters")
 	}
@@ -110,17 +102,14 @@ func loadDestination(entry destinationConfig, dir string) (*Destination, error) 
 
 // credentialFile rejects absent or multiline credentials and supports relocatable operator configuration.
 func credentialFile(dir, path string) (string, error) {
-	// Advance only after the required recovery invariant holds.
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(dir, path)
 	}
 	data, err := PrivateFile(path)
-	// Propagate failure before performing the next recovery side effect.
 	if err != nil {
 		return "", err
 	}
 	value := strings.TrimSpace(string(data))
-	// Advance only after the required recovery invariant holds.
 	if value == "" || strings.ContainsAny(value, "\r\n") {
 		return "", errors.New("invalid recovery credential file")
 	}

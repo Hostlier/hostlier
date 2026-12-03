@@ -25,7 +25,6 @@ func (c *Controller) prepareAgentListener(o *ListenOptions) error {
 		return nil
 	}
 	identity, err := c.fleetIdentity()
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil {
 		return err
 	}
@@ -35,34 +34,28 @@ func (c *Controller) prepareAgentListener(o *ListenOptions) error {
 
 // remoteListenerHandler makes privileged delegation reachable only on a pinned host-agent listener.
 func (c *Controller) remoteListenerHandler(o ListenOptions) http.Handler {
-	// Apply this check before granting authority or advancing protocol state.
 	if o.ControllerFingerprint == "" {
 		return c.Handler()
 	}
-	// Keep this callback bounded to the current request and its captured state.
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { c.serveHostAgent(w, r, o.ControllerFingerprint) })
 }
 
 // serveHostAgent rejects bearer-only access and removes trust-administration routes from delegation.
 func (c *Controller) serveHostAgent(w http.ResponseWriter, r *http.Request, pin string) {
-	// Apply this check before granting authority or advancing protocol state.
 	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 || (!model.FleetRoute(r.URL.Path) && !agentWatch(r.URL.Path)) {
 		http.Error(w, "Host delegation denied", http.StatusForbidden)
 		return
 	}
 	digest := sha256.Sum256(r.TLS.PeerCertificates[0].Raw)
 	actor := r.Header.Get("X-Hostlier-Actor")
-	// Apply this check before granting authority or advancing protocol state.
 	if hex.EncodeToString(digest[:]) != pin || !fleet.ValidPin(actor) {
 		http.Error(w, "Host delegation denied", http.StatusForbidden)
 		return
 	}
 	authority := hostAuthority{Actor: "controller:" + actor}
 	authority.Peer, _ = r.Context().Value(masterPeerKey{}).(*masterPeer)
-	// Apply this check before granting authority or advancing protocol state.
 	if !agentWatch(r.URL.Path) && (model.RequiresHumanApproval(r.Method, r.URL.Path) || r.Header.Get("X-Hostlier-Generation") != "") {
 		generation, err := strconv.ParseInt(r.Header.Get("X-Hostlier-Generation"), 10, 64)
-		// Propagate failure rather than continuing with incomplete or unverified state.
 		if err != nil || generation < 0 {
 			http.Error(w, "Host generation required", http.StatusForbidden)
 			return

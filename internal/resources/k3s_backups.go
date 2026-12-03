@@ -23,7 +23,6 @@ func (m *K3sManager) maintenance(ctx context.Context, item record, c model.Resou
 		return nil, e
 	}
 	wasRunning := observed.Status == "running"
-	// Require the explicitly scoped kubectl operation to complete successfully.
 	if _, e = m.run(ctx, []string{"scale", "deployment/engine", "-n", item.Network, "--replicas=0"}, nil); e != nil {
 		return nil, e
 	}
@@ -44,7 +43,6 @@ func (m *K3sManager) maintenance(ctx context.Context, item record, c model.Resou
 			}
 		}
 	}()
-	// Require the explicitly scoped kubectl operation to complete successfully.
 	if _, e = m.run(ctx, []string{"wait", "--for=delete", "pods", "-n", item.Network, "-l", "io.hostlier.resource=" + item.Name, "--timeout=120s"}, nil); e != nil {
 		return nil, e
 	}
@@ -66,7 +64,6 @@ func (m *K3sManager) maintenance(ctx context.Context, item record, c model.Resou
 		defer cancel()
 		_ = m.remove(cleanup, "pod", helper, item.Network, item.Name)
 	}()
-	// Require the explicitly scoped kubectl operation to complete successfully.
 	if _, e = m.run(ctx, []string{"wait", "--for=condition=Ready", "pod/" + helper, "-n", item.Network, "--timeout=120s"}, nil); e != nil {
 		return nil, e
 	}
@@ -83,12 +80,10 @@ func (m *K3sManager) Backup(ctx context.Context, name string, operation model.Re
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	item, e := m.find(name)
-	// Require an existing resource record before operating on engine state.
 	if e != nil {
 		return nil, e
 	}
 	c := operation.Credentials
-	// Validate engine credentials before issuing authenticated commands.
 	if e = validateCredentials(item.Type, c); e != nil {
 		return nil, e
 	}
@@ -159,25 +154,19 @@ func (m *K3sManager) Restore(ctx context.Context, name string, data []byte, oper
 		return model.Err("BACKUP_LIMIT", "Backup must be nonempty and at most64 MiB")
 	}
 	item, e := m.find(name)
-	// Require an existing resource record before operating on engine state.
 	if e != nil {
 		return e
 	}
 	c := operation.Credentials
-	// Validate engine credentials before issuing authenticated commands.
 	if e = validateCredentials(item.Type, c); e != nil {
 		return e
 	}
-	// Select the native behavior for the requested engine or lifecycle operation.
 	switch item.Type {
-	// Use PostgreSQL native commands and its authenticated database configuration.
 	case "postgres":
 		input := append([]byte(c.Password+"\n"), data...)
 		_, err = m.engineExec(ctx, item, `IFS= read -r PGPASSWORD; export PGPASSWORD; exec pg_restore -h 127.0.0.1 -U hostlier -d app --clean --if-exists --no-owner --no-acl --exit-on-error`, input)
-	// Use Neo4j native commands and its authenticated database configuration.
 	case "neo4j":
 		err = m.restoreNeo4j(ctx, item, data, c)
-	// Use Redis native commands and its authenticated persistence configuration.
 	case "redis":
 		err = m.restoreRedis(ctx, item, data, c)
 	// Reject unsupported values rather than guessing an engine behavior.
@@ -193,19 +182,15 @@ func (m *K3sManager) Restore(ctx context.Context, name string, data []byte, oper
 
 // backupEngine selects the engine-native Kubernetes export.
 func (m *K3sManager) backupEngine(ctx context.Context, item record, c model.ResourceCredentials) (data []byte, err error) {
-	// Select the native behavior for the requested engine or lifecycle operation.
 	switch item.Type {
-	// Use PostgreSQL native commands and its authenticated database configuration.
 	case "postgres":
 		data, err = m.engineExec(ctx, item, `IFS= read -r PGPASSWORD; export PGPASSWORD; exec pg_dump -h 127.0.0.1 -U hostlier -d app --format=custom --no-owner --no-acl`, []byte(c.Password+"\n"))
-	// Use Redis native commands and its authenticated persistence configuration.
 	case "redis":
 		_, err = m.engineExec(ctx, item, `IFS= read -r REDISCLI_AUTH; export REDISCLI_AUTH; exec redis-cli --user hostlier --rdb /tmp/hostlier-backup.rdb`, []byte(c.Password+"\n"))
 		// Read snapshot bytes only after Redis finishes generating its native RDB dump.
 		if err == nil {
 			data, err = m.engineExec(ctx, item, `cat /tmp/hostlier-backup.rdb`, nil)
 		}
-	// Use Neo4j native commands and its authenticated database configuration.
 	case "neo4j":
 		// Dump the selected Neo4j database and read its native dump from the helper pod.
 		data, err = m.maintenance(ctx, item, c, func(helper string) ([]byte, error) {

@@ -121,7 +121,6 @@ func (m *K3sManager) get(ctx context.Context, kind, name, namespace string) (map
 		args = append(args, "-n", namespace)
 	}
 	raw, e := m.run(ctx, args, nil)
-	// Require the explicitly scoped kubectl operation to complete successfully.
 	if e != nil {
 		return nil, e
 	}
@@ -215,7 +214,6 @@ func (m *K3sManager) save(state map[string]record) error {
 	}
 	raw, _ := json.Marshal(state)
 	f, e := os.CreateTemp(m.options.StateDir, ".resources-k3s-*")
-	// Propagate the preceding persistence failure before advancing the atomic save.
 	if e != nil {
 		return e
 	}
@@ -229,7 +227,6 @@ func (m *K3sManager) save(state map[string]record) error {
 		e = f.Sync()
 	}
 	f.Close()
-	// Propagate the preceding persistence failure before advancing the atomic save.
 	if e != nil {
 		return e
 	}
@@ -238,7 +235,6 @@ func (m *K3sManager) save(state map[string]record) error {
 		return e
 	}
 	directory, e := os.Open(m.options.StateDir)
-	// Propagate the preceding persistence failure before advancing the atomic save.
 	if e != nil {
 		return e
 	}
@@ -249,7 +245,6 @@ func (m *K3sManager) save(state map[string]record) error {
 // find looks up an existing resource by its logical name.
 func (m *K3sManager) find(name string) (record, error) {
 	state, e := m.read()
-	// Require valid persisted resource state before looking up or changing records.
 	if e != nil {
 		return record{}, e
 	}
@@ -269,7 +264,6 @@ func (m *K3sManager) Plan(ctx context.Context, input model.ResourceSpec) (model.
 		return model.ResourcePlan{}, e
 	}
 	state, e := m.read()
-	// Require valid persisted resource state before looking up or changing records.
 	if e != nil {
 		return model.ResourcePlan{}, e
 	}
@@ -299,19 +293,15 @@ func (m *K3sManager) manifests(spec model.ResourceSpec, c model.ResourceCredenti
 	data := map[string]string{}
 	envNames := []string{}
 	container := map[string]any{"name": "engine", "image": spec.Image}
-	// Select the native behavior for the requested engine or lifecycle operation.
 	switch spec.Type {
-	// Use PostgreSQL native commands and its authenticated database configuration.
 	case "postgres":
 		data = map[string]string{"POSTGRES_USER": c.Username, "POSTGRES_PASSWORD": c.Password, "POSTGRES_DB": c.Database, "POSTGRES_INITDB_ARGS": "--auth-host=scram-sha-256 --auth-local=scram-sha-256"}
 		envNames = []string{"POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "POSTGRES_INITDB_ARGS"}
-	// Use Redis native commands and its authenticated persistence configuration.
 	case "redis":
 		port = 6379
 		mount = "/data"
 		data["redis.conf"] = "bind 0.0.0.0\nprotected-mode yes\nport 6379\ndir /data\nappendonly yes\nappendfsync everysec\nuser default off\nuser " + c.Username + " on >" + c.Password + " ~* +@all\n"
 		container["command"] = []string{"redis-server", "/run/hostlier/redis.conf"}
-	// Use Neo4j native commands and its authenticated database configuration.
 	case "neo4j":
 		port = 7687
 		mount = "/data"
@@ -351,15 +341,11 @@ func (m *K3sManager) manifests(spec model.ResourceSpec, c model.ResourceCredenti
 // protocol checks the native database protocol using credentials supplied through stdin.
 func (m *K3sManager) protocol(ctx context.Context, item record, c model.ResourceCredentials) ([]byte, error) {
 	script := ""
-	// Select the native behavior for the requested engine or lifecycle operation.
 	switch item.Type {
-	// Use PostgreSQL native commands and its authenticated database configuration.
 	case "postgres":
 		script = `IFS= read -r PGPASSWORD; export PGPASSWORD; exec psql -h 127.0.0.1 -U hostlier -d app -Atc 'SELECT 1'`
-	// Use Redis native commands and its authenticated persistence configuration.
 	case "redis":
 		script = `IFS= read -r REDISCLI_AUTH; export REDISCLI_AUTH; exec redis-cli --user hostlier PING`
-	// Use Neo4j native commands and its authenticated database configuration.
 	case "neo4j":
 		script = `IFS= read -r NEO4J_PASSWORD; export NEO4J_PASSWORD; exec cypher-shell -a bolt://127.0.0.1:7687 -u neo4j 'RETURN 1;'`
 	}
@@ -399,12 +385,10 @@ func (m *K3sManager) Provision(ctx context.Context, input model.ResourceSpec, op
 		return model.Resource{}, e
 	}
 	spec := plan.Spec
-	// Validate engine credentials before issuing authenticated commands.
 	if e = validateCredentials(spec.Type, operation.Credentials); e != nil {
 		return model.Resource{}, e
 	}
 	state, e := m.read()
-	// Require valid persisted resource state before looking up or changing records.
 	if e != nil {
 		return model.Resource{}, e
 	}
@@ -425,7 +409,6 @@ func (m *K3sManager) Provision(ctx context.Context, input model.ResourceSpec, op
 			return item.Resource, e
 		}
 	}
-	// Require the explicitly scoped kubectl operation to complete successfully.
 	if _, e = m.run(ctx, []string{"rollout", "status", "deployment/engine", "-n", item.Network, "--timeout=" + strconv.Itoa(int(m.options.HealthTimeout.Seconds())) + "s"}, nil); e != nil {
 		return item.Resource, e
 	}
@@ -443,7 +426,6 @@ func (m *K3sManager) Action(ctx context.Context, name, action string, operation 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	state, e := m.read()
-	// Require valid persisted resource state before looking up or changing records.
 	if e != nil {
 		return e
 	}
@@ -471,7 +453,6 @@ func (m *K3sManager) Action(ctx context.Context, name, action string, operation 
 // Status reports the observed state of the selected owned resource.
 func (m *K3sManager) Status(ctx context.Context, name string) (model.Resource, error) {
 	item, e := m.find(name)
-	// Require an existing resource record before operating on engine state.
 	if e != nil {
 		return model.Resource{}, e
 	}
@@ -497,11 +478,9 @@ func (m *K3sManager) Status(ctx context.Context, name string) (model.Resource, e
 // Connection returns a private engine connection after validating its credentials.
 func (m *K3sManager) Connection(ctx context.Context, name string, c model.ResourceCredentials) (map[string]string, error) {
 	item, e := m.find(name)
-	// Require an existing resource record before operating on engine state.
 	if e != nil {
 		return nil, e
 	}
-	// Validate engine credentials before issuing authenticated commands.
 	if e = validateCredentials(item.Type, c); e != nil {
 		return nil, e
 	}
@@ -524,7 +503,6 @@ func (m *K3sManager) Connection(ctx context.Context, name string, c model.Resour
 // Logs reads diagnostics from the selected resource workload.
 func (m *K3sManager) Logs(ctx context.Context, name string) (string, error) {
 	item, e := m.find(name)
-	// Require an existing resource record before operating on engine state.
 	if e != nil {
 		return "", e
 	}
@@ -571,18 +549,15 @@ func (w *kubeOutputLimit) Write(p []byte) (int, error) {
 func (m *K3sManager) applyResourceAction(ctx context.Context, name, action string, item record, state map[string]record, operation model.ResourceContext) error {
 	var e error
 
-	// Select the native behavior for the requested engine or lifecycle operation.
 	switch action {
 	// Delete the workload and purge data only when explicitly requested.
 	case "delete":
 		return m.deleteK3sResource(ctx, name, item, state, operation)
 	// Stop the selected workload without deleting its data.
 	case "stop":
-		// Require the explicitly scoped kubectl operation to complete successfully.
 		if _, e = m.run(ctx, []string{"scale", "deployment/engine", "-n", item.Network, "--replicas=0"}, nil); e != nil {
 			return e
 		}
-		// Require the explicitly scoped kubectl operation to complete successfully.
 		if _, e = m.run(ctx, []string{"wait", "--for=delete", "pods", "-n", item.Network, "-l", "io.hostlier.role=engine", "--timeout=120s"}, nil); e != nil {
 			return e
 		}
@@ -628,7 +603,6 @@ func (m *K3sManager) deleteK3sResource(ctx context.Context, name string, item re
 func (m *K3sManager) startK3sResource(ctx context.Context, name, action string, item record, state map[string]record, operation model.ResourceContext) error {
 	var e error
 
-	// Validate engine credentials before issuing authenticated commands.
 	if e = validateCredentials(item.Type, operation.Credentials); e != nil {
 		return e
 	}
@@ -638,11 +612,9 @@ func (m *K3sManager) startK3sResource(ctx context.Context, name, action string, 
 	} else {
 		_, e = m.run(ctx, []string{"scale", "deployment/engine", "-n", item.Network, "--replicas=1"}, nil)
 	}
-	// Require the explicitly scoped kubectl operation to complete successfully.
 	if e != nil {
 		return e
 	}
-	// Require the explicitly scoped kubectl operation to complete successfully.
 	if _, e = m.run(ctx, []string{"rollout", "status", "deployment/engine", "-n", item.Network, "--timeout=" + strconv.Itoa(int(m.options.HealthTimeout.Seconds())) + "s"}, nil); e != nil {
 		return e
 	}

@@ -42,7 +42,6 @@ func (h *HumanIdentity) WebAuthnCredentials() []webauthn.Credential {
 	result := []webauthn.Credential{}
 	// Revoked credentials must never authenticate subsequent approvals.
 	for _, key := range h.Passkeys {
-		// Proceed only for this explicitly validated protocol state.
 		if !key.Revoked {
 			result = append(result, key.Credential)
 		}
