@@ -39,8 +39,8 @@ func TestTOONEncoding(t *testing.T) {
 // TestHumanRendering checks tables, aligned fields, hidden empties and terminal escaping.
 func TestHumanRendering(t *testing.T) {
 	list, _ := renderHuman(json.RawMessage(`[{"name":"web","status":"running","url":"https://web.example.com"},{"name":"api","status":"stopped"}]`), false)
-	want := "NAME  STATUS   URL\nweb   running  https://web.example.com\napi   stopped  -\n"
-	// Uniform records print as an aligned table with identifying columns first.
+	want := "NAME  STATUS   URL\n----  -------  -----------------------\nweb   running  https://web.example.com\napi   stopped  -\n"
+	// Uniform records print as an aligned table with header underline and identifying columns first.
 	if list != want {
 		t.Fatalf("table\n got: %q\nwant: %q", list, want)
 	}
@@ -59,6 +59,109 @@ func TestHumanRendering(t *testing.T) {
 	// Empty results still confirm completion.
 	if empty != "Done.\n" {
 		t.Fatalf("empty result: %q", empty)
+	}
+}
+
+// TestHumanServerAndKeyListings verifies clear separation, preserved identifiers, sparse columns, and timestamps.
+func TestHumanServerAndKeyListings(t *testing.T) {
+	assertServerListHuman(t)
+	assertSecretAndKeyListingsHuman(t)
+	assertPresetAndHostListingsHuman(t)
+}
+
+// assertServerListHuman checks hostlier server list cards, blank-line boundaries, and SSH table rendering.
+func assertServerListHuman(t *testing.T) {
+	t.Helper()
+	raw := `{
+		"current": "prod-eu",
+		"currentHost": "worker-1",
+		"servers": {
+			"prod-eu": {"url": "https://prod.example.com", "clientId": "cli_1", "enrollment": {"method": "browser-passkey", "email": "ops@example.com"}},
+			"staging-us": {"url": "https://staging.example.com", "clientId": "cli_2", "enrollment": {"method": "browser-passkey", "email": "ops@example.com"}}
+		},
+		"ssh": {
+			"prod-eu": {"destination": "ubuntu@10.0.0.1", "port": 22, "managed": true}
+		}
+	}`
+	got, err := renderHuman(json.RawMessage(raw), false)
+	// Server profile listing must render cleanly without errors.
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("server list:\n%s", got)
+	// Exact profile names, current highlight, blank-line separation, and counted SSH table must appear.
+	for _, want := range []string{"\nServers (2)\n", "  [prod-eu] (current)\n", "\n\n  [staging-us]\n", "\nSSH (1)\n", "NAME     DESTINATION      MANAGED  PORT\n"} {
+		// Verify each structural boundary is present.
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in server list:\n%s", want, got)
+		}
+	}
+}
+
+// assertSecretAndKeyListingsHuman checks sparse secret columns and separated authorization key cards.
+func assertSecretAndKeyListingsHuman(t *testing.T) {
+	t.Helper()
+	secretsRaw := `{"secrets":[
+		{"name":"OPENAI_API_KEY","revision":"e39d660640870fbf02c3a9db7d84409c12dd57a464d1559ae7cd26e6f7cea33a","owner":"chatbot"},
+		{"name":"DATABASE_URL","revision":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","swarm":"prod"},
+		{"name":"GLOBAL_TOKEN","revision":"4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a"}
+	]}`
+	secretsOut, err := renderHuman(json.RawMessage(secretsRaw), false)
+	// Secret listing must keep sparse owner and swarm columns instead of dropping them.
+	if err != nil || !strings.Contains(secretsOut, "Secrets (3)\n") || !strings.Contains(secretsOut, "OWNER") || !strings.Contains(secretsOut, "SWARM") {
+		t.Fatalf("secret list missing sparse columns: err=%v\n%s", err, secretsOut)
+	}
+	t.Logf("secret list:\n%s", secretsOut)
+
+	authRaw := `{"authorizations":{
+		"auth_9f86":{"id":"auth_9f86","device":"key_1","host":"local","preset":"app-deployer","scope":"actions","apps":["web"],"actions":["apps.deploy"],"expiresAt":1796221785668,"maxUses":100,"uses":3,"revoked":false},
+		"auth_4b22":{"id":"auth_4b22","device":"key_2","host":"local","preset":"read-only","scope":"actions","expiresAt":1796221785668,"maxUses":50,"uses":0,"revoked":false}
+	}}`
+	authOut, err := renderHuman(json.RawMessage(authRaw), false)
+	// Authorizations must preserve exact IDs, separate cards with blank lines, and format timestamps.
+	if err != nil || !strings.Contains(authOut, "Authorizations (2)\n") || !strings.Contains(authOut, "  [auth_4b22]\n") || !strings.Contains(authOut, "\n\n  [auth_9f86]\n") || !strings.Contains(authOut, "2026-12-02 14:29:45 UTC") {
+		t.Fatalf("authorizations list formatting broken: err=%v\n%s", err, authOut)
+	}
+	t.Logf("authorizations list:\n%s", authOut)
+}
+
+// assertPresetAndHostListingsHuman checks host map tables, exact preset keys, and expanded long string lists.
+func assertPresetAndHostListingsHuman(t *testing.T) {
+	t.Helper()
+	hostsRaw := `{"hosts":{"worker-1":{"name":"worker-1","url":"https://w1.example.com:7464","fingerprint":"SHA256:aaa"},"worker-2":{"name":"worker-2","url":"https://w2.example.com:7464","fingerprint":"SHA256:bbb"}}}`
+	hostsOut, err := renderHuman(json.RawMessage(hostsRaw), false)
+	// Flat host maps must render as an aligned table without mangling hostnames.
+	if err != nil || !strings.Contains(hostsOut, "Hosts (2)\n") || !strings.Contains(hostsOut, "worker-1") || !strings.Contains(hostsOut, "NAME") {
+		t.Fatalf("hosts list not tabular: err=%v\n%s", err, hostsOut)
+	}
+	t.Logf("hosts list:\n%s", hostsOut)
+
+	presetsRaw := `{"presets":{"app-deployer":["apps.deploy","apps.rollback","apps.scale","apps.start","apps.stop"],"read-only":["apps.view"]},"permissions":["a","b","c","d","e"]}`
+	presetsOut, err := renderHuman(json.RawMessage(presetsRaw), false)
+	// Identifier maps must preserve exact hyphenated names even when expanding long lists.
+	if err != nil || !strings.Contains(presetsOut, "  app-deployer (5)\n") || !strings.Contains(presetsOut, "  read-only:") || !strings.Contains(presetsOut, "Permissions (5)\n") {
+		t.Fatalf("presets list mangled identifiers or list: err=%v\n%s", err, presetsOut)
+	}
+	assertWideClientTableFitsTerminal(t)
+}
+
+// assertWideClientTableFitsTerminal ensures wide client/key tables stay within maxTableWidth without wrapping.
+func assertWideClientTableFitsTerminal(t *testing.T) {
+	t.Helper()
+	raw := `{"clients":[
+		{"id":"cli_0123456789abcdef0123456789abcdef","name":"macbook-pro","type":"cli","revoked":false,"deploymentGrant":"auth_0123456789abcdef0123456789abcdef","publicKey":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyDataThatIsVeryLongForTesting1234567890"}
+	]}`
+	got, err := renderHuman(json.RawMessage(raw), false)
+	// Wide client tables must render cleanly without exceeding the terminal line width budget.
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Check every output line fits cleanly inside maxTableWidth.
+	for _, line := range strings.Split(strings.TrimRight(got, "\n"), "\n") {
+		// Reject table lines that would wrap into unreadable output on standard terminals.
+		if len([]rune(line)) > maxTableWidth {
+			t.Fatalf("table line exceeded %d chars (%d): %q", maxTableWidth, len([]rune(line)), line)
+		}
 	}
 }
 
