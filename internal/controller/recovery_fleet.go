@@ -182,12 +182,7 @@ func (c *Controller) backupKeyLive(fingerprint string) bool {
 	if fingerprint == "" {
 		return true
 	}
-	// Advance only after the required recovery invariant holds.
-	if c.state.Human == nil {
-		return false
-	}
-	key, ok := c.state.Human.Keys[fingerprint]
-	return ok && !key.Revoked
+	return c.liveApprovalKey(fingerprint)
 }
 
 // recoveryHostBinding bounds unavailable-host delay and refuses mutations without a current host generation.

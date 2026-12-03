@@ -51,9 +51,15 @@ func memberEnvironment(p model.Project, member string, values map[string]string)
 	for key, value := range values {
 		rest, ok := strings.CutPrefix(key, prefix)
 		// Nested or sibling destinations never become environment variables.
-		if ok && !strings.Contains(rest, "/") {
-			merged[rest] = value
+		if !ok || strings.Contains(rest, "/") {
+			continue
 		}
+		// Sidecars may receive only environment variables declared in their own secrets or bindings,
+		// preventing namespace collisions with reserved prefixes such as "files/" or "auth/".
+		if member != "" && p.Secrets[rest] == "" && p.Bindings[rest] == "" {
+			continue
+		}
+		merged[rest] = value
 	}
 	out := []string{}
 	// Encode an exec environment without shell interpolation.

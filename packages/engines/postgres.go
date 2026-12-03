@@ -290,7 +290,11 @@ func postgresConnectionConfig(uri string, req workflow.Request) (*pgx.ConnConfig
 	if len(config.Fallbacks) > 0 { // Reject the operation: postgres TLS fallbacks forbidden.
 		return nil, errors.New("postgres TLS fallbacks forbidden")
 	}
-	config.TLSConfig, err = postgresTLS(config.TLSConfig, u.Query().Get("sslmode") == "require", req)
+	requireMode := u.Query().Get("sslmode") == "require"
+	if requireMode && config.TLSConfig != nil && config.TLSConfig.ServerName == "" {
+		config.TLSConfig.ServerName = u.Hostname()
+	}
+	config.TLSConfig, err = postgresTLS(config.TLSConfig, requireMode, req)
 	if err != nil { // Require successful completion before using the returned engine state.
 		return nil, err
 	}

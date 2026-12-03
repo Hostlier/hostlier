@@ -100,11 +100,17 @@ func (p Package) aiven(ctx context.Context, req workflow.Request, c config) (wor
 	response := workflow.Response{Version: 1}
 	// Stop before producing state when the provider operation fails.
 	if err := validateAiven(req, c); err != nil {
+		if req.Action == "apply" {
+			return response, workflow.NotStartedReason("aiven_invalid_request", err)
+		}
 		return response, err
 	}
 	current, err := p.preflight(ctx, req, c)
 	// Stop before producing state when the provider operation fails.
 	if err != nil {
+		if req.Action == "apply" {
+			return response, workflow.NotStartedReason("aiven_preflight_failed", err)
+		}
 		return response, err
 	}
 	// Return the read-only snapshot for explicit review.
@@ -119,7 +125,7 @@ func (p Package) aiven(ctx context.Context, req workflow.Request, c config) (wor
 	var approved approval
 	// Validate provider state before advancing the workflow.
 	if json.Unmarshal(req.Prepared, &approved) != nil || approved.Fingerprint != current.Fingerprint || string(approved.Snapshot) != string(current.Snapshot) || !sameOwnership(approved.Existing, current.Existing) {
-		return response, errors.New("Aiven plan changed; obtain a new approval")
+		return response, workflow.NotStartedReason("aiven_plan_changed", errors.New("Aiven plan changed; obtain a new approval"))
 	}
 	result, err := p.provision(ctx, req, c, current.Existing)
 	// Stop before producing state when the provider operation fails.

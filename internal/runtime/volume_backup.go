@@ -75,14 +75,60 @@ func safeTarRelPath(name string) (string, bool) {
 	return clean, true
 }
 
+// hasSymlinkParent reports whether any proper parent prefix of clean is recorded in symlinks.
+func hasSymlinkParent(clean string, symlinks map[string]string) bool {
+	for dir := path.Dir(clean); dir != "." && dir != "/"; dir = path.Dir(dir) {
+		if _, ok := symlinks[dir]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveTarSymlinkTarget iteratively resolves relative symlink chains within the archive root,
+// rejecting loops or any intermediate/final step that escapes root.
+func resolveTarSymlinkTarget(entry, linkname string, symlinks map[string]string) bool {
+	if linkname == "" || path.IsAbs(linkname) || strings.Contains(linkname, "\\") {
+		return false
+	}
+	cur := path.Clean(path.Join(path.Dir(entry), linkname))
+	if cur == ".." || strings.HasPrefix(cur, "../") || path.IsAbs(cur) {
+		return false
+	}
+	for hops := 0; hops < 40; hops++ {
+		parts := strings.Split(cur, "/")
+		rewritten := false
+		for i := range parts {
+			prefix := strings.Join(parts[:i+1], "/")
+			target, isLink := symlinks[prefix]
+			if !isLink {
+				continue
+			}
+			tail := strings.Join(parts[i+1:], "/")
+			next := path.Clean(path.Join(path.Dir(prefix), target, tail))
+			if next == ".." || strings.HasPrefix(next, "../") || path.IsAbs(next) {
+				return false
+			}
+			cur = next
+			rewritten = true
+			break
+		}
+		if !rewritten {
+			return true
+		}
+	}
+	return false
+}
+
 // ValidateVolumeTar scans an entire tar stream and rejects corrupt archives, path traversal,
-// escaping symlinks/hardlinks, and unsupported special device files.
+// escaping symlinks/hardlinks (including chained symlinks), and unsupported special device files.
 func ValidateVolumeTar(src io.Reader) error {
 	tr := tar.NewReader(src)
+	symlinks := map[string]string{}
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return nil
+			break
 		}
 		if err != nil {
 			return model.Err("VOLUME_ARCHIVE", "Corrupt volume backup archive")
@@ -90,6 +136,9 @@ func ValidateVolumeTar(src io.Reader) error {
 		clean, ok := safeTarRelPath(hdr.Name)
 		if !ok {
 			return model.Err("VOLUME_ARCHIVE", "Unsafe path in volume backup archive")
+		}
+		if clean != "." && hasSymlinkParent(clean, symlinks) {
+			return model.Err("VOLUME_ARCHIVE", "Path traverses symlink in volume backup archive")
 		}
 		switch hdr.Typeflag {
 		case tar.TypeReg, tar.TypeRegA, tar.TypeGNUSparse, tar.TypeDir, tar.TypeXHeader, tar.TypeXGlobalHeader, tar.TypeGNULongName, tar.TypeGNULongLink:
@@ -101,15 +150,22 @@ func ValidateVolumeTar(src io.Reader) error {
 			if resolved == ".." || strings.HasPrefix(resolved, "../") || path.IsAbs(resolved) {
 				return model.Err("VOLUME_ARCHIVE", "Symlink escapes volume root")
 			}
+			symlinks[clean] = hdr.Linkname
 		case tar.TypeLink:
 			linkClean, linkOK := safeTarRelPath(hdr.Linkname)
-			if !linkOK || linkClean == "." {
+			if !linkOK || linkClean == "." || hasSymlinkParent(linkClean, symlinks) {
 				return model.Err("VOLUME_ARCHIVE", "Unsafe hardlink in volume backup archive")
 			}
 		default:
 			return model.Err("VOLUME_ARCHIVE", "Unsupported special file in volume backup archive")
 		}
 	}
+	for entry, target := range symlinks {
+		if !resolveTarSymlinkTarget(entry, target, symlinks) {
+			return model.Err("VOLUME_ARCHIVE", "Symlink escapes volume root")
+		}
+	}
+	return nil
 }
 
 // BackupVolumeTo verifies Docker ownership labels and streams a safe tar archive of the volume.
@@ -525,11 +581,17 @@ type inodeKey struct {
 // UID/GID, full mode bits (including setuid/setgid/sticky), mtimes, directories, regular files,
 // hardlinks, and volume-confined symlinks.
 func archiveDirectoryToTar(ctx context.Context, root string, dst io.Writer) (int64, error) {
+	volRoot, err := os.OpenRoot(root)
+	if err != nil {
+		return 0, err
+	}
+	defer volRoot.Close()
+
 	cw := &volCountingWriter{w: dst}
 	tw := tar.NewWriter(cw)
 	seenInodes := map[inodeKey]string{}
 
-	err := filepath.Walk(root, func(fpath string, info os.FileInfo, walkErr error) error {
+	err = filepath.Walk(root, func(fpath string, info os.FileInfo, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -542,16 +604,36 @@ func archiveDirectoryToTar(ctx context.Context, root string, dst io.Writer) (int
 		}
 		slashRel := filepath.ToSlash(rel)
 		linkTarget := ""
+		var regFile *os.File
 		if info.Mode()&os.ModeSymlink != 0 {
-			linkTarget, err = os.Readlink(fpath)
+			linkTarget, err = volRoot.Readlink(rel)
 			if err != nil {
 				return err
 			}
 			if filepath.IsAbs(linkTarget) || strings.HasPrefix(path.Clean(path.Join(path.Dir(slashRel), linkTarget)), "..") {
 				return model.Err("VOLUME_UNSAFE_LINK", "Volume contains symlink escaping its root")
 			}
-		} else if !info.IsDir() && !info.Mode().IsRegular() {
+		} else if info.Mode().IsRegular() {
+			// Open through os.Root with O_NOFOLLOW to prevent symlink-swap host file reads on live volumes.
+			f, err := volRoot.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+			if err != nil {
+				return err
+			}
+			st, statErr := f.Stat()
+			if statErr != nil || !st.Mode().IsRegular() {
+				f.Close()
+				if statErr != nil {
+					return statErr
+				}
+				return model.Err("VOLUME_UNSAFE_LINK", "Volume file changed to non-regular file during backup")
+			}
+			info = st
+			regFile = f
+		} else if !info.IsDir() {
 			return nil
+		}
+		if regFile != nil {
+			defer regFile.Close()
 		}
 		hdr, err := tar.FileInfoHeader(info, linkTarget)
 		if err != nil {
@@ -578,13 +660,7 @@ func archiveDirectoryToTar(ctx context.Context, root string, dst io.Writer) (int
 			return err
 		}
 		if info.Mode().IsRegular() && !isHardlink {
-			f, err := os.Open(fpath)
-			if err != nil {
-				return err
-			}
-			_, copyErr := io.Copy(tw, f)
-			f.Close()
-			if copyErr != nil {
+			if _, copyErr := io.CopyN(tw, regFile, hdr.Size); copyErr != nil {
 				return copyErr
 			}
 		}
@@ -601,7 +677,7 @@ func archiveDirectoryToTar(ctx context.Context, root string, dst io.Writer) (int
 }
 
 type dirMeta struct {
-	path  string
+	rel   string
 	mode  os.FileMode
 	uid   int
 	gid   int
@@ -620,10 +696,16 @@ func extractTarToDirectory(ctx context.Context, root string, src io.Reader) erro
 	}
 	defer func() { _ = os.RemoveAll(stageDir) }()
 
+	stageRoot, err := os.OpenRoot(stageDir)
+	if err != nil {
+		return err
+	}
+	defer stageRoot.Close()
+
 	isRoot := os.Geteuid() == 0
 	tr := tar.NewReader(src)
-	stagePrefix := stageDir + string(os.PathSeparator)
 	var dirs []dirMeta
+	symlinks := map[string]string{}
 
 	for {
 		if ctx.Err() != nil {
@@ -643,25 +725,28 @@ func extractTarToDirectory(ctx context.Context, root string, src io.Reader) erro
 		if clean == "." {
 			continue
 		}
-		target := filepath.Join(stageDir, filepath.FromSlash(clean))
-		if !strings.HasPrefix(target, stagePrefix) {
-			return model.Err("VOLUME_ARCHIVE", "Path escapes volume root")
+		if hasSymlinkParent(clean, symlinks) {
+			return model.Err("VOLUME_ARCHIVE", "Path traverses symlink in volume backup archive")
 		}
+		rel := filepath.FromSlash(clean)
+		parent := filepath.Dir(rel)
 		mode := tarFileMode(hdr.Mode)
 
 		switch hdr.Typeflag {
 		case tar.TypeXHeader, tar.TypeXGlobalHeader, tar.TypeGNULongName, tar.TypeGNULongLink:
 			continue
 		case tar.TypeDir:
-			if err = os.MkdirAll(target, 0755); err != nil {
+			if err = stageRoot.MkdirAll(rel, 0755); err != nil {
 				return err
 			}
-			dirs = append(dirs, dirMeta{path: target, mode: mode, uid: hdr.Uid, gid: hdr.Gid, mtime: hdr.ModTime})
+			dirs = append(dirs, dirMeta{rel: rel, mode: mode, uid: hdr.Uid, gid: hdr.Gid, mtime: hdr.ModTime})
 		case tar.TypeReg, tar.TypeRegA, tar.TypeGNUSparse:
-			if err = os.MkdirAll(filepath.Dir(target), 0755); err != nil {
-				return err
+			if parent != "." {
+				if err = stageRoot.MkdirAll(parent, 0755); err != nil {
+					return err
+				}
 			}
-			f, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode&0777)
+			f, err := stageRoot.OpenFile(rel, os.O_CREATE|os.O_TRUNC|os.O_WRONLY|syscall.O_NOFOLLOW, mode&0777)
 			if err != nil {
 				return err
 			}
@@ -677,14 +762,14 @@ func extractTarToDirectory(ctx context.Context, root string, src io.Reader) erro
 				return closeErr
 			}
 			if isRoot {
-				_ = os.Lchown(target, hdr.Uid, hdr.Gid)
+				_ = stageRoot.Lchown(rel, hdr.Uid, hdr.Gid)
 			}
 			// Apply full mode bits (including setuid/setgid/sticky) AFTER chown.
-			if err = os.Chmod(target, mode); err != nil {
+			if err = stageRoot.Chmod(rel, mode); err != nil {
 				return err
 			}
 			if !hdr.ModTime.IsZero() {
-				_ = os.Chtimes(target, hdr.ModTime, hdr.ModTime)
+				_ = stageRoot.Chtimes(rel, hdr.ModTime, hdr.ModTime)
 			}
 		case tar.TypeSymlink:
 			if hdr.Linkname == "" || path.IsAbs(hdr.Linkname) || strings.Contains(hdr.Linkname, "\\") {
@@ -694,28 +779,29 @@ func extractTarToDirectory(ctx context.Context, root string, src io.Reader) erro
 			if resolved == ".." || strings.HasPrefix(resolved, "../") || path.IsAbs(resolved) {
 				return model.Err("VOLUME_ARCHIVE", "Unsafe symlink in volume backup archive")
 			}
-			if err = os.MkdirAll(filepath.Dir(target), 0755); err != nil {
-				return err
+			symlinks[clean] = hdr.Linkname
+			if parent != "." {
+				if err = stageRoot.MkdirAll(parent, 0755); err != nil {
+					return err
+				}
 			}
-			if err = os.Symlink(filepath.FromSlash(hdr.Linkname), target); err != nil {
+			if err = stageRoot.Symlink(filepath.FromSlash(hdr.Linkname), rel); err != nil {
 				return err
 			}
 			if isRoot {
-				_ = os.Lchown(target, hdr.Uid, hdr.Gid)
+				_ = stageRoot.Lchown(rel, hdr.Uid, hdr.Gid)
 			}
 		case tar.TypeLink:
 			linkClean, linkOK := safeTarRelPath(hdr.Linkname)
-			if !linkOK || linkClean == "." {
+			if !linkOK || linkClean == "." || hasSymlinkParent(linkClean, symlinks) {
 				return model.Err("VOLUME_ARCHIVE", "Unsafe hardlink in volume backup archive")
 			}
-			linkTarget := filepath.Join(stageDir, filepath.FromSlash(linkClean))
-			if !strings.HasPrefix(linkTarget, stagePrefix) {
-				return model.Err("VOLUME_ARCHIVE", "Hardlink escapes volume root")
+			if parent != "." {
+				if err = stageRoot.MkdirAll(parent, 0755); err != nil {
+					return err
+				}
 			}
-			if err = os.MkdirAll(filepath.Dir(target), 0755); err != nil {
-				return err
-			}
-			if err = os.Link(linkTarget, target); err != nil {
+			if err = stageRoot.Link(filepath.FromSlash(linkClean), rel); err != nil {
 				return err
 			}
 		default:
@@ -723,19 +809,26 @@ func extractTarToDirectory(ctx context.Context, root string, src io.Reader) erro
 		}
 	}
 
+	for entry, target := range symlinks {
+		if !resolveTarSymlinkTarget(entry, target, symlinks) {
+			return model.Err("VOLUME_ARCHIVE", "Symlink escapes volume root")
+		}
+	}
+
 	// Apply directory ownership, full modes, and mtimes bottom-up so child writes don't clobber parent mtime.
-	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i].path) > len(dirs[j].path) })
+	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i].rel) > len(dirs[j].rel) })
 	for _, d := range dirs {
 		if isRoot {
-			_ = os.Lchown(d.path, d.uid, d.gid)
+			_ = stageRoot.Lchown(d.rel, d.uid, d.gid)
 		}
-		if err := os.Chmod(d.path, d.mode); err != nil {
+		if err := stageRoot.Chmod(d.rel, d.mode); err != nil {
 			return err
 		}
 		if !d.mtime.IsZero() {
-			_ = os.Chtimes(d.path, d.mtime, d.mtime)
+			_ = stageRoot.Chtimes(d.rel, d.mtime, d.mtime)
 		}
 	}
+	_ = stageRoot.Close()
 
 	// Stage-and-swap: move existing contents aside into prevDir before moving staged contents into root.
 	prevName := ".hostlier-restore-prev-" + randomHex8()

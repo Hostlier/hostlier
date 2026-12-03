@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"hostlier/internal/model"
 	"hostlier/pkg/workflow"
@@ -289,15 +290,26 @@ func (c *Controller) publicOperationError(err error, fallbackCode, fallbackMessa
 
 // sanitizePublicMessage redacts secrets, normalizes whitespace, and bounds curated error text.
 func (c *Controller) sanitizePublicMessage(message string) string {
-	// Remove retained plaintext secrets whenever the encrypted store is attached.
+	// Remove retained plaintext secrets and managed resource credentials whenever the encrypted store is attached.
 	if c.store != nil {
-		message = c.redact(message)
+		message = c.redactResource(c.redact(message))
 	}
 	message = strings.ReplaceAll(message, "\r", " ")
 	message = strings.ReplaceAll(message, "\n", " ")
-	// Keep persisted error messages bounded to a compact display size.
+	// Keep persisted error messages bounded to a compact display size on UTF-8 rune boundaries.
 	if len(message) > 512 {
-		message = message[:512]
+		cut := 0
+		for i := range message {
+			if i > 512 {
+				break
+			}
+			cut = i
+		}
+		if cut == 0 || !utf8.ValidString(message[:cut]) {
+			message = strings.ToValidUTF8(message[:512], "")
+		} else {
+			message = message[:cut]
+		}
 	}
 	return message
 }
@@ -392,6 +404,7 @@ func (c *Controller) recordApplicationAction(op *Operation) {
 	// Update lifecycle state only for an application that still exists.
 	if app := c.state.Applications[op.Name]; app != nil {
 		if op.Purge {
+			isWorkflow := app.Spec.Kind == model.WorkflowKind
 			// A successful runtime purge retires the app and its controller-owned secrets together.
 			c.disableServiceAutoBackups(op.Name)
 			delete(c.state.Applications, op.Name)
@@ -399,6 +412,9 @@ func (c *Controller) recordApplicationAction(op *Operation) {
 				if secret.Owner == op.Name {
 					c.deleteSecretState(name)
 				}
+			}
+			if isWorkflow {
+				_ = c.syncWorkflowAPIGatewayLocked()
 			}
 			return
 		}

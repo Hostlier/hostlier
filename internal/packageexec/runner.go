@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"syscall"
 	"time"
 
 	"hostlier/pkg/packagekit"
@@ -99,7 +100,17 @@ func (r Runner) invoke(ctx context.Context, req workflow.Request, expected strin
 		return workflow.Response{}, "", err
 	}
 	command := exec.CommandContext(ctx, path, entry)
-	command.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C", "HOME=" + r.Directory}
+	// Isolate child processes in their own process group so timeouts terminate grandchildren too.
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	command.Cancel = func() error {
+		err := syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	// Point HOME to the ephemeral snapshot directory so package runtimes cannot poison r.Directory.
+	command.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C", "HOME=" + filepath.Dir(path)}
 	command.Stdin = bytes.NewReader(data)
 	command.Stderr = io.Discard
 	command.WaitDelay = time.Second

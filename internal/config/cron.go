@@ -28,6 +28,12 @@ func validateCronProject(p model.Project) (model.Project, error) {
 	if hasDisallowedCronWorkloadFields(p) {
 		return p, invalid("Standalone cron jobs do not accept sidecars, persistent volumes, dependencies, workflows or exports")
 	}
+	if p.Auth != nil || p.IdleTimeout != "" || p.TimeoutSeconds != 0 {
+		return p, invalid("auth, idleTimeout and timeoutSeconds require kind: function")
+	}
+	if p.API != nil {
+		return p, invalid("api requires kind: workflow")
+	}
 	schedule, err := normalizeCronSchedule(model.CronSchedule{Schedule: p.Schedule, TimeZone: p.TimeZone})
 	if err != nil {
 		return p, err

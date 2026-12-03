@@ -181,8 +181,12 @@ func (s *session) populateFunctionContext(rt, root, rawEntry, entryPath, arch, d
 
 // buildGoFunctionBinary cross-compiles a local Go function package for linux/<arch>.
 func buildGoFunctionBinary(ctx context.Context, projectRoot, entry, arch, outputPath string, logOut io.Writer) error {
-	fmt.Fprintf(logOut, "Building Go function %s for linux/%s\n", entry, arch)
-	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags=-s -w", "-o", outputPath, entry)
+	target := filepath.ToSlash(filepath.Clean(strings.TrimSpace(entry)))
+	if target != "." && !strings.HasPrefix(target, "./") {
+		target = "./" + target
+	}
+	fmt.Fprintf(logOut, "Building Go function %s for linux/%s\n", target, arch)
+	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags=-s -w", "-o", outputPath, "--", target)
 	cmd.Dir = projectRoot
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
 	cmd.Stdout, cmd.Stderr = logOut, logOut
@@ -201,8 +205,13 @@ func writeGoFunctionContext(dir string) error {
 // writeMinionFunctionContext writes a minimal Node 24 wrapper and Dockerfile for a TS/JS handler.
 func writeMinionFunctionContext(projectRoot, entryPath, dir string) error {
 	baseName := filepath.Base(entryPath)
+	// Avoid clobbering the user's handler when it is named server.mjs.
+	handlerName := baseName
+	if handlerName == "server.mjs" {
+		handlerName = "_hostlier_handler.mjs"
+	}
 	// Copy the user's handler file into the generated container build context.
-	if err := copyRegularFile(entryPath, filepath.Join(dir, baseName)); err != nil {
+	if err := copyRegularFile(entryPath, filepath.Join(dir, handlerName)); err != nil {
 		return err
 	}
 	pkgPath := filepath.Join(projectRoot, "package.json")
@@ -213,7 +222,7 @@ func writeMinionFunctionContext(projectRoot, entryPath, dir string) error {
 			return err
 		}
 	}
-	serverSource := strings.ReplaceAll(minionFunctionServerTemplate, "__ENTRY__", baseName)
+	serverSource := strings.ReplaceAll(minionFunctionServerTemplate, "__ENTRY__", handlerName)
 	// Write the generated Node 24 HTTP server entrypoint.
 	if err := os.WriteFile(filepath.Join(dir, "server.mjs"), []byte(serverSource), 0o600); err != nil {
 		return err
@@ -238,12 +247,34 @@ func (s *session) validateFunctionSourceLocal(fn model.FunctionSource) error {
 		return err
 	}
 	rt := strings.ToLower(strings.TrimSpace(fn.Runtime))
-	// Container image references need no local file check.
+	root := filepath.Dir(s.projectPath())
+	// Container runtime accepts an existing local Dockerfile directory or an image reference.
 	if rt == "container" {
+		candidate := fn.Entry
+		if !filepath.IsAbs(candidate) {
+			candidate = filepath.Join(root, candidate)
+		}
+		if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
+			if df, dfErr := os.Stat(filepath.Join(candidate, "Dockerfile")); dfErr != nil || !df.Mode().IsRegular() {
+				return model.Err("FUNCTION_SOURCE", "Container function build context requires a Dockerfile")
+			}
+			return nil
+		}
+		if strings.ContainsAny(fn.Entry, " \t\r\n") {
+			return model.Err("FUNCTION_SOURCE", "Invalid container function image reference")
+		}
 		return nil
 	}
-	_, err := resolveConfinedEntry(filepath.Dir(s.projectPath()), fn.Entry)
-	return err
+	resolved, err := resolveConfinedEntry(root, fn.Entry)
+	if err != nil {
+		return err
+	}
+	if rt == "minion" {
+		if info, statErr := os.Stat(resolved); statErr != nil || !info.Mode().IsRegular() {
+			return model.Err("FUNCTION_SOURCE", "Minion function entry must be a regular file")
+		}
+	}
+	return nil
 }
 
 // resolveConfinedEntry verifies entry exists inside projectRoot and does not escape via symlinks.

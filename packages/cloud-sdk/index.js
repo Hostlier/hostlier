@@ -199,6 +199,25 @@ function normalizeCron(project) {
   for (const schedule of Object.values(project.cron ?? {})) normalize(schedule);
 }
 
+// Strip canonical secret:// prefixes the controller normalizes away during planning.
+function normalizeSecretRefs(project) {
+  if (!project || typeof project !== 'object') return;
+  const strip = v => typeof v === 'string' && v.startsWith('secret://') ? v.slice('secret://'.length) : v;
+  if (project.secrets && typeof project.secrets === 'object') {
+    for (const [k, v] of Object.entries(project.secrets)) project.secrets[k] = strip(v);
+  }
+  if (project.configs && typeof project.configs === 'object') {
+    for (const cfg of Object.values(project.configs)) {
+      if (cfg && typeof cfg === 'object' && cfg.secret !== undefined) cfg.secret = strip(cfg.secret);
+    }
+  }
+  if (project.auth?.secret !== undefined) project.auth.secret = strip(project.auth.secret);
+  if (project.api?.auth?.secret !== undefined) project.api.auth.secret = strip(project.api.auth.secret);
+  if (project.sidecars && typeof project.sidecars === 'object') {
+    for (const member of Object.values(project.sidecars)) normalizeSecretRefs(member);
+  }
+}
+
 async function atomicWrite(path, value) {
   const temporary = `${path}.${process.pid}.tmp`;
   try {
@@ -455,11 +474,14 @@ export async function createHostlierCloud(options) {
         if (record.bundleDigest !== digest || record.project?.name !== name || !['deploy', 'update', 'compute'].includes(record.action)) throw new Error('Invalid or mismatched pending Hostlier operation');
         const status = await readStatus(name, signal, directory);
         const actual = confirmedSpec(status, name);
+        const actualNormalized = structuredClone(actual);
+        normalizeSecretRefs(actualNormalized);
         const wanted = parseProject(render(record.project));
         wanted.image = actual.image;
         if (wanted.source) wanted.source.image = actual.image;
         normalizeCron(wanted);
-        if (!ready(status) || actual.image !== expectedImageDigest || !isDeepStrictEqual(wanted, actual)) throw new Error('Pending operation is not confirmed ready with the exact desired project; reconcile manually');
+        normalizeSecretRefs(wanted);
+        if (!ready(status) || actual.image !== expectedImageDigest || !isDeepStrictEqual(wanted, actualNormalized)) throw new Error('Pending operation is not confirmed ready with the exact desired project; reconcile manually');
         const metadata = { name, bundleDigest: digest };
         if (record.action === 'deploy') metadata.createDigest = createDigest(record.project);
         await finish(directory, actual, metadata);

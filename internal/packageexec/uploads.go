@@ -233,7 +233,8 @@ func (s Uploads) Remove(actor, digest string) {
 	}
 }
 
-// expiredUpload preserves the active transfer while expiring abandoned uploads after a day.
+// expiredUpload preserves the active transfer while expiring abandoned uploads and interrupted stage temps after a day.
 func expiredUpload(path, current string, info os.FileInfo) bool {
-	return path != current && knownUpload(info.Name()) && info.Mode().Perm() == 0600 && time.Since(info.ModTime()) > UploadGrace
+	name := info.Name()
+	return path != current && (knownUpload(name) || isStagedTemp(name)) && info.Mode().Perm() == 0600 && time.Since(info.ModTime()) > UploadGrace
 }

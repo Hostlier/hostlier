@@ -114,7 +114,17 @@ func (p Package) validateExisting(req workflow.Request, c Config) error {
 	if req.Action == "plan" && req.Step.Inputs["connection"] != "" && req.Inputs["connection"] == "" {
 		return nil
 	}
-	_, err := connection(p.Engine, req)
+	u, err := connection(p.Engine, req)
+	if err != nil {
+		return err
+	}
+	// Validate TLS/CA and driver options at plan time rather than failing mid-apply.
+	switch p.Engine {
+	case "postgres":
+		_, err = postgresConnectionConfig(u.String(), req)
+	case "redis":
+		_, err = redisOptions(u.String(), req)
+	}
 	return err
 }
 
@@ -134,6 +144,24 @@ func fingerprint(engine string, req workflow.Request) string {
 func inspectFingerprint(engine string, req workflow.Request) string {
 	req.Secrets = nil
 	return fingerprint(engine, req)
+}
+
+// stepFingerprint binds stable step and secret-name identity independent of rotated secret values or host runtime migrations.
+func stepFingerprint(engine string, req workflow.Request) string {
+	req.Secrets = nil
+	req.Host = nil
+	return fingerprint(engine, req)
+}
+
+// matchesPreviousState allows reusing retained credentials across admin secret rotations and host runtime migrations.
+func matchesPreviousState(engine string, req workflow.Request, prior payload) bool {
+	if prior.Fingerprint == fingerprint(engine, req) {
+		return true
+	}
+	if prior.InspectFingerprint != "" && prior.InspectFingerprint == inspectFingerprint(engine, req) {
+		return true
+	}
+	return prior.StepFingerprint != "" && prior.StepFingerprint == stepFingerprint(engine, req)
 }
 
 // matchesEngineFingerprint pins apply to exact secrets while allowing rotated secrets on read-only inspect.
@@ -176,10 +204,10 @@ func (p Package) plan(ctx context.Context, req workflow.Request, c Config) (work
 	if err != nil { // Require successful completion before using the returned engine state.
 		return workflow.Prepared{}, err
 	}
-	// Retain successful credentials across reviewed redeploys.
+	// Retain successful credentials across reviewed redeploys, secret rotations, and host migrations.
 	if len(req.Previous) > 0 {
 		var prior payload
-		if json.Unmarshal(req.Previous, &prior) != nil || prior.Credentials.Password == "" || prior.Fingerprint != fingerprint(p.Engine, req) { // Reject the operation: invalid previous engine state.
+		if json.Unmarshal(req.Previous, &prior) != nil || prior.Credentials.Password == "" || !matchesPreviousState(p.Engine, req, prior) { // Reject the operation: invalid previous engine state.
 			return workflow.Prepared{}, errors.New("invalid previous engine state")
 		}
 		creds = prior.Credentials
@@ -196,7 +224,12 @@ func (p Package) plan(ctx context.Context, req workflow.Request, c Config) (work
 		}
 		creds.Database = c.Database
 	}
-	value := payload{Fingerprint: fingerprint(p.Engine, req), InspectFingerprint: inspectFingerprint(p.Engine, req), Credentials: creds}
+	value := payload{
+		Fingerprint:        fingerprint(p.Engine, req),
+		InspectFingerprint: inspectFingerprint(p.Engine, req),
+		StepFingerprint:    stepFingerprint(p.Engine, req),
+		Credentials:        creds,
+	}
 	raw, _ := json.Marshal(value)
 	summary := "Provision owned " + p.Engine + " access; retain data on app deletion"
 	if p.Engine == "postgres" && c.Mode == "new-database" {

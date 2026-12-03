@@ -248,7 +248,10 @@ func (c *Controller) applyAuthorization(a *HumanApproval, request humanRequest) 
 
 // grantAllowsPlan checks host pinning, secret exposure and sandbox routes for one plan.
 func grantAllowsPlan(grant *Authorization, plan Plan, request humanRequest) bool {
-	if (plan.Spec.Kind == model.CronKind || len(plan.Spec.Cron) > 0) && !(grant.Scope == "actions" && containsName(grant.Actions, model.AppsCron)) {
+	if plan.Spec.Kind == model.WorkflowKind && !(grant.Scope == "actions" && containsName(grant.Actions, model.WorkflowsRun)) {
+		return false
+	}
+	if (plan.Spec.Kind == model.CronKind || len(plan.Spec.Cron) > 0 || ((plan.Spec.Kind == model.FunctionKind || plan.Spec.Kind == model.WorkflowKind) && plan.Spec.Schedule != "")) && !(grant.Scope == "actions" && containsName(grant.Actions, model.AppsCron)) {
 		return false
 	}
 	if !grantSwarmMatches(grant, plan.SwarmID) {
@@ -372,7 +375,7 @@ func (c *Controller) grantMatches(grant *Authorization, actor, host, app string)
 
 // statelessPlan excludes provisioning or replacing data-bearing workloads from deployment windows.
 func statelessPlan(p Plan) bool {
-	return p.ID != "" && p.Kind == "" && len(p.Workflow) == 0 && len(p.Dependencies) == 0 && !model.HasVolumes(p.Spec) && len(p.Spec.Networks) == 0 && !p.StatefulSource
+	return p.ID != "" && p.Kind == "" && p.Spec.Kind != model.WorkflowKind && len(p.Workflow) == 0 && len(p.Dependencies) == 0 && !model.HasVolumes(p.Spec) && len(p.Spec.Networks) == 0 && !p.StatefulSource
 }
 
 // planAllowedForActionGrant permits volumes or cron workloads only when the grant explicitly includes those permissions.
@@ -380,10 +383,13 @@ func (c *Controller) planAllowedForActionGrant(g *Authorization, p Plan) bool {
 	if p.ID == "" || p.Kind != "" || len(p.Workflow) != 0 || len(p.Dependencies) != 0 || len(p.Spec.Networks) != 0 {
 		return false
 	}
+	if p.Spec.Kind == model.WorkflowKind && !containsName(g.Actions, model.WorkflowsRun) {
+		return false
+	}
 	if model.HasVolumes(p.Spec) && !containsName(g.Actions, model.AppsVolumes) {
 		return false
 	}
-	if (p.Spec.Kind == model.CronKind || len(p.Spec.Cron) > 0) && !containsName(g.Actions, model.AppsCron) {
+	if (p.Spec.Kind == model.CronKind || len(p.Spec.Cron) > 0 || ((p.Spec.Kind == model.FunctionKind || p.Spec.Kind == model.WorkflowKind) && p.Spec.Schedule != "")) && !containsName(g.Actions, model.AppsCron) {
 		return false
 	}
 	if p.StatefulSource {

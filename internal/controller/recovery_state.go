@@ -216,16 +216,8 @@ func (c *Controller) backupPolicyLive(p *BackupPolicy) bool {
 		return false
 	}
 	// Advance only after the required recovery invariant holds.
-	if p.KeyFingerprint != "" {
-		// Advance only after the required recovery invariant holds.
-		if c.state.Human == nil {
-			return false
-		}
-		key, ok := c.state.Human.Keys[p.KeyFingerprint]
-		// Advance only after the required recovery invariant holds.
-		if !ok || key.Revoked {
-			return false
-		}
+	if p.KeyFingerprint != "" && !c.liveApprovalKey(p.KeyFingerprint) {
+		return false
 	}
 	return true
 }

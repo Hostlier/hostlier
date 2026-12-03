@@ -217,8 +217,9 @@ func (c *Controller) apiCronRuns(r *http.Request, app *Application, job string, 
 
 func (c *Controller) apiCronLogs(r *http.Request, app *Application, job, runID string, spec model.Project, runtime model.CronRuntime) (any, error) {
 	if model.CronHTTPTarget(spec) != nil {
+		target := cronTarget(app.Name, job)
 		c.mu.Unlock()
-		text, err := c.httpCronRunLogs(runID)
+		text, err := c.httpCronRunLogs(target, runID)
 		c.mu.Lock()
 		if err != nil {
 			return nil, err

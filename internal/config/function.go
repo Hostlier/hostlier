@@ -39,7 +39,7 @@ func validFunctionEntry(entry string) bool {
 		return false
 	}
 	clean := path.Clean(trimmed)
-	return !path.IsAbs(clean) && clean != ".." && !strings.HasPrefix(clean, "../")
+	return !path.IsAbs(clean) && clean != ".." && !strings.HasPrefix(clean, "../") && !strings.HasPrefix(clean, "-")
 }
 
 // placeholderFunction validates source.function offline before lowering to a placeholder image.
@@ -83,6 +83,11 @@ func validateFunctionProject(p model.Project) (model.Project, error) {
 	if p, err = normalizeWorkload(p); err != nil {
 		return p, err
 	}
+	if p.Requests != nil {
+		if err = validateRequests(p); err != nil {
+			return p, err
+		}
+	}
 	return runProjectValidators(p,
 		normalizeFusedConnection, validateManagedConfigs, validateContainerSecurity,
 		validateProjectIdentity, normalizeProjectRoute, validateProjectHealth,
@@ -115,7 +120,7 @@ func rejectDisallowedFunctionFields(p model.Project) error {
 
 // hasDisallowedFunctionTopology reports stateful, multi-container or incompatible workload fields.
 func hasDisallowedFunctionTopology(p model.Project) bool {
-	return p.HTTP != nil || len(p.Cron) != 0 || len(p.Sidecars) != 0 || model.HasVolumes(p) || p.Autoscaling != nil || len(p.Exports) != 0 || p.Workflow != nil
+	return p.HTTP != nil || p.API != nil || len(p.Cron) != 0 || len(p.Sidecars) != 0 || model.HasVolumes(p) || p.Autoscaling != nil || len(p.Exports) != 0 || p.Workflow != nil
 }
 
 // normalizeFunctionDefaults applies canonical FaaS defaults before running shared service validators.

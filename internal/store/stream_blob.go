@@ -322,7 +322,8 @@ func (s *Store) DecryptBlobChunk(name string, offset, limit int64) (chunk []byte
 		chunkStart := plainPos
 		chunkEnd := plainPos + pLen
 
-		if chunkEnd > offset && chunkStart < endTarget && pLen > 0 {
+		needDecrypt := (chunkEnd > offset && chunkStart < endTarget && pLen > 0) || (isFinal && pLen == 0)
+		if needDecrypt {
 			cipherBuf := make([]byte, cLen)
 			if _, err = io.ReadFull(f, cipherBuf); err != nil {
 				return nil, 0, false, errors.New("truncated encrypted blob chunk")
@@ -338,15 +339,17 @@ func (s *Store) DecryptBlobChunk(name string, offset, limit int64) (chunk []byte
 			if openErr != nil {
 				return nil, 0, false, errors.New("encrypted blob authentication failed")
 			}
-			sliceStart := int64(0)
-			if offset > chunkStart {
-				sliceStart = offset - chunkStart
+			if pLen > 0 && chunkEnd > offset && chunkStart < endTarget {
+				sliceStart := int64(0)
+				if offset > chunkStart {
+					sliceStart = offset - chunkStart
+				}
+				sliceEnd := pLen
+				if endTarget < chunkEnd {
+					sliceEnd = endTarget - chunkStart
+				}
+				out = append(out, plain[sliceStart:sliceEnd]...)
 			}
-			sliceEnd := pLen
-			if endTarget < chunkEnd {
-				sliceEnd = endTarget - chunkStart
-			}
-			out = append(out, plain[sliceStart:sliceEnd]...)
 		} else {
 			if _, err = f.Seek(cLen, io.SeekCurrent); err != nil {
 				return nil, 0, false, err

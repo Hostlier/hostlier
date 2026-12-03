@@ -140,6 +140,7 @@ func (c *Controller) revokeTunnel(lease TunnelLease) (any, error) {
 		broker.Close()
 		delete(c.tunnelBrokers, lease.Name)
 	}
+	c.removeTunnelIngress(c.ctx, lease.URL)
 	c.state.Generation++
 	return c.viewTunnel(lease), nil
 }

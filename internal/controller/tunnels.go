@@ -100,6 +100,20 @@ func (c *Controller) ensureTunnelIngress(ctx context.Context, publicURL string) 
 	return nil
 }
 
+type tunnelIngressCleaner interface {
+	RemoveTunnelIngress(context.Context, string) error
+}
+
+// removeTunnelIngress best-effort removes a revoked or expired tunnel route from the edge.
+func (c *Controller) removeTunnelIngress(ctx context.Context, publicURL string) {
+	if publicURL == "" {
+		return
+	}
+	if cleaner, ok := c.opts.Runtime.(tunnelIngressCleaner); ok {
+		_ = cleaner.RemoveTunnelIngress(ctx, publicURL)
+	}
+}
+
 // tunnelHost reserves the entire suffix, including unknown names and its apex.
 func (c *Controller) tunnelHost(host string) bool {
 	// An unconfigured gateway cannot publish or allocate tunnel hostnames.
@@ -158,15 +172,23 @@ func (c *Controller) startTunnelExpiry() {
 
 // expireTunnels keeps idle and active reverse connections within their approved lifetime.
 func (c *Controller) expireTunnels() {
+	var expiredURLs []string
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	// Visit every broker so idle and upgraded pipes receive the lifecycle change.
 	for name, broker := range c.tunnelBrokers {
+		lease := c.state.Tunnels[name]
 		// Expired credentials cannot keep existing reverse streams alive.
-		if !c.tunnelLive(c.state.Tunnels[name]) {
+		if !c.tunnelLive(lease) {
 			broker.Close()
 			delete(c.tunnelBrokers, name)
+			if lease.URL != "" {
+				expiredURLs = append(expiredURLs, lease.URL)
+			}
 		}
+	}
+	c.mu.Unlock()
+	for _, u := range expiredURLs {
+		c.removeTunnelIngress(c.ctx, u)
 	}
 }
 

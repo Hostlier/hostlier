@@ -109,19 +109,30 @@ export function showPendingApproval(ctx, approval, {feedback, submitButton, succ
     actions.append(link);
   }
   let cancelled = false;
+  let activeTimer = null;
+  const timers = ctx.timers;
+  const stopPolling = () => {
+    if (activeTimer !== null) {
+      clearTimeout(activeTimer);
+      timers?.delete(activeTimer);
+      activeTimer = null;
+    }
+  };
   const dismissBtn = Button({
     label: 'Dismiss',
     onClick: () => {
       cancelled = true;
+      stopPolling();
       feedback.hidden = true;
       submitButton.disabled = false;
+      ctx.onSettled?.();
     },
   });
   actions.append(dismissBtn);
   feedback.append(actions);
 
-  const timers = ctx.timers;
   const poll = async () => {
+    activeTimer = null;
     if (cancelled || !ctx.current()) return;
     try {
       const latest = await ctx.api('/api/approvals/' + encodeURIComponent(approval.id));
@@ -140,6 +151,7 @@ export function showPendingApproval(ctx, approval, {feedback, submitButton, succ
         feedback.className = 'proposal-feedback is-error';
         feedback.replaceChildren(element('p', '', `Request ${latest.status}. Submit again if needed.`));
         submitButton.disabled = false;
+        ctx.onSettled?.();
         return;
       }
     } catch {
@@ -149,11 +161,13 @@ export function showPendingApproval(ctx, approval, {feedback, submitButton, succ
       timers?.delete(timer);
       poll();
     }, 1500);
+    activeTimer = timer;
     timers?.add(timer);
   };
   const timer = setTimeout(() => {
     timers?.delete(timer);
     poll();
   }, 1500);
+  activeTimer = timer;
   timers?.add(timer);
 }

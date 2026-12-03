@@ -147,13 +147,13 @@ func validateHandshakeReply(w *Context, reply Reply, err error) error {
 
 // finishServe publishes the workflow's terminal result or exits cleanly after a durable sleep yield.
 func (p *Program) finishServe(w *Context, result any, err error) error {
-	// A durable sleep intentionally ends this pod attempt until the controller wakes it.
-	if w.yielded || errors.Is(err, errWorkflowYielded) {
-		return nil
-	}
 	// An activity failure cannot be swallowed to publish a successful workflow.
 	if w.failure != nil {
 		return w.failure
+	}
+	// A durable sleep intentionally ends this pod attempt until the controller wakes it.
+	if w.yielded || errors.Is(err, errWorkflowYielded) {
+		return nil
 	}
 	// User diagnostics stay in protected history rather than API error envelopes.
 	if err != nil {
@@ -286,6 +286,10 @@ func decodeSignalReply[T any](ctx *Context, reply Reply) (T, error) {
 // exchange stops further work after any ambiguous or rejected controller response.
 func (c *Context) exchange(message Message) (Reply, error) {
 	var reply Reply
+	// Prevent fallback or deferred activities from writing onto a yielded workflow pipe.
+	if c.yielded {
+		return reply, errWorkflowYielded
+	}
 	// A previous failed acknowledgement invalidates this process's authority.
 	if c.failure != nil {
 		return reply, c.failure

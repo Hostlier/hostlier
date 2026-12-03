@@ -57,7 +57,7 @@ func (c *Controller) pullPackage(r *http.Request, actor string) (any, error) {
 	if c.closed || c.packagePulls >= 2 {
 		return nil, model.Err("UNAVAILABLE", "Controller package download is busy or shutting down")
 	}
-	token, err := c.packagePullSecret(req.AuthSecret)
+	token, err := c.packagePullSecret(req.AuthSecret, actor)
 	// Missing or unreadable auth secrets must fail before opening outbound connections.
 	if err != nil {
 		return nil, err
@@ -113,14 +113,14 @@ func decodePackagePullRequest(r *http.Request) (packageexec.PullRequest, error) 
 	}
 	req.AuthSecret = strings.TrimPrefix(strings.TrimSpace(req.AuthSecret), "secret://")
 	// Secret references must match the controller's secret naming rules before lookup.
-	if req.AuthSecret != "" && !scopeName.MatchString(req.AuthSecret) {
+	if req.AuthSecret != "" && (strings.ContainsAny(req.AuthSecret, "/\\") || required(req.AuthSecret) != nil || len(req.AuthSecret) > 128) {
 		return req, model.Err("INVALID_REQUEST", "Invalid authSecret name")
 	}
 	return req, nil
 }
 
 // packagePullSecret decrypts one stored controller secret when explicitly requested for private package pulls.
-func (c *Controller) packagePullSecret(name string) (string, error) {
+func (c *Controller) packagePullSecret(name, actor string) (string, error) {
 	// Public package pulls require no stored secret lookup.
 	if name == "" {
 		return "", nil
@@ -129,6 +129,19 @@ func (c *Controller) packagePullSecret(name string) (string, error) {
 	// Missing secrets fail clearly so callers can create them with hostlier secret set.
 	if secret == nil || secret.Current == "" {
 		return "", model.Err("SECRET_NOT_FOUND", "Auth secret not found on controller")
+	}
+	// Never expose application-owned secrets or secrets outside a scoped actor's grant.
+	if secret.Owner != "" {
+		return "", model.Err("SCOPE_DENIED", "Auth secret cannot use an application-owned secret")
+	}
+	if client := c.state.Clients[actor]; client != nil && client.DeploymentGrant != "" {
+		g := c.state.Authorizations[client.DeploymentGrant]
+		if !c.authorizationLive(g) {
+			return "", model.Err("UNAUTHORIZED", "CLI credential expired or revoked")
+		}
+		if g.Scope != "all" && (!containsName(g.Secrets, name) || !grantSwarmMatches(g, secret.SwarmID)) {
+			return "", model.Err("SCOPE_DENIED", "Auth secret is outside the credential scope")
+		}
 	}
 	value, err := c.store.Decrypt(secret.Revisions[secret.Current])
 	// Corrupted or undecryptable secret entries must never become anonymous requests.
@@ -349,8 +362,12 @@ func (c *Controller) fetchPackageBytes(ctx context.Context, source, accept, toke
 	httpClient := c.packageHTTPClient()
 	useAuth := sendToken && token != ""
 	response, err := doPackageGET(ctx, httpClient, source, accept, token, useAuth)
-	// Hide raw transport diagnostics that could contain signed redirect URLs.
+	// Hide raw transport diagnostics that could contain signed redirect URLs,
+	// while preserving context deadline signals for packagePullError.
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, context.DeadlineExceeded
+		}
 		return nil, model.Err("PACKAGE_PULL", "Controller package download failed")
 	}
 	// Retry public endpoints anonymously if a supplied token returns HTTP 401.
@@ -365,6 +382,9 @@ func (c *Controller) fetchPackageBytes(ctx context.Context, source, accept, toke
 	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	// Reject truncated or oversized payloads before checksum verification.
 	if err != nil || int64(len(data)) > limit {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, context.DeadlineExceeded
+		}
 		return nil, model.Err("PACKAGE_PULL", "Package artifact incomplete or too large")
 	}
 	return data, nil
@@ -436,7 +456,15 @@ func safePackageHTTPDial(ctx context.Context, network, addr string) (net.Conn, e
 		}
 	}
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].String(), port))
+	var lastErr error
+	for _, ip := range ips {
+		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if dialErr == nil {
+			return conn, nil
+		}
+		lastErr = dialErr
+	}
+	return nil, lastErr
 }
 
 // safePackageRedirect enforces HTTPS redirects without embedded credentials and strips Authorization headers.

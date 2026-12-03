@@ -157,19 +157,29 @@ func (c Client) connect(ctx context.Context, target string) bool {
 	if ws.Subprotocol() != "hostlier-http-v1" {
 		return true
 	}
+	connectionCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	finished := make(chan struct{})
+	defer close(finished)
+	// A failed heartbeat releases the remote wait/relay and reconnects through its worker.
+	go heartbeat(connectionCtx, finished, ws, func() { ws.CloseNow() })
+	remote := websocket.NetConn(ctx, ws, websocket.MessageBinary)
+	// Defer dialing the local loopback service until an actual request arrives so idle sockets
+	// cannot accumulate stale 408 Request Timeout responses from the local HTTP server.
+	var first [1]byte
+	n, err := remote.Read(first[:])
+	if err != nil || n == 0 {
+		return false
+	}
 	local, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", target)
 	// Close failed transport work without exposing private connection diagnostics.
 	if err != nil {
 		return false
 	}
 	defer local.Close()
-	connectionCtx, stop := context.WithCancel(ctx)
-	defer stop()
-	finished := make(chan struct{})
-	defer close(finished)
-	// A failed heartbeat releases the local relay and reconnects through its worker.
-	go heartbeat(connectionCtx, finished, ws, func() { ws.CloseNow() })
-	remote := websocket.NetConn(ctx, ws, websocket.MessageBinary)
+	if _, err := local.Write(first[:n]); err != nil {
+		return false
+	}
 	relay(ctx, local, remote)
 	return false
 }

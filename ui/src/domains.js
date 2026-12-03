@@ -30,7 +30,11 @@ export class DomainView {
   const retrying=[];
   definitions.forEach(([key],index)=>{const result=results[index];if(result.status==='rejected'){retrying.push(key);if(this.results[key]?.status==='fulfilled')return;}this.results[key]=result;});
   const signature=JSON.stringify(Object.entries(this.results).map(([key,result])=>[key,result.status,result.status==='fulfilled'?result.value:result.reason?.message]));
-  if(signature!==this.signature){this.signature=signature;this.render();}
+  if(signature!==this.signature){
+   // Never tear down the DOM or cancel active passkey approval polling mid-flow; defer until settled.
+   if(this.approvalTimers.size>0){this.deferredRender=true;}
+   else{this.signature=signature;this.deferredRender=false;this.render();}
+  }
   const freshness=this.root.querySelector('.inventory-freshness');
   if(freshness)text(freshness,retrying.length?'Some updates delayed · Keeping last received data':`Synced ${new Date().toLocaleTimeString()} · Live controller stream`);
  }
@@ -48,6 +52,7 @@ export class DomainView {
    current:this.context.current,
    timers:this.approvalTimers,
    onComplete:()=>{this.nextRead=0;this.refresh();},
+   onSettled:()=>{if(this.deferredRender&&this.approvalTimers.size===0){this.deferredRender=false;this.nextRead=0;this.refresh();}},
   };
  }
  // Propose a controller-validated mutation through /v1/approvals using the shared proposal helper.

@@ -16,18 +16,24 @@ type Client struct{ Transport http.RoundTripper }
 
 // call bounds all provider responses and never retries mutations or follows redirects.
 func (c Client) call(ctx context.Context, method, path, token string, body any, out any) (int, error) {
-	raw, err := json.Marshal(body)
-	// Encoding failures must occur before any request is sent.
-	if err != nil {
-		return 0, errors.New("invalid provider request")
+	var bodyReader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		// Encoding failures must occur before any request is sent.
+		if err != nil {
+			return 0, errors.New("invalid provider request")
+		}
+		bodyReader = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "https://api.aiven.io/v1"+path, bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(ctx, method, "https://api.aiven.io/v1"+path, bodyReader)
 	// Stop before producing state when the provider operation fails.
 	if err != nil {
 		return 0, errors.New("invalid provider request")
 	}
 	req.Header.Set("Authorization", "aivenv1 "+token)
-	req.Header.Set("Content-Type", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	client := &http.Client{Transport: c.Transport, Timeout: 30 * time.Second, CheckRedirect: noRedirect}
 	response, err := client.Do(req)
 	// Provider messages can contain credentials; return fixed diagnostics only.

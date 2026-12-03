@@ -26,3 +26,16 @@ func (r Runner) InspectPinned(ctx context.Context, req workflow.Request, digest 
 	}
 	return *response.Inspection, nil
 }
+
+// ReconcilePinned invokes a package's optional reconcile handler through the exact approved executable.
+func (r Runner) ReconcilePinned(ctx context.Context, req workflow.Request, digest string) (workflow.Inspection, error) {
+	req.Action = "reconcile"
+	response, _, err := r.invoke(ctx, req, digest, 30*time.Second)
+	if err != nil || response.Inspection == nil || response.Result != nil || response.Prepared != nil {
+		return workflow.Inspection{}, errors.New("package reconcile unavailable")
+	}
+	if !response.Inspection.Valid() {
+		return workflow.Inspection{}, errors.New("invalid package reconcile")
+	}
+	return *response.Inspection, nil
+}

@@ -52,17 +52,65 @@ func (r *Runtime) EnsureTunnelIngress(ctx context.Context, publicURL string) err
 		}
 		return r.tunnelTLSReady(ctx, publicURL)
 	}
-	routes = append(routes, map[string]any{
+	tunnelRoute := map[string]any{
 		"@id":      "hostlier-tunnel-" + host,
 		"match":    []any{map[string]any{"host": []string{host}}},
 		"handle":   []any{map[string]any{"handler": "reverse_proxy", "upstreams": []any{map[string]any{"dial": r.options.ControllerUpstream}}, "flush_interval": -1}},
 		"terminal": true,
-	})
+	}
+	r.gatePrivateHost(host, tunnelRoute)
+	routes = append(routes, tunnelRoute)
 	server["routes"] = routes
 	if _, err = request(ctx, r.web, "POST", r.options.CaddyAdmin+"/load", configuration, nil); err != nil {
 		return err
 	}
 	return r.tunnelTLSReady(ctx, publicURL)
+}
+
+// RemoveTunnelIngress deletes a revoked or expired tunnel hostname route from the owned Caddy edge.
+func (r *Runtime) RemoveTunnelIngress(ctx context.Context, publicURL string) error {
+	if usesNginx(r.options.Proxy) {
+		return nil
+	}
+	u, err := url.Parse(publicURL)
+	if err != nil || u.Hostname() == "" {
+		return nil
+	}
+	r.edgeMu.Lock()
+	defer r.edgeMu.Unlock()
+	data, err := request(ctx, r.web, "GET", r.options.CaddyAdmin+"/config/", nil, nil)
+	if err != nil {
+		return err
+	}
+	configuration := map[string]any{}
+	if string(data) != "null" && json.Unmarshal(data, &configuration) != nil {
+		return nil
+	}
+	apps, _ := configuration["apps"].(map[string]any)
+	httpApp, _ := apps["http"].(map[string]any)
+	servers, _ := httpApp["servers"].(map[string]any)
+	server, _ := servers["hostlier"].(map[string]any)
+	if server == nil {
+		return nil
+	}
+	routes, _ := server["routes"].([]any)
+	targetID := "hostlier-tunnel-" + u.Hostname()
+	filtered := make([]any, 0, len(routes))
+	removed := false
+	for _, raw := range routes {
+		m, _ := raw.(map[string]any)
+		if id, _ := m["@id"].(string); id == targetID {
+			removed = true
+			continue
+		}
+		filtered = append(filtered, raw)
+	}
+	if !removed {
+		return nil
+	}
+	server["routes"] = filtered
+	_, err = request(ctx, r.web, "POST", r.options.CaddyAdmin+"/load", configuration, nil)
+	return err
 }
 
 func tunnelRouteMatchesHost(route map[string]any, host string) bool {
@@ -135,6 +183,11 @@ func (r *Runtime) tunnelTLSReady(ctx context.Context, publicURL string) error {
 // EnsureTunnelIngress keeps Kubernetes workloads behind the same owned edge.
 func (k *K3s) EnsureTunnelIngress(ctx context.Context, publicURL string) error {
 	return k.base.EnsureTunnelIngress(ctx, publicURL)
+}
+
+// RemoveTunnelIngress removes a revoked or expired tunnel route from the owned edge.
+func (k *K3s) RemoveTunnelIngress(ctx context.Context, publicURL string) error {
+	return k.base.RemoveTunnelIngress(ctx, publicURL)
 }
 
 var _ model.TunnelIngressRuntime = (*Runtime)(nil)

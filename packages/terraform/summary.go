@@ -25,13 +25,14 @@ func summarize(raw []byte) ([]string, error) {
 	counts := map[string]int{}
 	// Process only the explicitly declared identities or bindings for this operation.
 	for _, resource := range plan.ResourceChanges {
+		// Replacements carry ["delete","create"] or ["create","delete"]; count them once as replace.
+		if len(resource.Change.Actions) > 1 {
+			counts["replace"]++
+			continue
+		}
 		// Process only the explicitly declared identities or bindings for this operation.
 		for _, action := range resource.Change.Actions {
 			counts[action]++
-		}
-		// Reject an identity or visibility mismatch before publishing the operation result.
-		if len(resource.Change.Actions) > 1 {
-			counts["replace"]++
 		}
 	}
 	return []string{fmt.Sprintf("Resources: create %d, update %d, delete %d, replace %d, unchanged %d. Costs and exposure are not inferred.", counts["create"], counts["update"], counts["delete"], counts["replace"], counts["no-op"])}, nil

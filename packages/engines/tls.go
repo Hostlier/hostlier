@@ -70,6 +70,10 @@ func postgresTLS(base *tls.Config, requireMode bool, req workflow.Request) (*tls
 			config.MinVersion = tls.VersionTLS12
 			return config, nil
 		}
+		// When a custom CA is supplied alongside sslmode=require, upgrade to full verified TLS.
+		upgraded := base.Clone()
+		upgraded.InsecureSkipVerify = false
+		return trustedTLS(upgraded, req)
 	}
 	return trustedTLS(base, req)
 }

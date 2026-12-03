@@ -48,7 +48,7 @@ func parse(args []string) (arguments, error) {
 		}
 		key := strings.TrimPrefix(value, "--")
 		// Reject duplicate flags so a later value cannot silently override earlier intent.
-		if _, ok := result.flags[key]; ok && !repeatableFlag(result, key) {
+		if _, ok := result.flags[key]; ok && !repeatableFlag(key) {
 			return result, model.Err("ARGUMENTS", "Duplicate --"+key)
 		}
 		// Recognized boolean flags do not consume a positional value.
@@ -62,27 +62,21 @@ func parse(args []string) (arguments, error) {
 			}
 			i++
 			result.flags[key] = args[i]
-			// Ordered multi-value flags retain every supplied value in invocation order.
-			if repeatableFlag(result, key) {
+			// Ordered multi-value flags retain every supplied value in invocation order regardless of position.
+			if repeatableFlag(key) {
 				result.repeated[key] = append(result.repeated[key], args[i])
 			}
 		} else {
 			return result, model.Err("ARGUMENTS", "Unknown option --"+key)
 		}
 	}
-	// The UI template switch belongs to project creation.
-	if result.flags["ui"] != "" && !supportsUIInit(result) {
-		return result, model.Err("ARGUMENTS", "--ui requires hostlier init --package NAME")
-	}
 	return result, nil
 }
 
 // repeatableFlag permits ordered multi-value options for Compose init and deploy-time variables.
-func repeatableFlag(args arguments, key string) bool {
-	if key == "var" || key == "var-file" {
-		return true
-	}
-	return len(args.args) > 0 && args.args[0] == "init" && (key == "compose" || key == "profile")
+// Non-init commands enforce single-value restrictions after grouped command routing in validateInvocationFlags.
+func repeatableFlag(key string) bool {
+	return key == "var" || key == "var-file" || key == "compose" || key == "profile"
 }
 
 // readInput bounds stdin consumption to prevent unbounded secret input.

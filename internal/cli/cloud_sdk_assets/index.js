@@ -32279,11 +32279,15 @@ async function controllerRunner(options) {
     }
     throw new Error("Hostlier plan stayed stale");
   }
+  function flagValue(args, name) {
+    const index = args.indexOf(name);
+    return index >= 0 && index + 1 < args.length ? args[index + 1] : void 0;
+  }
   return async (args, { signal, input } = {}) => {
     const [command, target] = args;
     let result;
     if (command === "validate") {
-      const path = args[args.indexOf("--file") + 1];
+      const path = flagValue(args, "--file");
       if (!path) throw new Error("Hostlier project file required");
       const source = await readFile(path, "utf8");
       const document = import_yaml.default.parseDocument(source, { uniqueKeys: true, strict: true });
@@ -32291,16 +32295,21 @@ async function controllerRunner(options) {
       if (document.errors.length || document.warnings.length || !(project?.source?.image || project?.image)) throw new Error("Invalid Hostlier cloud project");
       result = {};
     } else if (command === "deploy" || command === "update") {
-      const path = args[args.indexOf("--file") + 1];
+      const path = flagValue(args, "--file");
+      if (!path) throw new Error("Hostlier project file required");
       const project = import_yaml.default.parse(await readFile(path, "utf8"));
       return plan(project, command, signal);
     } else if (command === "scale") {
-      const cpu = args[args.indexOf("--cpu") + 1];
-      const memory = args[args.indexOf("--memory") + 1];
+      const cpu = flagValue(args, "--cpu");
+      const memory = flagValue(args, "--memory");
       return plan(async () => {
         const current = await commandJSON("GET", `/v1/apps/${encodeURIComponent(target)}`, void 0, signal);
         const project = structuredClone(current.spec);
-        project.resources = { ...project.resources ?? {}, cpu, memory };
+        project.resources = {
+          ...project.resources ?? {},
+          ...cpu !== void 0 ? { cpu } : {},
+          ...memory !== void 0 ? { memory } : {}
+        };
         delete project.sleepAfter;
         delete project.autoscaling;
         return project;
@@ -32315,7 +32324,8 @@ async function controllerRunner(options) {
     } else if (command === "cron") {
       const path = cronPath(args[2]);
       if (target === "status" || target === "history" || target === "logs") {
-        const tail = args.includes("--tail") ? Number(args[args.indexOf("--tail") + 1]) : void 0;
+        const rawTail = flagValue(args, "--tail");
+        const tail = rawTail !== void 0 ? Number(rawTail) : void 0;
         const route = target === "logs" ? cronLogPath(path, args[3], tail) : path + (target === "history" ? "/runs" : "");
         result = await commandJSON("GET", route, void 0, signal);
       } else {
@@ -32344,7 +32354,7 @@ async function controllerRunner(options) {
       const name = args[2];
       const value = Buffer.from(input).toString("utf8");
       if (!value || value.includes("\0")) throw new Error("Invalid Hostlier secret input");
-      const owner = args.includes("--app") ? args[args.indexOf("--app") + 1] : void 0;
+      const owner = flagValue(args, "--app");
       const body = { value, requestId: requestId(), ...owner ? { owner } : {} };
       result = await approved("PUT", `/v1/secrets/${encodeURIComponent(name)}`, body, signal);
     } else if (command === "secret" && target === "delete") {
@@ -33420,6 +33430,23 @@ function normalizeCron(project) {
   }
   for (const schedule of Object.values(project.cron ?? {})) normalize(schedule);
 }
+function normalizeSecretRefs(project) {
+  if (!project || typeof project !== "object") return;
+  const strip = (v) => typeof v === "string" && v.startsWith("secret://") ? v.slice("secret://".length) : v;
+  if (project.secrets && typeof project.secrets === "object") {
+    for (const [k, v] of Object.entries(project.secrets)) project.secrets[k] = strip(v);
+  }
+  if (project.configs && typeof project.configs === "object") {
+    for (const cfg of Object.values(project.configs)) {
+      if (cfg && typeof cfg === "object" && cfg.secret !== void 0) cfg.secret = strip(cfg.secret);
+    }
+  }
+  if (project.auth?.secret !== void 0) project.auth.secret = strip(project.auth.secret);
+  if (project.api?.auth?.secret !== void 0) project.api.auth.secret = strip(project.api.auth.secret);
+  if (project.sidecars && typeof project.sidecars === "object") {
+    for (const member of Object.values(project.sidecars)) normalizeSecretRefs(member);
+  }
+}
 async function atomicWrite(path, value) {
   const temporary = `${path}.${process.pid}.tmp`;
   try {
@@ -33695,11 +33722,14 @@ async function createHostlierCloud(options) {
         if (record.bundleDigest !== digest || record.project?.name !== name || !["deploy", "update", "compute"].includes(record.action)) throw new Error("Invalid or mismatched pending Hostlier operation");
         const status = await readStatus(name, signal, directory);
         const actual = confirmedSpec(status, name);
+        const actualNormalized = structuredClone(actual);
+        normalizeSecretRefs(actualNormalized);
         const wanted = parseProject(render(record.project));
         wanted.image = actual.image;
         if (wanted.source) wanted.source.image = actual.image;
         normalizeCron(wanted);
-        if (!ready(status) || actual.image !== expectedImageDigest || !isDeepStrictEqual(wanted, actual)) throw new Error("Pending operation is not confirmed ready with the exact desired project; reconcile manually");
+        normalizeSecretRefs(wanted);
+        if (!ready(status) || actual.image !== expectedImageDigest || !isDeepStrictEqual(wanted, actualNormalized)) throw new Error("Pending operation is not confirmed ready with the exact desired project; reconcile manually");
         const metadata = { name, bundleDigest: digest };
         if (record.action === "deploy") metadata.createDigest = createDigest(record.project);
         await finish(directory, actual, metadata);

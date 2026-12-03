@@ -76,15 +76,18 @@ func (c *Controller) scaleSpecification(spec model.Project) (model.Project, map[
 		return spec, nil, err
 	}
 	prior.Resources = spec.Resources
+	prior.Requests = spec.Requests
 	prior.Replicas = spec.Replicas
-	// Manual scale explicitly revokes delegation; only deploy can approve it again.
-	prior.SleepAfter = ""
-	prior.Autoscaling = nil
-	spec.SleepAfter = ""
-	spec.Autoscaling = nil
+	// Manual scale explicitly revokes delegation when cleared or replaced; preserve when untouched.
+	if spec.SleepAfter == "" {
+		prior.SleepAfter = ""
+	}
+	if spec.Autoscaling == nil {
+		prior.Autoscaling = nil
+	}
 	// Changes to images, routes, dependencies or workflow inputs need an ordinary deployment.
 	if config.Fingerprint(prior) != config.Fingerprint(spec) {
-		return spec, nil, model.Err("INVALID_SCALE", "Scale may change only CPU, memory and replicas")
+		return spec, nil, model.Err("INVALID_SCALE", "Scale may change only CPU, memory, requests and replicas")
 	}
 	return spec, app.SecretRefs, nil
 }

@@ -80,11 +80,19 @@ func (c *Controller) removeDomain(r *http.Request, p []string) (any, error) {
 	if err := emptyBody(r); err != nil {
 		return nil, err
 	}
+	target, err := config.NormalizeDomain(p[2])
+	if err != nil {
+		target = p[2]
+	}
 	domains := []string{}
 	// Process the full allowlist before committing an authoritative domain update.
 	for _, domain := range c.state.Domains {
+		norm, normErr := config.NormalizeDomain(domain)
+		if normErr != nil {
+			norm = domain
+		}
 		// Retain every allowlisted domain except the requested removal.
-		if domain != p[2] {
+		if norm != target {
 			domains = append(domains, domain)
 		}
 	}

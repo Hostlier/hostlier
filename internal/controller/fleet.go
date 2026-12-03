@@ -334,8 +334,8 @@ func (c *Controller) validHostPlan(result any, request humanRequest) bool {
 
 // fleetForwardPath preserves bounded history filters without changing approved mutation paths.
 func fleetForwardPath(r *http.Request, path string) string {
-	// Preserve read-only history and log selectors when delegating to the box.
-	if r.Method == http.MethodGet && (path == "/v1/telemetry/history" || path == "/v1/logs" || strings.HasPrefix(path, "/v1/apps/") && strings.HasSuffix(path, "/logs")) && r.URL.RawQuery != "" {
+	// Preserve read-only history, log, and backup chunk export selectors when delegating to the box.
+	if r.Method == http.MethodGet && (path == "/v1/telemetry/history" || path == "/v1/logs" || (strings.HasPrefix(path, "/v1/apps/") && strings.HasSuffix(path, "/logs")) || strings.HasSuffix(path, "/chunks")) && r.URL.RawQuery != "" {
 		return path + "?" + r.URL.RawQuery
 	}
 	return path

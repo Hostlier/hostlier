@@ -157,6 +157,11 @@ func groupEnvironment(p model.Project, member, version string, values map[string
 		if !ok || strings.Contains(env, "/") {
 			continue
 		}
+		// Sidecars may receive only environment variables declared in their own secrets or bindings,
+		// preventing namespace collisions with reserved prefixes such as "files/" or "auth/".
+		if member != "" && p.Secrets[env] == "" && p.Bindings[env] == "" {
+			continue
+		}
 		out = append(out, map[string]any{"name": env, "valueFrom": map[string]any{"secretKeyRef": map[string]string{"name": version, "key": strings.ReplaceAll(key, "/", ".")}}})
 	}
 	return out

@@ -30,7 +30,7 @@ func Compose(d Definition, invocation Invocation) (workflow.Spec, error) {
 	result := workflow.Spec{Bindings: d.Bindings, ProductPolicy: d.Policy, Product: &workflow.ProductIdentity{Name: d.Name, Revision: d.Revision}}
 	// Expand each declaration independently into a detached package step.
 	for _, step := range d.Steps {
-		expanded, err := expandStep(step, values, secrets)
+		expanded, err := expandStep(step, d.Inputs, values, secrets)
 		// Reject references before returning any partially composed graph.
 		if err != nil {
 			return workflow.Spec{}, err
@@ -89,12 +89,46 @@ func validInput(input Input, value any) bool {
 	}
 	// Enum values are explicit public constants.
 	for _, allowed := range input.Enum {
+		// Compare integers numerically so JSON float64 and YAML/Go int representations agree.
+		if input.Type == "integer" {
+			a, okA := int64Value(value)
+			b, okB := int64Value(allowed)
+			if okA && okB && a == b {
+				return true
+			}
+			continue
+		}
 		// Accept an explicitly listed value without string or numeric coercion.
 		if reflect.DeepEqual(value, allowed) {
 			return true
 		}
 	}
 	return false
+}
+
+// int64Value extracts an exact integral value from YAML or JSON numeric types.
+func int64Value(value any) (int64, bool) {
+	switch v := value.(type) {
+	case int:
+		return int64(v), true
+	case int64:
+		return v, true
+	case int32:
+		return int64(v), true
+	case uint:
+		if uint64(v) <= 1<<63-1 {
+			return int64(v), true
+		}
+	case uint64:
+		if v <= 1<<63-1 {
+			return int64(v), true
+		}
+	case float64:
+		if v >= -9007199254740991 && v <= 9007199254740991 && v == float64(int64(v)) {
+			return int64(v), true
+		}
+	}
+	return 0, false
 }
 
 // scalarType recognizes JSON/YAML-compatible scalar values without coercing strings.
@@ -159,7 +193,7 @@ func resolveSecrets(declared []string, supplied map[string]string) (map[string]s
 }
 
 // expandStep copies a package declaration before substituting explicit approved inputs.
-func expandStep(s Step, values map[string]any, secrets map[string]string) (workflow.Step, error) {
+func expandStep(s Step, schema map[string]Input, values map[string]any, secrets map[string]string) (workflow.Step, error) {
 	raw, err := json.Marshal(s.Step)
 	// Only JSON-compatible public configuration belongs in an executable request.
 	if err != nil {
@@ -174,12 +208,13 @@ func expandStep(s Step, values map[string]any, secrets map[string]string) (workf
 	result.Secrets = nonNilSecrets(result.Secrets)
 	// Public values bind only explicitly named top-level configuration fields.
 	for field, input := range s.ConfigInputs {
-		value, ok := values[input]
-		// Missing references and duplicate constant/bound settings are rejected.
-		if !ok || result.Config[field] != nil {
+		if _, declared := schema[input]; !declared || result.Config[field] != nil {
 			return result, errors.New("invalid product configuration input")
 		}
-		result.Config[field] = value
+		// Omitted optional inputs leave the package's own default untouched.
+		if value, ok := values[input]; ok {
+			result.Config[field] = value
+		}
 	}
 	// Stored references never pass through public input values.
 	for alias, input := range s.SecretInputs {

@@ -32,19 +32,33 @@ type payload struct {
 func (p Package) Handle(ctx context.Context, req workflow.Request) (workflow.Response, error) {
 	// Requests cannot change the installed provider identity or protocol version.
 	if req.Version != 1 || req.Step.Package != p.Provider {
-		return workflow.Response{}, errors.New("invalid package request")
+		err := errors.New("invalid package request")
+		if req.Action == "apply" {
+			return workflow.Response{}, workflow.NotStartedReason("usefused_invalid_request", err)
+		}
+		return workflow.Response{}, err
 	}
 	// Validate engine and provisioning mode locally before contacting Fused.
 	if err := p.validateDeployment(req); err != nil {
+		if req.Action == "apply" {
+			return workflow.Response{}, workflow.NotStartedReason("usefused_invalid_config", err)
+		}
 		return workflow.Response{}, err
 	}
-	input := Input{Version: 1, Action: req.Action, Provider: p.Provider, Key: req.Key, Spec: req.Step.Config, Previous: req.Previous, Inputs: privateInputs(req)}
+	priv, err := privateInputs(req)
+	if err != nil {
+		if req.Action == "apply" {
+			return workflow.Response{}, workflow.NotStartedReason("usefused_ambiguous_input", err)
+		}
+		return workflow.Response{}, err
+	}
+	input := Input{Version: 1, Action: req.Action, Provider: p.Provider, Key: req.Key, Spec: req.Step.Config, Previous: req.Previous, Inputs: priv}
 	// Only apply requests carry a reviewed remote mutation plan.
 	if req.Action == "apply" {
 		var approved payload
 		// A changed installed endpoint or specification requires a new approval.
 		if json.Unmarshal(req.Prepared, &approved) != nil || approved.Fingerprint != p.fingerprint(req) {
-			return workflow.Response{}, errors.New("Usefused package configuration changed after approval")
+			return workflow.Response{}, workflow.NotStartedReason("usefused_plan_changed", errors.New("Usefused package configuration changed after approval"))
 		}
 		input.Plan = approved.Remote
 	} else if req.Action != "plan" { // Reject any implicit destructive or lifecycle action.
@@ -87,17 +101,21 @@ func (p Package) fingerprint(req workflow.Request) string {
 }
 
 // privateInputs forwards only the database connection; provider tokens remain in Fused buckets.
-func privateInputs(req workflow.Request) map[string]string {
+func privateInputs(req workflow.Request) (map[string]string, error) {
 	values := map[string]string{}
+	fromInput, fromSecret := req.Inputs["connection"], req.Secrets["connection"]
+	if fromInput != "" && fromSecret != "" {
+		return nil, errors.New("ambiguous database connection input")
+	}
 	// Existing database creation may use a connection from an earlier workflow step.
-	if connection := req.Inputs["connection"]; connection != "" {
-		values["connection"] = connection
+	if fromInput != "" {
+		values["connection"] = fromInput
 	}
 	// A direct protected administrative connection is the alternative source.
-	if connection := req.Secrets["connection"]; connection != "" {
-		values["connection"] = connection
+	if fromSecret != "" {
+		values["connection"] = fromSecret
 	}
-	return values
+	return values, nil
 }
 
 // validateDeployment reuses the package capability schemas while Fused owns provider credentials.

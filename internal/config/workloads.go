@@ -252,7 +252,7 @@ func validateCommands(p model.Project) error {
 
 // invalidMember excludes nested ownership and scheduling from sidecar declarations.
 func invalidMember(name string, m model.Project) bool {
-	return !nameRE.MatchString(name) || name == "app" || m.Kind == model.CronKind || m.Kind == model.FunctionKind || m.Kind == model.WorkflowKind || len(m.Cron) > 0 || len(m.Sidecars) > 0 || m.Replicas != nil || m.Workflow != nil || len(m.Dependencies) > 0
+	return !nameRE.MatchString(name) || name == "app" || name == "files" || name == "auth" || m.Kind == model.CronKind || m.Kind == model.FunctionKind || m.Kind == model.WorkflowKind || len(m.Cron) > 0 || len(m.Sidecars) > 0 || m.Replicas != nil || m.Workflow != nil || len(m.Dependencies) > 0
 }
 
 // legacyProcessFields groups v2-only process data so legacy validation stays explicit.

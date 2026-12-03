@@ -39,10 +39,16 @@ func redisApply(ctx context.Context, req workflow.Request, c Config, p payload) 
 		return workflow.Result{}, redisCreateUserError(err)
 	}
 	u.User = url.UserPassword(p.Credentials.Username, p.Credentials.Password)
+	// Strip client_name because the scoped ACL user does not grant +client|setname.
+	if q := u.Query(); q.Has("client_name") {
+		q.Del("client_name")
+		u.RawQuery = q.Encode()
+	}
 	scoped, err := redisOptions(u.String(), req)
 	if err != nil { // Require successful completion before using the returned engine state.
 		return workflow.Result{}, err
 	}
+	scoped.ClientName = ""
 	app := redis.NewClient(scoped)
 	defer app.Close()
 	if err = app.Ping(ctx).Err(); err != nil { // Reject the operation: redis scoped authentication failed.

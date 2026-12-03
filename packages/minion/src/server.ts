@@ -51,8 +51,8 @@ function applyBasePathHtml(html: string, basePath: string): string {
     result = result.includes('</head>') ? result.replace('</head>', () => `${meta}</head>`) : `${meta}${result}`;
   }
   result = result
-    .replace('href="/ui.css"', `href="${escapeAttr(basePath)}/ui.css"`)
-    .replace('src="/ui.js"', `src="${escapeAttr(basePath)}/ui.js"`);
+    .replace('href="/ui.css"', () => `href="${escapeAttr(basePath)}/ui.css"`)
+    .replace('src="/ui.js"', () => `src="${escapeAttr(basePath)}/ui.js"`);
   return result;
 }
 
@@ -263,7 +263,10 @@ export function createMinionServer(app: Minion, options: ServerOptions): Server 
         { transport: options.transport, user, signal },
         () => action.execute({ input: parsed.data, user, signal, setCookie }),
       );
-      if (signal.aborted || response.destroyed || response.writableEnded) return;
+      if (signal.aborted || response.destroyed || response.writableEnded) {
+        try { await iterable[Symbol.asyncIterator]().return?.(); } catch { /* Ignore cleanup failure on aborted stream. */ }
+        return;
+      }
 
       const sseHeaders: Record<string, string | string[]> = {
         'Content-Type': 'text/event-stream; charset=utf-8',
@@ -318,10 +321,10 @@ export function createMinionServer(app: Minion, options: ServerOptions): Server 
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const rawPath = (request.url ?? '/').split('?')[0]!;
     // Container/loopback health probes always hit /healthz even when publicly mounted under a basePath.
-    if (rawPath === '/healthz' && request.method === 'GET') { json(response, 200, { status: 'ready' }); return; }
+    if (rawPath === '/healthz' && (request.method === 'GET' || request.method === 'HEAD')) { json(response, 200, { status: 'ready' }); return; }
     const path = stripBasePath(rawPath, basePath);
     if (path === null) { json(response, 404, { error: { code: 'NOT_FOUND' } }); return; }
-    if (path === '/healthz' && request.method === 'GET') { json(response, 200, { status: 'ready' }); return; }
+    if (path === '/healthz' && (request.method === 'GET' || request.method === 'HEAD')) { json(response, 200, { status: 'ready' }); return; }
     if (path === '/' && !options.uiDirectory && !options.renderPage) {
       if (request.method !== 'GET' && request.method !== 'HEAD') {
         response.setHeader('Allow', 'GET, HEAD');

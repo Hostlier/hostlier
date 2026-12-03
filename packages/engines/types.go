@@ -20,6 +20,7 @@ type Package struct{ Engine string }
 type payload struct {
 	Fingerprint        string
 	InspectFingerprint string `json:"InspectFingerprint,omitempty"`
+	StepFingerprint    string `json:"StepFingerprint,omitempty"`
 	Credentials        model.ResourceCredentials
 }
 

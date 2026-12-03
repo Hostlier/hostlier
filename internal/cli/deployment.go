@@ -178,6 +178,12 @@ func (s *session) deploymentRoute(spec model.Project) (model.Project, string, er
 	if spec.Endpoint != nil {
 		spec.Endpoint.Route = spec.Route
 	}
+	// Keep workflow api.route aligned with --route overrides before re-validating.
+	if spec.Kind == model.WorkflowKind && spec.API != nil {
+		apiCopy := *spec.API
+		apiCopy.Route = spec.Route
+		spec.API = &apiCopy
+	}
 	spec, err := config.ValidateProject(spec)
 	return spec, source, err
 }

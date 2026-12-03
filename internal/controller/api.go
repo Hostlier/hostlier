@@ -171,6 +171,20 @@ func (c *Controller) enrollmentRate(r *http.Request, p []string) error {
 	if splitErr != nil {
 		rateKey = r.RemoteAddr
 	}
+	// When traffic arrives via the local Caddy/Nginx reverse proxy on loopback, use the
+	// rightmost non-loopback IP from X-Forwarded-For so external clients do not share one bucket.
+	if ip := net.ParseIP(rateKey); ip != nil && ip.IsLoopback() {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			parts := strings.Split(xff, ",")
+			for i := len(parts) - 1; i >= 0; i-- {
+				candidate := strings.TrimSpace(parts[i])
+				if parsed := net.ParseIP(candidate); parsed != nil && !parsed.IsLoopback() {
+					rateKey = parsed.String()
+					break
+				}
+			}
+		}
+	}
 	limit := 60
 	// Keep polling in its own larger budget so it cannot exhaust issuance quota.
 	if len(p) == 3 && p[2] == "poll" {

@@ -137,7 +137,11 @@ func (d *Definition[C, P, S, O]) Handle(ctx context.Context, r workflow.Request)
 	var envelope preparedEnvelope
 	// Keep private preparation within its bounded validated contract.
 	if json.Unmarshal(r.Prepared, &envelope) != nil || !matchesEnvelopeIdentity(r, envelope) {
-		return workflow.Response{}, errors.New("prepared identity changed")
+		err := errors.New("prepared identity changed")
+		if r.Action == "apply" {
+			return workflow.Response{}, workflow.NotStartedReason("package_identity_changed", err)
+		}
+		return workflow.Response{}, err
 	}
 	p, err := d.Prepared.Decode(envelope.Payload)
 	// Stop before publishing an incomplete or invalid preparation.
@@ -341,8 +345,8 @@ func inspectRequestIdentity(r workflow.Request, deferred []string) string {
 
 // requestIdentity hashes stable intent without exposing private values in diagnostics.
 func requestIdentity(r workflow.Request, deferred []string) string {
-	// Only project hooks may receive new values after a predecessor executes.
-	if r.Step.Hook == workflow.ProjectDeployHook && len(deferred) > 0 {
+	// Strip only declared upstream input values that were unavailable during planning.
+	if len(deferred) > 0 {
 		r.Inputs = maps.Clone(r.Inputs)
 		// Remove only unresolved aliases recorded in this prepared envelope.
 		for _, alias := range deferred {
@@ -362,8 +366,7 @@ func requestIdentity(r workflow.Request, deferred []string) string {
 // deferredHookInputs keeps reviewed producer references in the identity when their
 // private values will first be available after an approved predecessor runs.
 func deferredHookInputs(r workflow.Request) []string {
-	// Ordinary workflow plan identities keep their original wire encoding.
-	if r.Step.Hook != workflow.ProjectDeployHook {
+	if len(r.Step.Inputs) == 0 {
 		return nil
 	}
 	var deferred []string

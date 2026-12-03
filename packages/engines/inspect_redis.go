@@ -101,11 +101,16 @@ const redisCommands = "-@all +ping +get +set +del +exists +expire +pexpire +ttl 
 // redisObservedResult verifies scoped login before exposing an observed ACL user's private URL.
 func redisObservedResult(ctx context.Context, req workflow.Request, c Config, p payload, u *url.URL) (workflow.Inspection, error) {
 	u.User = url.UserPassword(p.Credentials.Username, p.Credentials.Password)
+	if q := u.Query(); q.Has("client_name") {
+		q.Del("client_name")
+		u.RawQuery = q.Encode()
+	}
 	options, err := redisOptions(u.String(), req)
 	// Require verified transport for scoped authentication too.
 	if err != nil {
 		return uncertain(), nil
 	}
+	options.ClientName = ""
 	app := redis.NewClient(options)
 	defer app.Close()
 	// A live authenticated PONG is required before the application consumes bindings.

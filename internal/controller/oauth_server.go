@@ -234,6 +234,9 @@ func (c *Controller) serveOAuthRegister(w http.ResponseWriter, r *http.Request) 
 		c.state.OAuthClients = map[string]*OAuthClient{}
 	}
 	if len(c.state.OAuthClients) >= 200 {
+		c.pruneOAuthClients()
+	}
+	if len(c.state.OAuthClients) >= 200 {
 		oauthWriteError(w, http.StatusTooManyRequests, "temporarily_unavailable", "Registered OAuth client limit reached")
 		return
 	}
@@ -253,7 +256,8 @@ func (c *Controller) serveOAuthRegister(w http.ResponseWriter, r *http.Request) 
 		CreatedAt:    c.opts.Now().UnixMilli(),
 	}
 	c.state.OAuthClients[id] = rec
-	c.state.Generation++
+	// Do not increment c.state.Generation on unauthenticated client registration so
+	// concurrent operator plans and passkey ceremonies cannot be aborted with STALE_PLAN.
 	if err := c.store.Save(c.state); err != nil {
 		delete(c.state.OAuthClients, id)
 		oauthWriteError(w, http.StatusInternalServerError, "server_error", "Could not persist OAuth client")
@@ -625,6 +629,10 @@ func (c *Controller) oauthExchangeCode(w http.ResponseWriter, params map[string]
 	}
 	c.state.Generation++
 	if err := c.store.Save(c.state); err != nil {
+		delete(c.state.Clients, deviceID)
+		delete(c.state.Authorizations, grantID)
+		delete(c.state.OAuthTokens, tokID)
+		c.state.Generation--
 		oauthWriteError(w, http.StatusInternalServerError, "server_error", "Could not persist OAuth token")
 		return
 	}
@@ -677,11 +685,14 @@ func (c *Controller) oauthRefreshToken(w http.ResponseWriter, params map[string]
 	if grant.ExpiresAt > 0 && grant.ExpiresAt < accessExp {
 		accessExp = grant.ExpiresAt
 	}
+	prevAccess, prevRefresh, prevExp := tok.AccessHash, tok.RefreshHash, tok.AccessExpiresAt
 	tok.AccessHash = verifier(nextAccess)
 	tok.RefreshHash = verifier(nextRefresh)
 	tok.AccessExpiresAt = accessExp
 	c.state.Generation++
 	if err := c.store.Save(c.state); err != nil {
+		tok.AccessHash, tok.RefreshHash, tok.AccessExpiresAt = prevAccess, prevRefresh, prevExp
+		c.state.Generation--
 		oauthWriteError(w, http.StatusInternalServerError, "server_error", "Could not persist rotated token")
 		return
 	}
@@ -695,6 +706,49 @@ func (c *Controller) oauthRefreshToken(w http.ResponseWriter, params map[string]
 	})
 }
 
+// pruneOAuthClients removes revoked or stale unreferenced dynamic OAuth clients so the cap cannot be exhausted.
+func (c *Controller) pruneOAuthClients() {
+	inUse := map[string]bool{}
+	now := c.opts.Now().UnixMilli()
+	for _, tok := range c.state.OAuthTokens {
+		if !tok.Revoked && tok.RefreshExpiresAt > now {
+			inUse[tok.OAuthClientID] = true
+		}
+	}
+	nowTime := c.opts.Now()
+	for _, req := range c.access.OAuthRequests {
+		if nowTime.Before(req.ExpiresAt) {
+			inUse[req.ClientID] = true
+		}
+	}
+	staleBefore := c.opts.Now().Add(-24 * time.Hour).UnixMilli()
+	for id, cl := range c.state.OAuthClients {
+		if inUse[id] {
+			continue
+		}
+		if cl.Revoked || cl.CreatedAt < staleBefore {
+			delete(c.state.OAuthClients, id)
+		}
+	}
+	// If still at capacity after pruning revoked/stale clients, evict the oldest unreferenced registrations.
+	for len(c.state.OAuthClients) >= 200 {
+		oldestID := ""
+		var oldestAt int64
+		for id, cl := range c.state.OAuthClients {
+			if inUse[id] {
+				continue
+			}
+			if oldestID == "" || cl.CreatedAt < oldestAt {
+				oldestID, oldestAt = id, cl.CreatedAt
+			}
+		}
+		if oldestID == "" {
+			break
+		}
+		delete(c.state.OAuthClients, oldestID)
+	}
+}
+
 // serveOAuthRevoke implements RFC 7009 immediate revocation across OAuth token, Client, and Authorization.
 func (c *Controller) serveOAuthRevoke(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 8192)
@@ -703,30 +757,41 @@ func (c *Controller) serveOAuthRevoke(w http.ResponseWriter, r *http.Request) {
 		oauthWriteError(w, http.StatusBadRequest, "invalid_request", "Malformed revocation request")
 		return
 	}
+	c.mu.Lock()
+	if err := c.enrollmentRate(r, []string{"v1", "oauth", "revoke"}); err != nil {
+		c.mu.Unlock()
+		oauthWriteError(w, http.StatusTooManyRequests, "temporarily_unavailable", err.Error())
+		return
+	}
 	raw := params["token"]
 	if raw != "" {
 		hash := verifier(raw)
-		c.mu.Lock()
 		changed := false
 		for _, tok := range c.state.OAuthTokens {
 			if subtle.ConstantTimeCompare([]byte(tok.AccessHash), []byte(hash)) == 1 || subtle.ConstantTimeCompare([]byte(tok.RefreshHash), []byte(hash)) == 1 {
-				tok.Revoked = true
-				if cl := c.state.Clients[tok.ClientID]; cl != nil {
+				if !tok.Revoked {
+					tok.Revoked = true
+					changed = true
+				}
+				if cl := c.state.Clients[tok.ClientID]; cl != nil && !cl.Revoked {
 					cl.Revoked = true
+					changed = true
 				}
-				if g := c.state.Authorizations[tok.GrantID]; g != nil {
+				if g := c.state.Authorizations[tok.GrantID]; g != nil && !g.Revoked {
 					g.Revoked = true
+					changed = true
 				}
-				changed = true
-				c.log("OAuth token revoked: "+tok.ClientID, "", "warn")
+				if changed {
+					c.log("OAuth token revoked: "+tok.ClientID, "", "warn")
+				}
 			}
 		}
 		if changed {
 			c.state.Generation++
 			_ = c.store.Save(c.state)
 		}
-		c.mu.Unlock()
 	}
+	c.mu.Unlock()
 	oauthWriteJSON(w, http.StatusOK, map[string]bool{"revoked": true})
 }
 

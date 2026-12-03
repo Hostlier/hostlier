@@ -165,6 +165,19 @@ func parseInvocation(args []string) (arguments, error) {
 
 // validateInvocationFlags enforces command-scoped flags after grouped command normalization.
 func validateInvocationFlags(parsed arguments) error {
+	// Reject repeated --compose or --profile outside hostlier init (including grouped hostlier app init).
+	if len(parsed.args) == 0 || parsed.args[0] != "init" {
+		if len(parsed.repeated["compose"]) > 1 {
+			return model.Err("ARGUMENTS", "Duplicate --compose")
+		}
+		if len(parsed.repeated["profile"]) > 1 {
+			return model.Err("ARGUMENTS", "Duplicate --profile")
+		}
+	}
+	// The UI template switch belongs to project creation (evaluated after grouped command routing).
+	if parsed.flags["ui"] != "" && !supportsUIInit(parsed) {
+		return model.Err("ARGUMENTS", "--ui requires hostlier init --package NAME")
+	}
 	// Swarm selectors only apply to commands supporting swarm filtering.
 	if err := validateSwarmSelectionFlags(parsed); err != nil {
 		return err
@@ -186,9 +199,14 @@ func validatePackageScopeFlags(parsed arguments) error {
 	if parsed.flags["local"] != "" && !supportsLocalFlag(parsed.args) {
 		return model.Err("ARGUMENTS", "--local requires hostlier package")
 	}
+	isPackageInstall := len(parsed.args) > 1 && parsed.args[0] == "package" && parsed.args[1] == "install"
 	// Limit --upload overrides to package installation commands.
-	if parsed.flags["upload"] != "" && !supportsLocalFlag(parsed.args) {
+	if parsed.flags["upload"] != "" && !isPackageInstall {
 		return model.Err("ARGUMENTS", "--upload requires hostlier package install")
+	}
+	// Reject --auth-secret on non-install package commands such as package available/list/describe.
+	if parsed.flags["auth-secret"] != "" && supportsLocalFlag(parsed.args) && !isPackageInstall {
+		return model.Err("ARGUMENTS", "--auth-secret requires hostlier package install")
 	}
 	// Only local project lifecycle commands can claim a package selection.
 	if _, ok := parsed.flags["package"]; ok && !supportsPackageFlag(parsed.args) {

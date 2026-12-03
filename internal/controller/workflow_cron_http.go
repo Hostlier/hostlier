@@ -59,7 +59,15 @@ func safeCronHTTPDial(ctx context.Context, network, addr string) (net.Conn, erro
 		}
 	}
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].String(), port))
+	var lastErr error
+	for _, ip := range ips {
+		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if dialErr == nil {
+			return conn, nil
+		}
+		lastErr = dialErr
+	}
+	return nil, lastErr
 }
 
 func checkCronHTTPRedirect(req *http.Request, via []*http.Request) error {
@@ -69,13 +77,51 @@ func checkCronHTTPRedirect(req *http.Request, via []*http.Request) error {
 	if (req.URL.Scheme != "https" && req.URL.Scheme != "http") || req.URL.User != nil {
 		return errors.New("disallowed HTTP cron redirect target")
 	}
+	if len(via) > 0 {
+		prev := via[len(via)-1].URL
+		// Never downgrade an HTTPS cron target to plaintext HTTP across redirects.
+		if prev.Scheme == "https" && req.URL.Scheme != "https" {
+			return errors.New("disallowed HTTPS to HTTP cron redirect")
+		}
+		// Strip custom and credential headers when redirecting to a different origin.
+		if !strings.EqualFold(prev.Scheme, req.URL.Scheme) || !strings.EqualFold(prev.Host, req.URL.Host) {
+			for k := range req.Header {
+				switch strings.ToLower(k) {
+				case "accept", "accept-encoding", "content-type", "user-agent":
+				default:
+					req.Header.Del(k)
+				}
+			}
+		}
+	}
 	return nil
 }
 
-// publicRoutableIP rejects loopback, RFC1918, link-local, metadata, multicast, and ULA addresses.
+var nonPublicIPPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),       // "This host" / RFC 1122
+	netip.MustParsePrefix("100.64.0.0/10"),   // Shared Address Space / CGNAT / Tailscale / Alibaba IMDS
+	netip.MustParsePrefix("192.0.0.0/24"),    // IETF Protocol Assignments
+	netip.MustParsePrefix("192.0.2.0/24"),    // TEST-NET-1
+	netip.MustParsePrefix("198.18.0.0/15"),   // Benchmarking
+	netip.MustParsePrefix("198.51.100.0/24"), // TEST-NET-2
+	netip.MustParsePrefix("203.0.113.0/24"),  // TEST-NET-3
+	netip.MustParsePrefix("240.0.0.0/4"),     // Reserved / Broadcast
+	netip.MustParsePrefix("100::/64"),        // IPv6 discard-only
+	netip.MustParsePrefix("2001:db8::/32"),   // IPv6 documentation
+}
+
+// publicRoutableIP rejects loopback, RFC1918, CGNAT, link-local, metadata, multicast, reserved, and ULA addresses.
 func publicRoutableIP(ip netip.Addr) bool {
 	ip = ip.Unmap()
-	return ip.IsValid() && !ip.IsLoopback() && !ip.IsPrivate() && !ip.IsLinkLocalUnicast() && !ip.IsLinkLocalMulticast() && !ip.IsMulticast() && !ip.IsUnspecified()
+	if !ip.IsValid() || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+		return false
+	}
+	for _, prefix := range nonPublicIPPrefixes {
+		if prefix.Contains(ip) {
+			return false
+		}
+	}
+	return true
 }
 
 // startHTTPCronRun creates a durable workflow run for an HTTP cron tick and executes the request asynchronously.
@@ -233,9 +279,9 @@ func expandHeaderSecrets(value string, secrets map[string]string) (string, error
 }
 
 // httpCronRunLogs formats the durable HTTP workflow step summary for `hostlier cron logs`.
-func (c *Controller) httpCronRunLogs(runID string) (string, error) {
+func (c *Controller) httpCronRunLogs(target, runID string) (string, error) {
 	run, err := c.store.GetWorkflowRun(runID)
-	if err != nil {
+	if err != nil || run.Name != target {
 		return "", model.Err("NOT_FOUND", "Cron run not found")
 	}
 	if run.ExecutionKind() != workflowrun.CronHTTPKind {

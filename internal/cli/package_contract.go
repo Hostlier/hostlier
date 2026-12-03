@@ -142,9 +142,12 @@ func (c *packageContract) contribution(settings map[string]any) (packagekit.Proj
 		if !slices.Contains(c.SecretAliases, name) {
 			return out, fmt.Errorf("undeclared secret alias in packages.%s.secrets: %s", c.Name, name)
 		}
+		trimmed := strings.TrimPrefix(strings.TrimSpace(ref), "secret://")
 		// Leave unselected aliases out of controller requests.
-		if ref == "" {
+		if trimmed == "" {
 			delete(step.Secrets, name)
+		} else {
+			step.Secrets[name] = trimmed
 		}
 	}
 	out.Version = 1

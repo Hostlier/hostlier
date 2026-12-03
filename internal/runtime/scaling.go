@@ -50,7 +50,7 @@ func (r *Runtime) deployZero(ctx context.Context, spec model.Project, dc model.D
 		}
 	}()
 	// Retain a concrete stopped container so ordinary status and deletion remain supported.
-	for _, stage := range []func() error{d.pull, d.prepareVolumes, d.candidateContainer, d.activateZero, d.cleanup, d.completeTransition} {
+	for _, stage := range []func() error{d.pull, d.prepareVolumes, d.prepareGroup, d.candidateContainer, d.activateZero, d.stopZeroAnchor, d.cleanup, d.completeTransition} {
 		// Stop at the first failure and let rollback restore prior capacity.
 		if err = stage(); err != nil {
 			return out, err

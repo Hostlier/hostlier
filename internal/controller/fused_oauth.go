@@ -331,7 +331,7 @@ func (c *Controller) disconnectFused(r *http.Request, name string) (any, error) 
 }
 
 // fusedClientSecret resolves an optional confidential-client secret without putting it in a request body.
-func (c *Controller) fusedClientSecret(ref string) (string, error) {
+func (c *Controller) fusedClientSecret(ref, actor string) (string, error) {
 	// Public clients authenticate code redemption with PKCE alone.
 	if ref == "" {
 		return "", nil
@@ -340,6 +340,19 @@ func (c *Controller) fusedClientSecret(ref string) (string, error) {
 	// Missing references must not silently downgrade a confidential client.
 	if secret == nil {
 		return "", model.Err("NOT_FOUND", "OAuth client secret reference not found")
+	}
+	// Reject application-owned secrets and enforce scoped grant secret/swarm boundaries.
+	if secret.Owner != "" {
+		return "", model.Err("SCOPE_DENIED", "OAuth client secret reference cannot use an application-owned secret")
+	}
+	if client := c.state.Clients[actor]; client != nil && client.DeploymentGrant != "" {
+		g := c.state.Authorizations[client.DeploymentGrant]
+		if !c.authorizationLive(g) {
+			return "", model.Err("UNAUTHORIZED", "CLI credential expired or revoked")
+		}
+		if g.Scope != "all" && (!containsName(g.Secrets, ref) || !grantSwarmMatches(g, secret.SwarmID)) {
+			return "", model.Err("SCOPE_DENIED", "OAuth client secret reference is outside the credential scope")
+		}
 	}
 	return c.store.Decrypt(secret.Revisions[secret.Current])
 }

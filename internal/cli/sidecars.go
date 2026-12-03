@@ -74,6 +74,11 @@ func (s *session) editSidecar(p model.Project) (model.Project, error) {
 	if err != nil {
 		return p, err
 	}
+	// Inline managed config file sources declared on the sidecar before validation.
+	member, err = s.prepareConfigFiles(member)
+	if err != nil {
+		return p, err
+	}
 	member.Name, member.Version = name, 2
 	p.Sidecars[name] = member
 	// Validate the complete desired group before local code packaging or upload.

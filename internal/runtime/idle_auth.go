@@ -276,7 +276,11 @@ func sendFunctionHTTPRequest(ctx context.Context, upstream, targetPath string, i
 		return model.FunctionInvokeResponse{}, err
 	}
 	start := time.Now()
-	client := &http.Client{Transport: idleTransport}
+	// Functions run in untrusted containers; never follow redirects from the controller's host network namespace.
+	client := &http.Client{
+		Transport:     idleTransport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	resp, err := client.Do(req)
 	// Translate transport failures into a structured runtime error.
 	if err != nil {

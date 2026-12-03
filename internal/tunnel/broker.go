@@ -143,7 +143,10 @@ func (b *Broker) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 		// Skip stale disconnected pipes rather than forwarding a request into them.
 		case p := <-b.idle:
 			// Keep this operation within its explicit TLS and lease ownership boundary.
-			if !p.closed.Load() {
+			if !p.closed.Load() && p.claimed.CompareAndSwap(false, true) {
+				if p.closed.Load() {
+					continue
+				}
 				return p, nil
 			}
 		// Fail promptly when no live capacity or terminal notification slot is available.
@@ -197,6 +200,7 @@ type pipe struct {
 	readOnce   sync.Once
 	firstValue firstRead
 	done       chan struct{}
+	claimed    atomic.Bool
 	closed     atomic.Bool
 	closeOnce  sync.Once
 	onClose    func(*pipe)
@@ -212,6 +216,13 @@ func newPipe(ctx context.Context, ws *websocket.Conn, onClose func(*pipe)) *pipe
 func (p *pipe) prefetch() {
 	var data [1]byte
 	n, err := p.Conn.Read(data[:])
+	// An unsolicited byte arriving before any HTTP request claimed this pipe (e.g. a stale 408)
+	// must discard the pipe rather than poisoning the next unrelated request.
+	if err == nil && n > 0 && !p.claimed.Load() {
+		p.first <- firstRead{err: errors.New("unsolicited data on idle tunnel pipe")}
+		p.Close()
+		return
+	}
 	p.first <- firstRead{value: data[0], n: n, err: err}
 	// Close failed transport work without exposing private connection diagnostics.
 	if err != nil {

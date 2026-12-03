@@ -134,7 +134,7 @@ func (p *Plan) loadInputs() error {
 // checkController bounds this workflow to standalone application migration.
 func (p *Plan) checkController(state controller.State) {
 	// Reject incompatible state before continuing the protected migration step.
-	if state.Version != 2 || state.Runtime != "docker" || p.Installation.Runtime != "docker" {
+	if state.Version < 2 || state.Runtime != "docker" || p.Installation.Runtime != "docker" {
 		p.Errors = append(p.Errors, "An initialized Docker controller is required")
 	}
 	// Treat absent optional state explicitly rather than inferring authority.

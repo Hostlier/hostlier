@@ -133,6 +133,9 @@ func normalizeWorkflowSecretAuth(p *model.Project, auth model.WorkflowAPIAuth) (
 	if cloned == nil {
 		cloned = map[string]string{}
 	}
+	if existing := strings.TrimPrefix(strings.TrimSpace(cloned["WORKFLOW_API_SECRET"]), "secret://"); existing != "" && existing != secretName {
+		return nil, invalid("secrets.WORKFLOW_API_SECRET conflicts with api.auth.secret")
+	}
 	cloned["WORKFLOW_API_SECRET"] = secretName
 	p.Secrets = cloned
 	return &auth, nil

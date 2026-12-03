@@ -2,9 +2,11 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"hostlier/internal/model"
+	"hostlier/internal/workflowrun"
 )
 
 // workflowAppPlanChanges builds the reviewable plan summary for a consolidated kind: workflow deployment.
@@ -113,15 +115,45 @@ func (c *Controller) executeWorkflowAppAction(op *Operation, spec model.Project)
 		}
 		return c.removeWorkflowAppEdgeRoute(op.Name)
 	}
-	// Stop withdraws the public HTTPS edge route while retaining the persisted application spec.
+	// Stop withdraws the public HTTPS edge route and pauses any attached cron schedule while retaining the spec.
 	if op.Action == "stop" {
+		if err := c.setWorkflowSchedulePaused(op.Name, true); err != nil {
+			return err
+		}
 		return c.removeWorkflowAppEdgeRoute(op.Name)
 	}
-	// Start and restart restore the public edge route when the workflow exposes an API.
+	// Start and restart restore the cron schedule (if any) and public edge route when the workflow exposes an API.
+	if spec.Schedule != "" {
+		if err := c.setWorkflowSchedulePaused(op.Name, false); err != nil {
+			return err
+		}
+	}
 	if model.HasWorkflowAPI(spec) {
 		return c.reconcileWorkflowAppEdgeRoute(c.ctx, spec)
 	}
 	return nil
+}
+
+// setWorkflowSchedulePaused pauses or resumes an optional workflow cron schedule without failing if none exists.
+func (c *Controller) setWorkflowSchedulePaused(target string, paused bool) error {
+	c.workflowCronMu.Lock()
+	defer c.workflowCronMu.Unlock()
+	schedule, err := c.store.GetWorkflowSchedule(target)
+	if err != nil {
+		if errors.Is(err, workflowrun.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	if paused {
+		schedule.Paused = true
+		if err := c.store.SaveWorkflowSchedule(schedule); err != nil {
+			return err
+		}
+		c.wakeWorkflowCrons()
+		return nil
+	}
+	return c.resumeWorkflowCronSchedule(schedule)
 }
 
 // removeWorkflowAppEdgeRoute withdraws a workflow's route-only HTTPS edge rule when supported by the runtime.

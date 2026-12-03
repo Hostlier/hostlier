@@ -186,11 +186,16 @@ export async function controllerRunner(options) {
     throw new Error('Hostlier plan stayed stale');
   }
 
+  function flagValue(args, name) {
+    const index = args.indexOf(name);
+    return index >= 0 && index + 1 < args.length ? args[index + 1] : undefined;
+  }
+
   return async (args, { signal, input } = {}) => {
     const [command, target] = args;
     let result;
     if (command === 'validate') {
-      const path = args[args.indexOf('--file') + 1];
+      const path = flagValue(args, '--file');
       if (!path) throw new Error('Hostlier project file required');
       const source = await readFile(path, 'utf8');
       const document = YAML.parseDocument(source, { uniqueKeys: true, strict: true });
@@ -198,16 +203,21 @@ export async function controllerRunner(options) {
       if (document.errors.length || document.warnings.length || !(project?.source?.image || project?.image)) throw new Error('Invalid Hostlier cloud project');
       result = {};
     } else if (command === 'deploy' || command === 'update') {
-      const path = args[args.indexOf('--file') + 1];
+      const path = flagValue(args, '--file');
+      if (!path) throw new Error('Hostlier project file required');
       const project = YAML.parse(await readFile(path, 'utf8'));
       return plan(project, command, signal);
     } else if (command === 'scale') {
-      const cpu = args[args.indexOf('--cpu') + 1];
-      const memory = args[args.indexOf('--memory') + 1];
+      const cpu = flagValue(args, '--cpu');
+      const memory = flagValue(args, '--memory');
       return plan(async () => {
         const current = await commandJSON('GET', `/v1/apps/${encodeURIComponent(target)}`, undefined, signal);
         const project = structuredClone(current.spec);
-        project.resources = { ...(project.resources ?? {}), cpu, memory };
+        project.resources = {
+          ...(project.resources ?? {}),
+          ...(cpu !== undefined ? { cpu } : {}),
+          ...(memory !== undefined ? { memory } : {}),
+        };
         delete project.sleepAfter;
         delete project.autoscaling;
         return project;
@@ -222,7 +232,8 @@ export async function controllerRunner(options) {
     } else if (command === 'cron') {
       const path = cronPath(args[2]);
       if (target === 'status' || target === 'history' || target === 'logs') {
-        const tail = args.includes('--tail') ? Number(args[args.indexOf('--tail') + 1]) : undefined;
+        const rawTail = flagValue(args, '--tail');
+        const tail = rawTail !== undefined ? Number(rawTail) : undefined;
         const route = target === 'logs' ? cronLogPath(path, args[3], tail) : path + (target === 'history' ? '/runs' : '');
         result = await commandJSON('GET', route, undefined, signal);
       } else {
@@ -250,7 +261,7 @@ export async function controllerRunner(options) {
       const name = args[2];
       const value = Buffer.from(input).toString('utf8');
       if (!value || value.includes('\0')) throw new Error('Invalid Hostlier secret input');
-      const owner = args.includes('--app') ? args[args.indexOf('--app') + 1] : undefined;
+      const owner = flagValue(args, '--app');
       const body = { value, requestId: requestId(), ...(owner ? { owner } : {}) };
       result = await approved('PUT', `/v1/secrets/${encodeURIComponent(name)}`, body, signal);
     } else if (command === 'secret' && target === 'delete') {

@@ -29,7 +29,7 @@ func (c *Controller) prepareFusedClient(r *http.Request, input fusedConnectInput
 	private := fusedOAuthPrivate{Metadata: metadata, ClientID: input.ClientID, RedirectURI: "https://" + c.state.Hostname + "/fused/oauth/callback", Verifier: random() + random()}
 	// Explicit registration supports an existing permanent client without changing dynamic-client policy.
 	if input.ClientID != "" {
-		secret, err := c.fusedClientSecret(input.ClientSecretRef)
+		secret, err := c.fusedClientSecret(input.ClientSecretRef, actor)
 		private.ClientSecret = secret
 		return private, err
 	}

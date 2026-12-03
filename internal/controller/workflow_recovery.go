@@ -323,11 +323,36 @@ func (c *Controller) reconcileWorkflow(r *http.Request, plan WorkflowPlan, revie
 	return review, c.clearUncertainWorkflowRecord(plan)
 }
 
+type pinnedReconciler interface {
+	ReconcilePinned(context.Context, workflow.Request, string) (workflow.Inspection, error)
+}
+
 // resetWorkflowStepForRetry clears an uncertain or absent step lock after explicit human review.
 func (c *Controller) resetWorkflowStepForRetry(plan WorkflowPlan, review workflowReview, inspection workflow.Inspection) (any, error) {
 	// Never discard ownership of a resource independently verified as completed.
 	if inspection.Status == workflow.Completed {
 		return nil, model.Err("WORKFLOW_RECOVERY", "Verified completed step cannot be reset for retry; run workflow reconcile without --decision retry")
+	}
+	// If the installed package exposes a pinned reconcile hook (e.g. terraform/pulumi),
+	// clear its incomplete local operation journal before resetting controller state.
+	if reconciler, ok := c.opts.Packages.(pinnedReconciler); ok {
+		secretRefs := plan.SecretRefs
+		if updatedRefs, rotated := c.currentWorkflowSecretRefs(plan); rotated {
+			secretRefs = updatedRefs
+		}
+		if req, reqErr := c.recoveryRequest(plan, secretRefs); reqErr == nil {
+			req.Action = "reconcile"
+			generation := c.state.Generation
+			c.mu.Unlock()
+			rec, recErr := reconciler.ReconcilePinned(c.ctx, req, plan.Digest)
+			c.mu.Lock()
+			if c.state.Generation != generation {
+				return nil, model.Err("STALE_PLAN", "Controller state changed during workflow reconciliation")
+			}
+			if recErr == nil && rec.Status == workflow.Completed {
+				return nil, model.Err("WORKFLOW_RECOVERY", "Verified completed step cannot be reset for retry; run workflow reconcile without --decision retry")
+			}
+		}
 	}
 	// Persist the cleared reservation before acknowledging the retry decision.
 	if err := c.clearUncertainWorkflowRecord(plan); err != nil {

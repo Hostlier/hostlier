@@ -156,7 +156,7 @@ func (c *Controller) scopedPlanInput(r *http.Request, g *Authorization) bool {
 
 // scopedProject checks nested secret references and forbids preparation with data-bearing effects.
 func scopedProject(p model.Project, allowed []string) bool {
-	return scopedProjectOptions(p, allowed, false, false, false)
+	return scopedProjectOptions(p, allowed, false, false, false, false)
 }
 
 // scopedProjectForGrant applies explicit volume, cron and Fused permissions granted on an action token.
@@ -164,14 +164,18 @@ func scopedProjectForGrant(p model.Project, g *Authorization) bool {
 	allowVolumes := g.Scope == "actions" && containsName(g.Actions, model.AppsVolumes)
 	allowCron := g.Scope == "actions" && containsName(g.Actions, model.AppsCron)
 	allowFused := g.Scope == "actions" && containsName(g.Actions, model.FusedDeploy)
-	return scopedProjectOptions(p, g.Secrets, allowVolumes, allowCron, allowFused)
+	allowWorkflows := g.Scope == "actions" && containsName(g.Actions, model.WorkflowsRun)
+	return scopedProjectOptions(p, g.Secrets, allowVolumes, allowCron, allowFused, allowWorkflows)
 }
 
-func scopedProjectOptions(p model.Project, allowed []string, allowVolumes, allowCron, allowFused bool) bool {
+func scopedProjectOptions(p model.Project, allowed []string, allowVolumes, allowCron, allowFused, allowWorkflows bool) bool {
 	if p.Kind == "memory" || len(p.Exports) > 0 {
 		return false
 	}
-	if !allowCron && (p.Kind == model.CronKind || len(p.Cron) > 0 || (p.Kind == model.FunctionKind && p.Schedule != "")) {
+	if !allowWorkflows && p.Kind == model.WorkflowKind {
+		return false
+	}
+	if !allowCron && (p.Kind == model.CronKind || len(p.Cron) > 0 || ((p.Kind == model.FunctionKind || p.Kind == model.WorkflowKind) && p.Schedule != "")) {
 		return false
 	}
 	// Workflows, host binds and dependencies may execute external provisioning during preparation.
@@ -189,6 +193,12 @@ func scopedProjectOptions(p model.Project, allowed []string, allowVolumes, allow
 	if authSecret := model.FunctionAuthSecretName(p.Auth); authSecret != "" && !containsName(allowed, authSecret) {
 		return false
 	}
+	// Managed config files backed by controller secrets must also be named in the owner's explicit grant.
+	for _, cfg := range p.Configs {
+		if cfg.Secret != "" && !containsName(allowed, cfg.Secret) {
+			return false
+		}
+	}
 	// Every environment-secret reference must be named in the owner's explicit grant.
 	for _, name := range p.Secrets {
 		// Proceed only for this explicitly validated protocol state.
@@ -199,7 +209,7 @@ func scopedProjectOptions(p model.Project, allowed []string, allowVolumes, allow
 	// Sidecars inherit the same limits rather than creating a second authority boundary.
 	for _, member := range p.Sidecars {
 		// Proceed only for this explicitly validated protocol state.
-		if !scopedProjectOptions(member, allowed, allowVolumes, allowCron, allowFused) {
+		if !scopedProjectOptions(member, allowed, allowVolumes, allowCron, allowFused, allowWorkflows) {
 			return false
 		}
 	}

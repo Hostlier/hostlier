@@ -267,3 +267,43 @@ func unresolved(e Execution) error {
 	}
 	return nil
 }
+
+// reconcile clears incomplete operation journals after an explicit operator retry decision
+// while refusing to discard any operation independently verified as completed.
+func (p *Package) reconcile(ctx context.Context, c packagekit.Call[Config, State], prepared Prepared) (packagekit.Observation[State, Outputs], error) {
+	observed, err := p.inspect(ctx, c, prepared)
+	if err != nil {
+		return observed, err
+	}
+	if observed.Status == workflow.Completed {
+		return observed, nil
+	}
+	store, e, clean, err := p.session(c)
+	if err != nil {
+		return packagekit.Observation[State, Outputs]{}, err
+	}
+	defer clean()
+	unlock, err := store.Lock(e.Owner)
+	if err != nil {
+		return packagekit.Observation[State, Outputs]{}, err
+	}
+	defer unlock()
+	paths, err := filepath.Glob(filepath.Join(e.Backend, "operation-*.json"))
+	if err != nil {
+		return packagekit.Observation[State, Outputs]{}, err
+	}
+	for _, path := range paths {
+		info, statErr := os.Lstat(path)
+		if statErr != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
+			continue
+		}
+		raw, readErr := os.ReadFile(path)
+		var j journal
+		if readErr == nil && (json.Unmarshal(raw, &j) != nil || !j.Complete) {
+			if rmErr := os.Remove(path); rmErr != nil && !os.IsNotExist(rmErr) {
+				return packagekit.Observation[State, Outputs]{}, rmErr
+			}
+		}
+	}
+	return packagekit.Observation[State, Outputs]{Status: workflow.NotStarted}, nil
+}

@@ -64,6 +64,16 @@ func (r *Runtime) privatePolicy(host string) (string, *model.PrivateDomain) {
 	return config.PrivateDomainFor(host, r.options.PrivateDomains)
 }
 
+// gatePrivateHost applies private-domain CIDR restrictions to a single hostname route.
+func (r *Runtime) gatePrivateHost(host string, route map[string]any) {
+	if route == nil || len(r.options.PrivateDomains) == 0 {
+		return
+	}
+	if _, policy := r.privatePolicy(host); policy != nil {
+		gateRoute(route, policy.Allow)
+	}
+}
+
 // gatePrivateRoute wraps a route that must only answer allowed networks.
 // Internal listeners outside any private domain fail closed instead of becoming public.
 func (r *Runtime) gatePrivateRoute(a appRecord, route map[string]any) {

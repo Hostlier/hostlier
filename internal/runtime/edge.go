@@ -107,7 +107,9 @@ func (r *Runtime) publishCaddy(ctx context.Context, s state, build func(appRecor
 	routes := externalRoutes(server)
 	// Keep the reserved controller route active when a controller hostname is configured.
 	if r.options.Hostname != "" {
-		routes = append(routes, r.controllerEdgeRoute())
+		ctrlRoute := r.controllerEdgeRoute()
+		r.gatePrivateHost(r.options.Hostname, ctrlRoute)
+		routes = append(routes, ctrlRoute)
 	}
 	apps := expandedApplications(s)
 	// Render active application routes in specificity order.

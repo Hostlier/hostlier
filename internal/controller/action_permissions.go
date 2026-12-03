@@ -60,8 +60,11 @@ func deploymentActions(action string, spec model.Project, prior *Application) []
 	if model.HasVolumes(spec) {
 		actions = append(actions, model.AppsVolumes)
 	}
-	if spec.Kind == model.CronKind || len(spec.Cron) > 0 || (spec.Kind == model.FunctionKind && spec.Schedule != "") {
+	if spec.Kind == model.CronKind || len(spec.Cron) > 0 || ((spec.Kind == model.FunctionKind || spec.Kind == model.WorkflowKind) && spec.Schedule != "") {
 		actions = append(actions, model.AppsCron)
+	}
+	if spec.Kind == model.WorkflowKind {
+		actions = append(actions, model.WorkflowsRun)
 	}
 	if prior != nil {
 		for name := range prior.Spec.Sidecars {

@@ -70,11 +70,15 @@ func renderUpstreamBlocks(addresses []string) string {
 
 // rewriteUpstreamProxyPass rewrites HTTP and HTTPS proxy_pass directives to their keepalive upstream pool.
 func rewriteUpstreamProxyPass(text string, addresses []string) string {
-	// Replace exact scheme+address targets without touching proxy_ssl_name or comments.
+	// Replace exact scheme+address targets bounded by Nginx directive delimiters (; or /)
+	// so port prefixes (e.g. :80 vs :8080) can never corrupt another upstream.
 	for _, addr := range addresses {
 		pool := upstreamPoolName(addr)
-		text = strings.ReplaceAll(text, "proxy_pass http://"+addr, "proxy_pass http://"+pool)
-		text = strings.ReplaceAll(text, "proxy_pass https://"+addr, "proxy_pass https://"+pool)
+		for _, scheme := range []string{"http://", "https://"} {
+			for _, suffix := range []string{";", "/"} {
+				text = strings.ReplaceAll(text, "proxy_pass "+scheme+addr+suffix, "proxy_pass "+scheme+pool+suffix)
+			}
+		}
 	}
 	return text
 }

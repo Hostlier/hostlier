@@ -367,9 +367,10 @@ func rejectSymlinkAncestors(path string) error {
 	return nil
 }
 
-// excludedRecoveryFile omits writer artifacts and obsolete snapshots.
+// excludedRecoveryFile omits writer artifacts, obsolete snapshots, and large DB/volume backup blobs
+// (which are backed up independently and would otherwise exhaust RAM or exceed the 256 MiB entry cap).
 func excludedRecoveryFile(name string) bool {
-	return name == "controller.lock" || name == "state.json" || strings.HasPrefix(name, "state.db") || controllerUpdatePayload(name)
+	return name == "controller.lock" || name == "state.json" || strings.HasPrefix(name, "state.db") || strings.HasSuffix(name, ".backup") || strings.HasSuffix(name, ".volbackup") || controllerUpdatePayload(name)
 }
 
 // controllerUpdatePayload preserves small receipts without bundling root executables,
@@ -421,17 +422,23 @@ func collectRecoveryStateFile(files map[string][]byte, dir, path string, entry o
 	if err = regularOrMissing(path); err != nil {
 		return err
 	}
+	// Guard against reading or writing an entry that restore's 256 MiB cap would reject.
+	if info, statErr := entry.Info(); statErr != nil {
+		return statErr
+	} else if info.Size() > 256<<20 {
+		return fmt.Errorf("recovery state file exceeds size limit: %s", filepath.ToSlash(name))
+	}
 	data, err := os.ReadFile(path)
 	files[filepath.ToSlash(name)] = data
 	return err
 }
 
-// transientRecoveryDirectory excludes staging, observations, and application volume
+// transientRecoveryDirectory excludes staging, observations, container artifacts, and application volume
 // data. Migration volumes have independent cold archives; they are not metadata.
 func transientRecoveryDirectory(dir, path string) bool {
 	// Workflow image archives are reconstructible; durable code pins remain in workflow-programs.
 	if filepath.Dir(path) == dir && strings.HasPrefix(filepath.Base(path), ".workflow-image-") {
 		return true
 	}
-	return path == filepath.Join(dir, "recovery-config") || path == filepath.Join(dir, "observations") || path == filepath.Join(dir, "collector-image") || path == filepath.Join(dir, "package-uploads") || path == filepath.Join(dir, "migration-data") || path == filepath.Join(dir, ".tmp-backups")
+	return path == filepath.Join(dir, "recovery-config") || path == filepath.Join(dir, "observations") || path == filepath.Join(dir, "collector-image") || path == filepath.Join(dir, "package-uploads") || path == filepath.Join(dir, "migration-data") || path == filepath.Join(dir, ".tmp-backups") || path == filepath.Join(dir, "artifacts")
 }

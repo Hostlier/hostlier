@@ -30,6 +30,7 @@ func (p Package) Capability() workflow.Capability {
 	return workflow.Capability{
 		Version:       1,
 		Name:          p.Provider,
+		Inspect:       true,
 		ConfigSchema:  map[string]any{"type": "object", "additionalProperties": false, "required": []string{"engine", "mode"}, "properties": fields},
 		SecretAliases: []string{"apiToken", "connection", "caCertificatePEM"},
 		OutputSchema:  map[string]any{"type": "object", "additionalProperties": false, "properties": properties},

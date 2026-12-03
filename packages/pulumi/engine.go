@@ -2,6 +2,7 @@
 package pulumi
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"hostlier/packages/iac"
 	"hostlier/pkg/packagekit"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,7 +103,20 @@ func stack(ctx context.Context, e iac.Execution, create bool) (auto.Stack, error
 
 // Plan stores the actual native update plan and exposes only aggregate operation counts.
 func (Engine) Plan(ctx context.Context, e iac.Execution) ([]byte, []string, error) {
-	s, err := stack(ctx, e, true)
+	// Keep read-only Plan from mutating persistent e.Backend when the stack does not yet exist.
+	planExec := e
+	revision, err := (Engine{}).Revision(e)
+	if err != nil {
+		return nil, nil, err
+	}
+	if revision == "absent" {
+		previewBackend := filepath.Join(e.Workspace, "preview-backend")
+		if err := os.MkdirAll(previewBackend, 0700); err != nil {
+			return nil, nil, err
+		}
+		planExec.Backend = previewBackend
+	}
+	s, err := stack(ctx, planExec, true)
 	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return nil, nil, err
@@ -120,7 +135,7 @@ func (Engine) Plan(ctx context.Context, e iac.Execution) ([]byte, []string, erro
 
 // Apply supplies the saved update plan; enforcement is incremental, not transactional.
 func (Engine) Apply(ctx context.Context, e iac.Execution, saved []byte) error {
-	s, err := stack(ctx, e, false)
+	s, err := stack(ctx, e, true)
 	// Stop this phase when private storage or native execution cannot be verified.
 	if err != nil {
 		return err
@@ -250,10 +265,30 @@ func restoreEncryptionSalt(e iac.Execution) error {
 			return walkErr
 		}
 		// Reject an identity or visibility mismatch before publishing the operation result.
-		if entry.IsDir() || entry.Name() != stackName(e)+".json" {
+		if entry.IsDir() || (entry.Name() != stackName(e)+".json" && entry.Name() != stackName(e)+".json.gz") {
 			return nil
 		}
-		raw, err := os.ReadFile(path)
+		var raw []byte
+		var err error
+		if strings.HasSuffix(entry.Name(), ".gz") {
+			f, openErr := os.Open(path)
+			if openErr != nil {
+				return openErr
+			}
+			gz, gzErr := gzip.NewReader(f)
+			if gzErr != nil {
+				f.Close()
+				return gzErr
+			}
+			raw, err = io.ReadAll(io.LimitReader(gz, 64<<20))
+			closeGzErr := gz.Close()
+			f.Close()
+			if err == nil {
+				err = closeGzErr
+			}
+		} else {
+			raw, err = os.ReadFile(path)
+		}
 		// Stop this phase when private storage or native execution cannot be verified.
 		if err != nil {
 			return err

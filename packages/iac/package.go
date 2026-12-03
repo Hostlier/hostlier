@@ -30,7 +30,7 @@ func New(engine Engine, catalog map[string]Installed) (packagekit.Handler, error
 		return nil, err
 	}
 	// Validate each entry without exposing private values to the public protocol.
-	d := packagekit.Definition[Config, Prepared, State, Outputs]{Update: true, KnownInputs: true, Name: engine.Name(), Config: packagekit.Codec[Config]{Schema: map[string]any{"type": "object", "additionalProperties": false, "required": []string{"bundle"}, "properties": map[string]any{"bundle": map[string]any{"type": "string"}, "variables": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}}}}, Validate: p.validate}, Outputs: packagekit.OutputCodec[Outputs]{Codec: packagekit.Codec[Outputs]{Schema: outputSchema(names)}, Names: names, Encode: func(o Outputs) (map[string]string, map[string]string, error) { return o.Public, o.Private, nil }}, SecretAliases: aliases, Plan: p.plan, Apply: p.apply, Inspect: p.inspect, Reconcile: p.inspect}
+	d := packagekit.Definition[Config, Prepared, State, Outputs]{Update: true, KnownInputs: true, Name: engine.Name(), Config: packagekit.Codec[Config]{Schema: map[string]any{"type": "object", "additionalProperties": false, "required": []string{"bundle"}, "properties": map[string]any{"bundle": map[string]any{"type": "string"}, "variables": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}}}}, Validate: p.validate}, Outputs: packagekit.OutputCodec[Outputs]{Codec: packagekit.Codec[Outputs]{Schema: outputSchema(names)}, Names: names, Encode: func(o Outputs) (map[string]string, map[string]string, error) { return o.Public, o.Private, nil }}, SecretAliases: aliases, Plan: p.plan, Apply: p.apply, Inspect: p.inspect, Reconcile: p.reconcile}
 	return packagekit.Define(d)
 }
 

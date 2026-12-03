@@ -23,6 +23,7 @@ import (
 const maxDocument = sdkproject.MaxDocument
 
 var appName = sdkproject.AppName
+var secretName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 var postgresDatabaseName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
 var envName = sdkproject.EnvName
 var volumeSize = regexp.MustCompile(`^([1-9][0-9]*)(Ki|Mi|Gi|Ti)$`)
@@ -128,7 +129,7 @@ func (c *Client) SetInstanceSecret(ctx context.Context, app, name string, value 
 }
 
 func (c *Client) setSecret(ctx context.Context, app, name string, value []byte) error {
-	if !appName.MatchString(name) || strings.HasSuffix(name, "-") || len(value) == 0 || len(value) > 65536 {
+	if !secretName.MatchString(name) || len(value) == 0 || len(value) > 65536 {
 		return errors.New("invalid stored secret name or value")
 	}
 	runner, ok := c.runner.(InputRunner)
@@ -150,7 +151,7 @@ func (c *Client) setSecret(ctx context.Context, app, name string, value []byte) 
 // The controller rejects deletion while a deployment, rollback revision, or
 // active operation still references the secret. Repeating deletion is safe.
 func (c *Client) DeleteSecret(ctx context.Context, name string) error {
-	if !appName.MatchString(name) || strings.HasSuffix(name, "-") {
+	if !secretName.MatchString(name) {
 		return errors.New("invalid stored secret name")
 	}
 	_, err := c.invoke(ctx, c.bundleDirectory, "secret", "delete", name)

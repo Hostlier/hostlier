@@ -51,7 +51,7 @@ func (p Package) Handle(ctx context.Context, req workflow.Request) (workflow.Res
 		return workflow.Response{}, errors.New("invalid direct provider configuration")
 	}
 	// Reject invalid input: invalid provider protocol.
-	if !validProtocol(req, p.Provider) {
+	if !validProtocol(req, p.Provider, c.Mode) {
 		return workflow.Response{}, errors.New("invalid provider protocol")
 	}
 	// Reject invalid input: unsupported provider.
@@ -144,6 +144,12 @@ func Main(provider string) error {
 }
 
 // validProtocol fixes the installed package identity and limits supported actions.
-func validProtocol(req workflow.Request, provider string) bool {
-	return req.Version == 1 && req.Key != "" && req.Step.Package == provider && (req.Action == "plan" || req.Action == "apply")
+func validProtocol(req workflow.Request, provider, mode string) bool {
+	if req.Version != 1 || req.Key == "" || req.Step.Package != provider {
+		return false
+	}
+	if req.Action == "plan" || req.Action == "apply" {
+		return true
+	}
+	return mode != "new-instance" && (req.Action == "inspect" || req.Action == "reconcile")
 }
