@@ -52,6 +52,9 @@ func (c *Controller) makePlan(r *http.Request, actor string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := c.checkAppAccessDelivery(spec); err != nil {
+		return nil, err
+	}
 	spec.Route = route.URL
 	syncEndpointRoute(&spec)
 	refs, err := c.references(spec, exact)
@@ -182,6 +185,11 @@ func (c *Controller) applyPlan(r *http.Request, id, actor string) (any, error) {
 	op.MemorySources = plan.MemorySources
 	plan.OperationID = op.ID
 	plan.RequestID = b.RequestID
+	if !resourcePlanKind(plan.Kind) {
+		if err := c.recordAppAccess(plan.Spec); err != nil {
+			return nil, err
+		}
+	}
 	receipt, err := c.acceptOperation(op)
 	if err != nil {
 		plan.OperationID, plan.RequestID = "", ""
