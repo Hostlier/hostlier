@@ -7,40 +7,32 @@ import (
 	edge "hostlier/internal/nginx"
 )
 
-// usesNginx selects both standalone and shared-master Nginx routing without a Caddy fallback.
+// usesNginx reports whether routes are published into the operator's existing Nginx.
 func usesNginx(proxy string) bool {
-	return proxy == "nginx" || proxy == "nginx-existing" || proxy == "nginx-gateway"
+	return proxy == "nginx-existing"
 }
 
-// nginx renders the same desired applications through the explicitly selected alternative edge.
+// nginx publishes the desired applications as an isolated include in the operator's existing Nginx.
 func (r *Runtime) nginx(ctx context.Context, s state) error {
-	// The explicit gateway mode keeps Nginx private behind managed public protocol termination.
-	if r.options.Proxy == "nginx-gateway" {
-		return r.nginxGateway(ctx, s)
-	}
 	routes := []edge.Route{}
 	// Runtime service endpoints retain balancing responsibility on Kubernetes.
 	for _, app := range expandedApplications(s) {
 		routes = append(routes, edge.Route{Project: app.Spec, Upstreams: []string{app.Upstream}, Unavailable: model.DesiredReplicas(app.Spec) == 0})
 	}
-	// Existing masters receive only our isolated include; their other sites and certificates stay external.
-	if r.options.Proxy == "nginx-existing" {
-		return edge.ApplyShared(ctx, edge.SharedOptions{}, r.options.Hostname, r.options.ControllerUpstream, routes)
-	}
-	manager := edge.Manager{Options: edge.Options{Directory: r.options.NginxDirectory}}
-	return manager.Apply(ctx, r.options.Hostname, r.options.ControllerUpstream, routes)
+	return edge.ApplyShared(ctx, edge.SharedOptions{}, r.options.Hostname, r.options.ControllerUpstream, routes)
 }
 
 // validateProxySelection rejects accidental fallback from an unsupported proxy name.
 func validateProxySelection(proxy string) error {
 	// Empty selection retains the original Caddy default.
 	switch proxy {
-	// Both explicitly supported edge implementations have independent ownership paths.
-	case "", "caddy", "nginx", "nginx-existing", "nginx-gateway":
+	case "", "caddy", "nginx-existing":
 		return nil
-	// No other proxy can silently fall back to Caddy.
+	// Removed modes are named explicitly so old installations get an actionable error, not a silent Caddy fallback.
+	case "nginx", "nginx-gateway":
+		return model.Err("PROXY", "The "+proxy+" proxy mode was removed; reinstall with --proxy nginx-existing or caddy")
 	default:
-		return model.Err("PROXY", "Supported proxies are caddy, nginx, nginx-existing and nginx-gateway")
+		return model.Err("PROXY", "Supported proxies are caddy and nginx-existing")
 	}
 }
 
@@ -55,18 +47,10 @@ func defaultProxyName(proxy string) string {
 
 // edgeHealth checks the selected edge without mutating routes or issuing certificates.
 func (r *Runtime) edgeHealth(ctx context.Context) error {
-	// A gateway is healthy only when both its private Nginx config and public frontend are healthy.
-	if r.options.Proxy == "nginx-gateway" {
-		return r.nginxGatewayHealth(ctx)
-	}
 	// Coexistence inspection is read-only and checks the external include and route boundary.
 	if r.options.Proxy == "nginx-existing" {
 		_, err := edge.InspectShared(ctx, edge.SharedOptions{}, []string{r.options.Hostname})
 		return err
-	}
-	// Nginx verifies its standalone configuration rather than contacting Caddy administration.
-	if r.options.Proxy == "nginx" {
-		return edge.Check(ctx, edge.Options{Directory: r.options.NginxDirectory})
 	}
 	_, err := request(ctx, r.web, "GET", r.options.CaddyAdmin+"/config/", nil, nil)
 	return err

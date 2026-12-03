@@ -19,8 +19,3 @@ func CaddyRoute(host, ordinary, rpc string) map[string]any {
 	}
 	return map[string]any{"@id": "hostlier-controller", "match": []any{map[string]any{"host": []string{host}}}, "handle": []any{map[string]any{"handler": "subroute", "routes": routes}}, "terminal": true}
 }
-
-// GatewayHeaders preserves the original connection metadata for the private Nginx listener.
-func GatewayHeaders() map[string]any {
-	return map[string]any{"X-Hostlier-Gateway-Method": []string{"{http.request.method}"}, "X-Hostlier-Gateway-Protocol": []string{"{http.request.proto_name}"}, "X-Hostlier-Gateway-Scheme": []string{"{http.request.scheme}"}}
-}

@@ -154,7 +154,7 @@ If the controller's own hostname is under a private domain, it uses that domain'
 
 ## Current limits
 
-- Private domains need Hostlier's Caddy edge. The controller refuses to start with private domains on `nginx`, `nginx-existing` or `nginx-gateway`.
+- Private domains need Hostlier's Caddy edge. The controller refuses to start with private domains on `nginx-existing`.
 - Private settings are edited in `/etc/hostlier/config.yaml` and applied on restart. There is no CLI for them yet.
 - Workflow API routes (`kind: workflow` with `api.route`), functions (`kind: function`), and tunnel domains (`--tunnel-domain`) are public-only and cannot overlap a private domain.
 - Controllers older than this release reject a configuration containing `private`. Remove the section before downgrading.

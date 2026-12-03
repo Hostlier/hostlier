@@ -127,7 +127,7 @@ func TestUbuntu2604PlatformBoundary(t *testing.T) {
 // TestUbuntu2604PackageSelection binds preview and install commands to Resolute pins.
 func TestUbuntu2604PackageSelection(t *testing.T) {
 	p := Plan{Options: Options{Runtime: "docker", DockerMode: "managed", Proxy: "caddy"}, Snapshot: Snapshot{UbuntuVersion: "26.04"}}
-	if dockerPackageVersion(p) != DockerVersion2604 || caddyPackageVersion(p) != CaddyVersion2604 || nginxSecurityVersion(p) != NginxSecurityVersion2604 {
+	if dockerPackageVersion(p) != DockerVersion2604 || caddyPackageVersion(p) != CaddyVersion2604 {
 		t.Fatal("26.04 selected a 24.04 package pin")
 	}
 	var commands []string
@@ -146,16 +146,6 @@ func TestUbuntu2604PackageSelection(t *testing.T) {
 	}
 	if strings.Contains(joined, DockerVersion) || strings.Contains(joined, CaddyVersion) {
 		t.Fatal("24.04 package pin used on 26.04", joined)
-	}
-	p.Proxy = "nginx-gateway"
-	if got := nginxGatewayPackages(p); len(got) != 1 || got[0] != "nginx="+NginxSecurityVersion2604 {
-		t.Fatal("26.04 gateway selected the wrong Nginx package", got)
-	}
-	p.Proxy = "nginx"
-	p.Snapshot.Nginx = Component{Installed: true, Version: NginxSecurityVersion2604}
-	inspectPackageVersions(context.Background(), &p)
-	if len(p.Errors) != 0 {
-		t.Fatal("26.04 package rejected", p.Errors)
 	}
 }
 
@@ -267,7 +257,7 @@ func TestK3sUpgradeChecksEachVersion(t *testing.T) {
 }
 
 func TestK3sPreviewIncludesUpgradePathForEveryProxy(t *testing.T) {
-	for _, proxy := range []string{"caddy", "nginx", "nginx-existing", "nginx-gateway"} {
+	for _, proxy := range []string{"caddy", "nginx-existing"} {
 		p := Plan{Options: Options{Runtime: "k3s", Proxy: proxy}}
 		p.Snapshot.K3s = Component{Installed: true, Version: "v1.34.11+k3s1"}
 		p.Snapshot.Installation = &Installation{Runtime: "k3s"}

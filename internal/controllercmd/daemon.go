@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"hostlier/internal/config"
@@ -176,8 +175,11 @@ func controllerPort(value string) (int, error) {
 func (s *session) selectedProxy(installed string) (string, error) {
 	proxy := defaultValue(s.flags["proxy"], defaultValue(installed, "caddy"))
 	// Only the two supported reverse proxies may own the public edge.
-	if proxy != "caddy" && proxy != "nginx" && proxy != "nginx-existing" && proxy != "nginx-gateway" {
-		return "", model.Err("PROXY", "Supported proxies are caddy, nginx, nginx-existing and nginx-gateway")
+	if proxy == "nginx" || proxy == "nginx-gateway" {
+		return "", model.Err("PROXY", "The "+proxy+" proxy mode was removed; reinstall with --proxy nginx-existing or caddy")
+	}
+	if proxy != "caddy" && proxy != "nginx-existing" {
+		return "", model.Err("PROXY", "Supported proxies are caddy and nginx-existing")
 	}
 	return proxy, nil
 }
@@ -241,24 +243,5 @@ func upgradeInstalledNginxEdge(ctx context.Context, stateDir string, settings co
 		}
 		return nil
 	}
-	// Refresh standalone or gateway Nginx configurations when their owned file already exists.
-	if settings.proxy == "nginx" || settings.proxy == "nginx-gateway" {
-		return upgradeStandaloneNginxEdge(ctx, settings.proxy == "nginx-gateway", settings.hostname, upstream)
-	}
 	return nil
-}
-
-// upgradeStandaloneNginxEdge migrates an existing standalone or gateway Nginx file in place.
-func upgradeStandaloneNginxEdge(ctx context.Context, gateway bool, hostname, upstream string) error {
-	path := "/etc/hostlier/nginx/nginx.conf"
-	// Gateway installations keep their private configuration in a separate directory.
-	if gateway {
-		path = "/etc/hostlier/nginx-gateway/nginx.conf"
-	}
-	data, err := os.ReadFile(path)
-	// Skip startup migration when the initial configuration or TLS cutover is not yet present.
-	if err != nil || !gateway && !strings.Contains(string(data), "ssl_certificate ") {
-		return nil
-	}
-	return edge.UpgradeController(ctx, edge.Options{Gateway: gateway}, hostname, upstream)
 }

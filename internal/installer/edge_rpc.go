@@ -62,13 +62,9 @@ func upgradeCaddyRPC(ctx context.Context, client *http.Client, endpoint string, 
 	return nil
 }
 
-// Recognize only routes emitted by the installer/runtime. Gateway proxy
-// headers are reapplied to both upstreams; customized policies are never reset.
+// Recognize only routes emitted by the installer/runtime; customized policies are never reset.
 func controllerRPCUpgrade(p Plan, current map[string]any) (map[string]any, bool, error) {
 	ordinary, rpc := "127.0.0.1:7463", "127.0.0.1:7463"
-	if p.Proxy == "nginx-gateway" {
-		ordinary, rpc = "127.0.0.1:14443", "127.0.0.1:14444"
-	}
 	next := controledge.CaddyRoute(p.ControllerHostname, ordinary, rpc)
 	drift := model.Err("CADDY_CONFIG_DRIFT", "Unexpected owned controller route; inspect the Caddy configuration before upgrading")
 	if current["@id"] != next["@id"] || current["terminal"] != true || !sameConfig(current["match"], next["match"]) {
@@ -76,15 +72,6 @@ func controllerRPCUpgrade(p Plan, current map[string]any) (map[string]any, bool,
 	}
 	if sameConfig(current["handle"], next["handle"]) {
 		return current, false, nil
-	}
-	if p.Proxy == "nginx-gateway" {
-		for _, sub := range next["handle"].([]any)[0].(map[string]any)["routes"].([]any) {
-			proxy := sub.(map[string]any)["handle"].([]any)[0].(map[string]any)
-			proxy["headers"] = map[string]any{"request": map[string]any{"set": controledge.GatewayHeaders()}}
-		}
-		if sameConfig(current["handle"], next["handle"]) {
-			return current, false, nil
-		}
 	}
 	httpRoute := next["handle"].([]any)[0].(map[string]any)["routes"].([]any)[1].(map[string]any)
 	bootstrap := []any{map[string]any{"handler": "reverse_proxy", "upstreams": []any{map[string]any{"dial": "127.0.0.1:7463"}}}}

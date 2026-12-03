@@ -16,7 +16,7 @@ sudo hostlier-controller init --domain apps.example.com --dry-run
 sudo hostlier-controller init --domain apps.example.com
 ```
 
-`--runtime k3s` explicitly selects K3s on a fresh install. `--runtime docker` is accepted on an existing Hostlier installation that records Docker. Use `--proxy caddy|nginx|nginx-existing` to select a proxy during initial installation. Host Nginx can route to the new cluster's private services. An explicit `--proxy caddy` overrides detection but never takes over occupied TCP 80/443 listeners.
+`--runtime k3s` explicitly selects K3s on a fresh install. `--runtime docker` is accepted on an existing Hostlier installation that records Docker. Use `--proxy caddy|nginx-existing` to select a proxy during initial installation. Host Nginx can route to the new cluster's private services. An explicit `--proxy caddy` overrides detection but never takes over occupied TCP 80/443 listeners.
 
 Detection considers configuration files, sockets, binaries, packages and systemd units, including evidence of stopped installations. When Nginx reuse is selected, compatibility is checked against the actual running daemon and Nginx configuration. An incompatible or inactive selected Nginx installation stops preflight; Hostlier never falls back to overwriting it. The approval preview records detected components and each resolved ownership choice. Repeated init preserves previously recorded choices, including legacy installations.
 Use the normal release bundle, including `collector-image`. The controller hostname defaults to `hostlier.apps.example.com`. Configure its DNS and the new application hostnames before initialization or deployment. After initialization, pairing and application deployment work as usual.

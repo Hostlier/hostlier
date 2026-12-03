@@ -29,7 +29,7 @@ See the [complete VM log](verification/websocket-extended/vm.log). The probes us
 
 The managed Caddy service now sets `GODEBUG=http2xconnect=1`. The existing VM received the corresponding Caddy service drop-in and restart, preserving other service configuration. Before replacing a workload that requests H2/H3 WebSockets, the controller requires Caddy 2.11.7 or newer; H2 requests additionally require a verified-TLS, actual SETTINGS_ENABLE_CONNECT_PROTOCOL=1 response. That probe sends no application request and has a bounded timeout. Older installations must upgrade their edge and enable this setting; unsupported deployments fail before stopping the existing workload.
 
-Direct `nginx` and `nginx-existing` modes explicitly reject H2/H3 WebSocket requirements both during runtime preflight and standalone rendering. HTTP/1 Upgrade remains supported. The separately selected `nginx-gateway` mode now supports H2/H3 through a managed frontend: see [gateway verification](nginx-gateway-verification.md).
+The `nginx-existing` mode rejects H2/H3 WebSocket requirements during runtime preflight; HTTP/1 Upgrade remains supported.
 
 The live client is built with `go test -tags=http2legacy -c` because Go 1.27's replacement for x/net/http2 rejects the legacy documented `Header[":protocol"]` API. The tag selects x/net's maintained RFC 8441 transport. This is a client-build compatibility choice; it does not bypass server SETTINGS, TLS verification or policy admission.
 

@@ -73,10 +73,6 @@ func (a *installationRunner) prepare() error {
 	if err := os.MkdirAll(p.StateDir, 0700); err != nil {
 		return err
 	}
-	// Record optional Nginx ownership before its newly installed package can start.
-	if p.Proxy == "nginx" && !p.Snapshot.Nginx.Installed {
-		a.progress.OwnedNginx = true
-	}
 	// Record approved ownership before a new Caddy package can start its default service.
 	if p.Proxy == "caddy" && !p.Snapshot.Caddy.Installed {
 		a.progress.OwnedCaddy = p.Proxy == "caddy"
@@ -176,7 +172,7 @@ func (a *installationRunner) installPackages() error {
 	p := a.plan
 	run := a.run
 
-	packages := nginxGatewayPackages(p)
+	packages := []string{}
 	// Install Docker only for a Docker plan that has no supported package yet.
 	if installDockerPackage(p) {
 		packages = append(packages, "docker.io="+dockerPackageVersion(p))
@@ -184,13 +180,6 @@ func (a *installationRunner) installPackages() error {
 	// Reuse an existing supported Caddy package.
 	if p.Proxy == "caddy" && !p.Snapshot.Caddy.Installed {
 		packages = append(packages, "caddy="+caddyPackageVersion(p))
-	}
-	// Install optional Nginx and its ACME client only after explicit selection.
-	if p.Proxy == "nginx" {
-		// Stop activation when the required local operation fails.
-		if err := a.nginxPackages(); err != nil {
-			return err
-		}
 	}
 	// The cluster firewall guard requires the iptables tools.
 	if p.Runtime == "k3s" {
@@ -206,7 +195,7 @@ func (a *installationRunner) installPackages() error {
 			return e
 		}
 	}
-	if p.Proxy == "caddy" || p.Proxy == "nginx-gateway" {
+	if p.Proxy == "caddy" {
 		owned := p.Snapshot.Installation != nil && p.Snapshot.Installation.OwnedCaddy
 		if a.caddyBinaryOverride != nil {
 			return a.caddyBinaryOverride(a.ctx, owned)
@@ -242,7 +231,7 @@ func (a *installationRunner) configuration() error {
 	if err := a.installExecutable(); err != nil {
 		return err
 	}
-	progress.OwnedCaddy = p.Proxy == "caddy" || p.Proxy == "nginx-gateway"
+	progress.OwnedCaddy = p.Proxy == "caddy"
 	return nil
 }
 
@@ -298,14 +287,6 @@ func (a *installationRunner) services() error {
 	// Runtime lifecycle follows its ownership independently of which proxy will start.
 	if err := a.runtimeService(); err != nil {
 		return err
-	}
-	// Start the standalone Nginx service only for an explicitly selected Nginx plan.
-	if p.Proxy == "nginx" {
-		return a.nginxServices()
-	}
-	// The gateway has its own private backend service and retains Caddy for public protocols.
-	if p.Proxy == "nginx-gateway" {
-		return a.nginxGatewayServices()
 	}
 	// Enable all required services and start them immediately.
 	if e := run("systemctl", "enable", "--now", "caddy.service", "hostlier.service"); e != nil {
@@ -380,17 +361,9 @@ func (a *installationRunner) k3s() error {
 
 // edgeReadiness verifies the approved edge configuration is active.
 func (a *installationRunner) edgeReadiness() error {
-	// Both routing layers must be live before a managed gateway installation succeeds.
-	if a.plan.Proxy == "nginx-gateway" {
-		return a.nginxGatewayReadiness()
-	}
 	// A completed retry must not replace routes already published by the controller.
 	if a.plan.Proxy == "nginx-existing" {
 		return a.sharedNginxReadiness()
-	}
-	// Nginx issues certificates using its owned HTTP challenge listener.
-	if a.plan.Proxy == "nginx" {
-		return a.nginxReadiness()
 	}
 	return ensureEdge(a.ctx, a.plan, a.assets.Caddy)
 }
@@ -457,7 +430,7 @@ func prepareConfigurationDirectories() error {
 func prepareConfigurationDirectoriesFor(proxy string) error {
 	directories := []string{"/etc/hostlier", "/var/log/hostlier"}
 	// Nginx coexistence leaves all other proxy configuration directories unchanged.
-	if proxy == "caddy" || proxy == "nginx-gateway" {
+	if proxy == "caddy" {
 		directories = append(directories, "/etc/systemd/system/caddy.service.d")
 	}
 	// Create each configuration directory without broadening unrelated permissions.
@@ -472,7 +445,7 @@ func prepareConfigurationDirectoriesFor(proxy string) error {
 		return e
 	}
 	// Allow systemd to read its approved Caddy drop-in.
-	if proxy == "caddy" || proxy == "nginx-gateway" {
+	if proxy == "caddy" {
 		if e := os.Chmod("/etc/systemd/system/caddy.service.d", 0755); e != nil { // Avoid touching configuration directories belonging to another proxy.
 			return e
 		}

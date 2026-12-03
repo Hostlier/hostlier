@@ -13,7 +13,7 @@ import (
 // Upgrade just the named Caddy route, with a revision guard. Running init
 // twice must not resend a patch or replace existing HTTP application routes.
 func TestCaddyGRPCUpgrade(t *testing.T) {
-	for _, mode := range []string{"caddy", "nginx-gateway"} {
+	for _, mode := range []string{"caddy"} {
 		t.Run(mode, func(t *testing.T) {
 			p := Plan{Options: Options{ControllerHostname: "control.example", Proxy: mode}}
 			current := map[string]any{"@id": "hostlier-controller", "match": []any{map[string]any{"host": []any{"control.example"}}}, "handle": []any{map[string]any{"handler": "reverse_proxy", "upstreams": []any{map[string]any{"dial": "127.0.0.1:7463"}}}}, "terminal": true}
@@ -47,9 +47,6 @@ func TestCaddyGRPCUpgrade(t *testing.T) {
 			handler := first["handle"].([]any)[0].(map[string]any)
 			ordinary := routes[1].(map[string]any)["handle"].([]any)[0].(map[string]any)
 			wantRPC, wantHTTP := "127.0.0.1:7463", "127.0.0.1:7463"
-			if mode == "nginx-gateway" {
-				wantRPC, wantHTTP = "127.0.0.1:14444", "127.0.0.1:14443"
-			}
 			upstream := func(h map[string]any) any { return h["upstreams"].([]any)[0].(map[string]any)["dial"] }
 			if patches != 1 || upstream(handler) != wantRPC || upstream(ordinary) != wantHTTP || first["match"].([]any)[0].(map[string]any)["path"].([]any)[0] != controledge.RPCPrefix+"*" || handler["transport"].(map[string]any)["versions"].([]any)[0] != "h2c" || ordinary["transport"] != nil {
 				t.Fatal("route lost its protocol/upstream", current)

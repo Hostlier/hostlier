@@ -23,8 +23,6 @@ func TestAutomaticInstallationChoices(t *testing.T) {
 		{"both", "", "", true, true, "k3s", "nginx-existing", ""},
 		{"explicit auto", "auto", "auto", true, true, "k3s", "nginx-existing", ""},
 		{"explicit existing nginx", "", "nginx-existing", true, true, "k3s", "nginx-existing", ""},
-		{"explicit gateway", "", "nginx-gateway", true, true, "k3s", "nginx-gateway", ""},
-		{"explicit standalone nginx", "", "nginx", true, false, "k3s", "nginx", ""},
 		{"explicit caddy", "", "caddy", true, true, "k3s", "caddy", ""},
 		{"k3s empty", "k3s", "", false, false, "k3s", "caddy", ""},
 		{"k3s docker", "k3s", "", true, false, "k3s", "caddy", ""},

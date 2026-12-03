@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"hostlier/internal/config"
+	"hostlier/internal/controledge"
 	"hostlier/internal/model"
 )
 
@@ -107,7 +108,7 @@ func (r *Runtime) publishCaddy(ctx context.Context, s state, build func(appRecor
 	routes := externalRoutes(server)
 	// Keep the reserved controller route active when a controller hostname is configured.
 	if r.options.Hostname != "" {
-		ctrlRoute := r.controllerEdgeRoute()
+		ctrlRoute := controledge.CaddyRoute(r.options.Hostname, r.options.ControllerUpstream, r.options.ControllerUpstream)
 		r.gatePrivateHost(r.options.Hostname, ctrlRoute)
 		routes = append(routes, ctrlRoute)
 	}

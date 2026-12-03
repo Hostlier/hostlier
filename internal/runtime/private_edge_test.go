@@ -335,7 +335,7 @@ func TestInternalExposureOutsidePrivateDomainFailsClosed(t *testing.T) {
 
 func TestPrivateDomainsRequireCaddyEdge(t *testing.T) {
 	private := map[string]model.PrivateDomain{"corp.internal": {Allow: []string{"10.0.0.0/8"}, TLS: model.DomainTLS{Mode: model.TLSInternal}}}
-	for _, proxy := range []string{"nginx", "nginx-existing", "nginx-gateway"} {
+	for _, proxy := range []string{"nginx-existing"} {
 		_, err := New(Options{Proxy: proxy, StateDir: t.TempDir(), PrivateDomains: private})
 		if err == nil || !strings.Contains(err.Error(), "Caddy edge") {
 			t.Fatalf("%s accepted private domains: %v", proxy, err)

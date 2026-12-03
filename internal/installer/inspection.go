@@ -162,16 +162,6 @@ func ownedK3sInstallation(p *Plan) bool {
 // inspectEdgeOwnership checks occupied public ports and existing Caddy configuration.
 func inspectEdgeOwnership(ctx context.Context, p *Plan) {
 	p.Snapshot.Ports = []bool{occupied("80"), occupied("443")}
-	// Opt-in gateway mode requires ownership of the existing public frontend.
-	if p.Proxy == "nginx-gateway" {
-		inspectNginxGateway(ctx, p)
-		return
-	}
-	// Nginx retains separate ownership and never adopts existing Caddy.
-	if p.Proxy == "nginx" {
-		inspectNginxEdge(ctx, p)
-		return
-	}
 	inspectCaddyOwnership(p)
 }
 
@@ -240,20 +230,9 @@ func describeInstallation(p *Plan) {
 	if p.Runtime == "k3s" {
 		p.Changes = append(p.Changes, describeK3sVersion(p.Snapshot.K3s))
 	}
-	// The managed gateway must be visible as a two-layer routing change in the approval preview.
-	if p.Proxy == "nginx-gateway" {
-		describeNginxGateway(p)
-		p.Changes = append(p.Changes, "Install or verify SHA256-pinned Caddy "+CaddyBinaryVersion+" as the Hostlier-owned public edge executable")
-		return
-	}
 	// Existing infrastructure is attached without taking over packages, services or firewall policy.
 	if p.Proxy == "nginx-existing" {
 		describeSharedInstallation(p)
-		return
-	}
-	// Nginx preview names certificate issuance and renewal as approved actions.
-	if p.Proxy == "nginx" {
-		describeNginx(p)
 		return
 	}
 	describeCaddyInstallation(p)
@@ -347,4 +326,9 @@ func describeCaddyInstallation(p *Plan) {
 // ownedDockerInstallation requires recorded runtime ownership and the supported package pin.
 func ownedDockerInstallation(p *Plan) bool {
 	return p.Snapshot.Installation != nil && p.Snapshot.Installation.Runtime == "docker" && p.Snapshot.Docker.Version == dockerPackageVersion(*p)
+}
+
+// ownedCaddyInstallation requires retained ownership of a supported Caddy package.
+func ownedCaddyInstallation(p *Plan) bool {
+	return p.Snapshot.Installation != nil && p.Snapshot.Installation.OwnedCaddy && p.Snapshot.Caddy.Installed && p.Snapshot.Caddy.Version == caddyPackageVersion(*p)
 }

@@ -62,7 +62,6 @@ func tlsServerHeader(address, host, cert string) string {
 
 // Route binds a validated project route to one or more private runtime endpoints.
 type Route struct {
-	Gateway     bool
 	Project     model.Project
 	Upstreams   []string
 	Unavailable bool
@@ -71,99 +70,10 @@ type Route struct {
 // safePath prevents configuration or command injection through administrator paths.
 func safePath(path string) bool { return regexp.MustCompile(`^/[A-Za-z0-9_./-]+$`).MatchString(path) }
 
-// Render builds a standalone configuration with HTTP challenges and certificate-valid HTTPS.
-func Render(o Options, controller, upstream string, routes []Route) ([]byte, error) {
-	o = defaults(o)
-	// Listener values cannot inject directives into the generated configuration.
-	if !validListener(o.HTTPAddress) || !validListener(o.HTTPSAddress) {
-		return nil, fmt.Errorf("invalid nginx listener")
-	}
-	// Trusting gateway metadata is safe only on explicitly private, separate backend listeners.
-	if err := validateGatewayOptions(o); err != nil {
-		return nil, err
-	}
-	// All interpolated paths belong to the explicitly selected standalone edge.
-	for _, path := range []string{o.Directory, o.CertificateDirectory, o.ChallengeDirectory} {
-		// Validate the selected edge ownership and configuration before proceeding.
-		if !safePath(path) {
-			return nil, fmt.Errorf("unsafe nginx path")
-		}
-	}
-	groups, err := groupRoutes(controller, routes)
-	// Canonical grouping must succeed before rendering any configuration.
-	if err != nil {
-		return nil, err
-	}
-
-	upstreams, err := collectHTTPUpstreams(routes)
-	// Reject invalid HTTP backend addresses before rendering upstream pools.
-	if err != nil {
-		return nil, err
-	}
-	servers, err := renderHostServers(o, controller, upstream, groups, upstreams)
-	// Stop activation when any host server fails validation.
-	if err != nil {
-		return nil, err
-	}
-	return []byte(httpPreamble(o) + renderUpstreamBlocks(upstreams) + servers + "}\n"), nil
-}
-
-// renderHostServers renders all validated host TLS servers in deterministic hostname order.
-func renderHostServers(o Options, controller, upstream string, groups map[string][]Route, upstreams []string) (string, error) {
-	hosts := make([]string, 0, len(groups))
-	// Stable host order makes reviewed configuration reproducible.
-	for host := range groups {
-		hosts = append(hosts, host)
-	}
-	sort.Strings(hosts)
-	var body strings.Builder
-	// Each host receives its own complete TLS server and owned locations.
-	for _, host := range hosts {
-		text, err := hostServer(o, host, controller, upstream, groups[host])
-		// Stop activation when the required local operation fails.
-		if err != nil {
-			return "", err
-		}
-		// Route application HTTP traffic through keepalive upstream pools while leaving controller locations direct.
-		if host != controller {
-			text = rewriteUpstreamProxyPass(text, upstreams)
-		}
-		body.WriteString(text)
-	}
-	return body.String(), nil
-}
-
-// httpPreamble renders process settings and a shared ACME challenge/HTTPS redirect listener.
-func httpPreamble(o Options) string {
-	// A gateway backend has no public ACME, redirect or TLS listener.
-	if o.Gateway {
-		return gatewayPreamble(o)
-	}
-	return fmt.Sprintf("worker_processes auto;\npid %s/nginx.pid;\nerror_log stderr warn;\nevents { worker_connections 4096; }\nhttp {\n access_log off;\n map $http_upgrade $connection_upgrade { default upgrade; '' ''; }\n server { listen %s; server_name _; location ^~ /.well-known/acme-challenge/ { root %s; } location / { return 308 https://$host$request_uri; } }\n", o.Directory, o.HTTPAddress, o.ChallengeDirectory)
-}
-
-// Bootstrap creates the HTTP-only challenge server before the first certificate is available.
-func Bootstrap(o Options) ([]byte, error) {
-	o = defaults(o)
-	// The gateway backend starts fail-closed before application routes are published.
-	if o.Gateway {
-		return gatewayBootstrap(o)
-	}
-	// Bootstrap paths follow the same restricted configuration grammar.
-	if !safePath(o.Directory) || !safePath(o.ChallengeDirectory) || !validListener(o.HTTPAddress) {
-		return nil, fmt.Errorf("unsafe nginx path")
-	}
-	return []byte(httpPreamble(o) + "}\n"), nil
-}
-
 // hostServer renders one host and rejects unsafe upstreams before nginx parses configuration.
 func hostServer(o Options, host, controller, upstream string, routes []Route) (string, error) {
 	cert := filepath.Join(o.CertificateDirectory, "live", host)
 	text := tlsServerHeader(o.HTTPSAddress, host, cert)
-	// Public transport terminates at the gateway; backend metadata is accepted only on loopback.
-	if o.Gateway {
-		text = gatewayHost(o, host)
-	}
 	// The reserved controller route also supports streamed events and upgraded requests.
 	if host == controller {
 		locations, err := controllerLocations(o, upstream)
@@ -176,7 +86,6 @@ func hostServer(o Options, host, controller, upstream string, routes []Route) (s
 	sort.Slice(routes, func(i, j int) bool { return len(routes[i].Project.Route) > len(routes[j].Project.Route) })
 	// Route declarations preserve segment boundaries and explicit scale-to-zero behavior.
 	for _, route := range routes {
-		route.Gateway = o.Gateway
 		location, err := renderRoute(route)
 		// Stop activation when the required local operation fails.
 		if err != nil {
@@ -215,7 +124,7 @@ func controllerLocations(o Options, upstream string) (string, error) {
 		rpcLimit = " client_max_body_size 3m;"
 	}
 	rpc := fmt.Sprintf(" location ^~ %s {%s grpc_pass grpc://%s; grpc_set_header Host $host; grpc_read_timeout 600s; grpc_send_timeout 600s; }\n", controledge.RPCPrefix, rpcLimit, upstream)
-	return " client_max_body_size " + limit + ";\n" + rpc + gatewayForwardedScheme(location, o.Gateway), nil
+	return " client_max_body_size " + limit + ";\n" + rpc + location, nil
 }
 
 // controllerBodyLimit reads an optional integer MiB value from the operator's file.
@@ -247,10 +156,6 @@ func renderRoute(route Route) (string, error) {
 	// Canonical parsing supplies the validated host and path grammar.
 	if err != nil {
 		return "", err
-	}
-	// Gateway policies validate original client methods and protocol metadata before HTTP/1 bridging.
-	if route.Gateway {
-		return renderGatewayRoute(route, parsed.Path)
 	}
 	// Policy endpoints generate exact allow locations and reserve the rest of their path scope.
 	if model.HasTrafficPolicy(route.Project.Endpoint) {

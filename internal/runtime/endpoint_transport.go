@@ -93,10 +93,6 @@ func endpointRequiresH3(e *model.Endpoint) bool {
 
 // validateEdgeFeatures rejects unsupported Nginx transports before a candidate can disturb live routes.
 func (r *Runtime) validateEdgeFeatures(ctx context.Context, p model.Project) error {
-	// Managed gateway mode validates both protocols before any existing workload is stopped.
-	if r.options.Proxy == "nginx-gateway" {
-		return r.validateNginxGatewayFeatures(ctx, p)
-	}
 	// Caddy's HTTP transport supports HTTP/1, HTTP/2, gRPC and HTTP/3 ingress.
 	if !usesNginx(r.options.Proxy) {
 		return r.validateExtendedWebSocket(ctx, p)

@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"unicode"
 )
 
@@ -18,8 +17,6 @@ type Runner func(context.Context, string, ...string) error
 
 // Options supplies owned paths and injectable local tooling for the Nginx edge.
 type Options struct {
-	// Gateway confines both backend listeners to loopback; Caddy owns public TLS and QUIC.
-	Gateway                                             bool
 	H2Address                                           string
 	Directory, CertificateDirectory, ChallengeDirectory string
 	HTTPAddress, HTTPSAddress                           string
@@ -34,18 +31,8 @@ type Options struct {
 	Run             Runner
 }
 
-// Manager serializes edge activation within one controller process.
-type Manager struct {
-	Options Options
-	mu      sync.Mutex
-}
-
 // defaults supplies production paths and listeners for explicitly selected Nginx installations.
 func defaults(o Options) Options {
-	// Gateway defaults never allocate a second public edge listener.
-	if o.Gateway {
-		o = gatewayDefaults(o)
-	}
 	// Validate the selected edge ownership and configuration before proceeding.
 	if o.Directory == "" {
 		o.Directory = "/etc/hostlier/nginx"
@@ -124,65 +111,6 @@ func certbotFailureDetail(output string) string {
 	return ""
 }
 
-// Apply obtains missing host certificates then validates and activates the complete owned configuration.
-func (m *Manager) Apply(ctx context.Context, controller, upstream string, routes []Route) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	o := defaults(m.Options)
-	data, err := Render(o, controller, upstream, routes)
-	// Stop activation when the required local operation fails.
-	if err != nil {
-		return err
-	}
-	// Stop activation when the required local operation fails.
-	if err = ensureEdgeCertificates(ctx, o, controller, routes); err != nil {
-		return err
-	}
-	return activate(ctx, o, data)
-}
-
-// Activate validates a supplied complete standalone configuration before atomic replacement.
-func Activate(ctx context.Context, o Options, data []byte) error {
-	return activate(ctx, defaults(o), data)
-}
-
-// activate preserves the previous configuration and rolls it back if reload fails.
-func activate(ctx context.Context, o Options, data []byte) error {
-	// Validate the selected edge ownership and configuration before proceeding.
-	if !safePath(o.Directory) {
-		return errors.New("unsafe nginx directory")
-	}
-	// Stop activation when the required local operation fails.
-	if err := os.MkdirAll(o.Directory, 0700); err != nil {
-		return err
-	}
-	path := filepath.Join(o.Directory, "nginx.conf")
-	previous, readErr := os.ReadFile(path)
-	// Stop activation when the required local operation fails.
-	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-		return readErr
-	}
-	candidate := path + ".candidate"
-	// Stop activation when the required local operation fails.
-	if err := writeConfig(candidate, data); err != nil {
-		return err
-	}
-	defer os.Remove(candidate)
-	// Stop activation when the required local operation fails.
-	if err := o.Run(ctx, "nginx", "-t", "-c", candidate); err != nil {
-		return err
-	}
-	// Stop activation when the required local operation fails.
-	if err := os.Rename(candidate, path); err != nil {
-		return err
-	}
-	// Stop activation when the required local operation fails.
-	if err := o.Run(ctx, "nginx", "-s", "reload", "-c", path); err != nil {
-		return rollback(ctx, o, path, previous, readErr, err)
-	}
-	return nil
-}
-
 // rollback restores the last validated configuration and reports reload failure even after recovery.
 func rollback(ctx context.Context, o Options, path string, previous []byte, readErr, errorCause error) error {
 	// Stop activation when the required local operation fails.
@@ -227,10 +155,4 @@ func writeConfig(path string, data []byte) error {
 		return err
 	}
 	return os.Rename(file.Name(), path)
-}
-
-// Check verifies the owned configuration without changing the active edge.
-func Check(ctx context.Context, o Options) error {
-	o = defaults(o)
-	return o.Run(ctx, "nginx", "-t", "-c", filepath.Join(o.Directory, "nginx.conf"))
 }

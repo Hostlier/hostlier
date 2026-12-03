@@ -1,8 +1,6 @@
 package nginx
 
 import (
-	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,8 +58,8 @@ func TestRenderWorkflowAPIAndSharedRootWithFunction(t *testing.T) {
 
 // TestControllerBodyLimit admits encoded artifacts and planning requests through either Nginx mode.
 func TestControllerBodyLimit(t *testing.T) {
-	for _, gateway := range []bool{false, true} {
-		options := Options{Gateway: gateway, ControllerBodyLimitFile: filepath.Join(t.TempDir(), "body-limit")}
+	for _, gateway := range []bool{false} {
+		options := Options{ControllerBodyLimitFile: filepath.Join(t.TempDir(), "body-limit")}
 		controller, err := hostServer(options, "controller.example.com", "controller.example.com", "127.0.0.1:7463", nil)
 		if err != nil {
 			t.Fatal(err)
@@ -101,8 +99,8 @@ func TestControllerBodyLimitOverride(t *testing.T) {
 			if err := os.WriteFile(path, []byte(tc.config), 0600); err != nil {
 				t.Fatal(err)
 			}
-			for _, gateway := range []bool{false, true} {
-				options := Options{Gateway: gateway, ControllerBodyLimitFile: path}
+			for _, gateway := range []bool{false} {
+				options := Options{ControllerBodyLimitFile: path}
 				controller, err := hostServer(options, "controller.example.com", "controller.example.com", "127.0.0.1:7463", nil)
 				if tc.limit == "" {
 					if err == nil {
@@ -116,32 +114,6 @@ func TestControllerBodyLimitOverride(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// TestActivationRollback leaves the previous file and routing active when candidate validation or reload fails.
-func TestActivationRollback(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "nginx.conf")
-	os.WriteFile(path, []byte("previous"), 0600)
-	calls := 0
-	// Order specific routes before their parent locations.
-	options := Options{Directory: dir, Run: func(_ context.Context, _ string, args ...string) error {
-		calls++
-		// First configuration validation succeeds; the first reload fails; rollback succeeds.
-		if calls == 2 {
-			return errors.New("reload rejected")
-		}
-		return nil
-	}}
-	// A reload error must remain visible even after successful configuration rollback.
-	if err := Activate(context.Background(), options, []byte("candidate")); err == nil {
-		t.Fatal("reload failure hidden")
-	}
-	data, _ := os.ReadFile(path)
-	// The previous validated file is the only publishable recovery state.
-	if string(data) != "previous" || calls != 3 {
-		t.Fatal(string(data), calls)
 	}
 }
 

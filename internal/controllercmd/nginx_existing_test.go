@@ -5,6 +5,7 @@ import (
 	"hostlier/internal/installer"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -24,18 +25,16 @@ func TestExistingNginxSelectionSurvivesRestart(t *testing.T) {
 	}
 }
 
-// TestGatewaySelectionIsExplicitAndSurvivesSettings verifies the separate controller accepts the reviewed mode.
-func TestGatewaySelectionIsExplicitAndSurvivesSettings(t *testing.T) {
-	s := session{flags: map[string]string{"proxy": "nginx-gateway"}}
-	proxy, err := s.selectedProxy("caddy")
-	// An explicit choice must override the previous managed frontend without an implicit fallback.
-	if err != nil || proxy != "nginx-gateway" {
-		t.Fatal(proxy, err)
-	}
-	s.flags = map[string]string{}
-	proxy, err = s.selectedProxy("nginx-gateway")
-	// Restarting from a recorded installation retains the two-layer routing identity.
-	if err != nil || proxy != "nginx-gateway" {
-		t.Fatal(proxy, err)
+// TestRemovedProxyModesRejected stops a daemon recorded on a removed mode instead of falling back to Caddy.
+func TestRemovedProxyModesRejected(t *testing.T) {
+	for _, removed := range []string{"nginx", "nginx-gateway"} {
+		s := session{flags: map[string]string{"proxy": removed}}
+		if _, err := s.selectedProxy("caddy"); err == nil || !strings.Contains(err.Error(), "removed") {
+			t.Fatal(removed, err)
+		}
+		s.flags = map[string]string{}
+		if _, err := s.selectedProxy(removed); err == nil {
+			t.Fatal("recorded", removed, "accepted")
+		}
 	}
 }

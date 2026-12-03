@@ -96,10 +96,6 @@ ReadWritePaths=/var/lib/caddy
 		return Assets{}, loginError
 	}
 	ordinary, rpc := "127.0.0.1:7463", "127.0.0.1:7463"
-	// The shared-gateway mode carries conventional HTTP and RPC on distinct private ports.
-	if o.Proxy == "nginx-gateway" {
-		ordinary, rpc = "127.0.0.1:14443", "127.0.0.1:14444"
-	}
 	caddy := map[string]any{"admin": map[string]any{"listen": "127.0.0.1:2019"}, "apps": map[string]any{"http": map[string]any{"servers": map[string]any{"hostlier": map[string]any{"listen": []string{":443"}, "routes": []any{controledge.CaddyRoute(o.ControllerHostname, ordinary, rpc)}}}}}}
 	data, e := json.MarshalIndent(caddy, "", "  ")
 	a.Caddy = string(data)
@@ -117,16 +113,12 @@ ReadWritePaths=/var/lib/caddy
 // installationProxyAssets chooses the independently reviewed edge configuration.
 func installationProxyAssets(o Options, a Assets, caddyError error) (Assets, error) {
 	switch o.Proxy { // Runtime choice does not imply a different edge.
-	case "nginx-gateway": // The gateway owns public protocol forwarding and its private listener.
-		return nginxGatewayAssets(o, a)
-	case "nginx": // Standalone Nginx owns its public TLS listeners.
-		return nginxAssets(o, a)
 	case "nginx-existing": // Coexistence uses the operator's running service.
 		return sharedNginxAssets(o, a)
 	case "caddy": // The direct Caddy renderer uses the assets already generated above.
 		return a, caddyError
 	default: // An unknown proxy selection cannot produce an installation preview.
-		return Assets{}, supportedGatewayProxyError()
+		return Assets{}, supportedProxyError()
 	}
 }
 
@@ -144,4 +136,9 @@ func validateInstallationPaths(o Options) error {
 		}
 	}
 	return nil
+}
+
+// supportedProxyError names the remaining proxies and steers removed Nginx modes to nginx-existing.
+func supportedProxyError() error {
+	return model.Err("PROXY", "Supported proxies are caddy and nginx-existing; the nginx and nginx-gateway modes were removed")
 }
