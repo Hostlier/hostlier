@@ -147,7 +147,6 @@ func (c *Controller) authenticate(r *http.Request, local, public bool) (string, 
 		for _, client := range c.state.Clients {
 			// Match only live client credential verifiers.
 			if !client.Revoked && client.Verifier == verifier(auth) {
-				// Propagate failure rather than continuing with incomplete or unverified state.
 				if err := c.verifyClientAccess(r, client); err != nil {
 					return "", err
 				}
@@ -232,7 +231,6 @@ func (c *Controller) dispatch(r *http.Request, local bool) (any, error) {
 	if len(p) < 2 || p[0] != "v1" {
 		return endpointNotFound()
 	}
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err := c.authorizeDispatch(r, p, public, local); err != nil {
 		return nil, err
 	}
@@ -294,19 +292,15 @@ func (c *Controller) routeAPIAction(r *http.Request, p []string, actor string) (
 	if p[1] == "controller" {
 		return c.apiControllerMaintenance(r, p, actor)
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if p[1] == "authorizations" {
 		return c.apiAuthorizations(r, p, actor)
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if p[1] == "email" {
 		return c.apiEmail(r, p, actor)
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if r.Method == "GET" && len(p) == 2 && p[1] == "host-state" {
 		return map[string]any{"generation": c.state.Generation, "hostname": c.state.Hostname}, nil
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if p[1] == "hosts" {
 		return c.apiHosts(r, p, actor)
 	}

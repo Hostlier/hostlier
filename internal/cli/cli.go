@@ -24,15 +24,12 @@ func RunWithOptions(ctx context.Context, args []string, in io.Reader, out, errOu
 	if s.showHelp() {
 		return nil
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if s.command == "telemetry" {
 		return s.telemetryCommand()
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if s.command == "approve" {
 		return s.approveCommand()
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if s.command == "security" && s.sub == "keygen" {
 		return s.securityKeygen()
 	}
@@ -93,15 +90,12 @@ func (s *session) dispatch() error {
 	if s.command == "cron" {
 		return s.cronCommand()
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if s.command == "authorize" {
 		return s.authorize()
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if s.command == "authorizations" {
 		return s.authorizations()
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if s.command == "hosts" {
 		return s.hosts()
 	}

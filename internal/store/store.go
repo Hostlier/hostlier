@@ -56,7 +56,6 @@ func Open(dir string, state any) (*Store, error) {
 	if err != nil {
 		return fail(err)
 	}
-	// Propagate failures before publishing recovery state.
 	if err := s.openDatabase(state); err != nil {
 		return fail(err)
 	}
@@ -142,7 +141,6 @@ func (s *Store) Close() error {
 		s.db.Close()
 		s.db = nil
 	}
-	// Validate the precondition before accepting protected state.
 	if s.lock == nil {
 		return nil
 	}
@@ -352,7 +350,6 @@ func safeStateDirectory(path string) error {
 	// Standard macOS temporary roots are system-owned aliases.
 	if path == "/var" || path == "/tmp" {
 		resolved, err := filepath.EvalSymlinks(path)
-		// Propagate failures before publishing recovery state.
 		if err != nil {
 			return err
 		}

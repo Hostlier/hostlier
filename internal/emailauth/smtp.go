@@ -20,11 +20,9 @@ func (s SMTP) Validate() error {
 	if s.Host == "" || strings.ContainsAny(s.Host, "/\r\n ") || (s.Mode != "tls" && s.Mode != "starttls") {
 		return errors.New("SMTP requires a hostname and tls or starttls mode")
 	}
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if _, err := net.LookupPort("tcp", s.Port); err != nil {
 		return errors.New("SMTP port is invalid")
 	}
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if _, err := Address(s.From); err != nil {
 		return err
 	}
@@ -39,16 +37,13 @@ func (s SMTP) Validate() error {
 func (s SMTP) Send(ctx context.Context, m Message) (err error) {
 	// Keep this callback bounded to the current request and its captured state.
 	defer func() {
-		// Propagate failure rather than continuing with incomplete or unverified state.
 		if err != nil {
 			err = errors.New("email delivery unavailable")
 		}
 	}()
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err = s.Validate(); err != nil {
 		return err
 	}
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if _, err = Address(m.Email); err != nil {
 		return err
 	}
@@ -56,7 +51,6 @@ func (s SMTP) Send(ctx context.Context, m Message) (err error) {
 	defer cancel()
 	config := &tls.Config{ServerName: s.Host, MinVersion: tls.VersionTLS12}
 	conn, err := s.dial(ctx, config)
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil {
 		return err
 	}
@@ -67,21 +61,17 @@ func (s SMTP) Send(ctx context.Context, m Message) (err error) {
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	client, err := smtp.NewClient(conn, s.Host)
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil {
 		return err
 	}
 	defer client.Close()
 	// Use only the explicitly selected transport contract.
 	if s.Mode == "starttls" {
-		// Propagate failure rather than continuing with incomplete or unverified state.
 		if err = client.StartTLS(config); err != nil {
 			return err
 		}
 	}
-	// Apply this check before granting authority or advancing protocol state.
 	if s.Username != "" {
-		// Propagate failure rather than continuing with incomplete or unverified state.
 		if err = client.Auth(smtp.PlainAuth("", s.Username, s.Password, s.Host)); err != nil {
 			return err
 		}
@@ -101,16 +91,13 @@ func (s SMTP) dial(ctx context.Context, config *tls.Config) (net.Conn, error) {
 
 // deliver submits one fixed plaintext template and treats DATA acceptance as the delivery receipt.
 func (s SMTP) deliver(client *smtp.Client, m Message) error {
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err := client.Mail(s.From); err != nil {
 		return err
 	}
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err := client.Rcpt(m.Email); err != nil {
 		return err
 	}
 	writer, err := client.Data()
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if err != nil {
 		return err
 	}
@@ -119,7 +106,6 @@ func (s SMTP) deliver(client *smtp.Client, m Message) error {
 	if m.Purpose == PurposeAppAccess {
 		body = fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: Your sign-in code\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nApplication: %q\r\nSite: %q\r\n\r\nSign-in code: %s\r\n\r\nExpires in %d minutes. Enter it only on the sign-in page you opened. Ignore this message if you did not request it.\r\n", s.From, m.Email, m.App, m.Controller, m.Code, m.ExpiresInSeconds/60)
 	}
-	// Propagate failure rather than continuing with incomplete or unverified state.
 	if _, err = writer.Write([]byte(body)); err != nil {
 		writer.Close()
 		return err

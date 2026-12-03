@@ -15,7 +15,6 @@ import (
 func existingState(dir string) bool {
 	// Either durable format binds the directory to its original key.
 	for _, name := range []string{"state.json", "state.db"} {
-		// Validate the precondition before accepting protected state.
 		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
 			return true
 		}
@@ -34,7 +33,6 @@ func (s *Store) openDatabase(state any) error {
 		return err
 	}
 	db, err := sql.Open("sqlite", path)
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		return err
 	}
@@ -45,7 +43,6 @@ func (s *Store) openDatabase(state any) error {
 	if _, err = db.Exec("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS controller_snapshot (id INTEGER PRIMARY KEY CHECK(id=1), payload BLOB NOT NULL, key_check TEXT NOT NULL, schema_version INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS activity_history(sequence INTEGER PRIMARY KEY,stamp INTEGER NOT NULL,application TEXT NOT NULL,operation TEXT NOT NULL,level TEXT NOT NULL,message TEXT NOT NULL,payload BLOB NOT NULL); CREATE INDEX IF NOT EXISTS activity_time ON activity_history(stamp,sequence); CREATE INDEX IF NOT EXISTS activity_app_time ON activity_history(application,stamp,sequence)"); err != nil {
 		return err
 	}
-	// Propagate failures before publishing recovery state.
 	if err = os.Chmod(path, 0600); err != nil {
 		return err
 	}
@@ -58,7 +55,6 @@ func (s *Store) openDatabase(state any) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return s.initializeSnapshot(state)
 	}
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		return err
 	}
@@ -67,7 +63,6 @@ func (s *Store) openDatabase(state any) error {
 	if version != 1 {
 		return fmt.Errorf("unsupported controller SQLite schema version %d", version)
 	}
-	// Validate the precondition before accepting protected state.
 	if check != s.Authenticate("controller-key-check-v1") {
 		return errors.New("incorrect secret encryption key")
 	}
@@ -97,11 +92,9 @@ func (s *Store) initializeSnapshot(state any) error {
 	if errors.Is(err, os.ErrNotExist) {
 		payload, err = json.Marshal(state)
 	}
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		return err
 	}
-	// Propagate failures before publishing recovery state.
 	if err = json.Unmarshal(payload, state); err != nil {
 		return err
 	}
@@ -123,21 +116,17 @@ func (s *Store) initializeSnapshot(state any) error {
 // validateLegacySecrets checks encrypted secret fields using the original key.
 func (s *Store) validateLegacySecrets(payload []byte) error {
 	var document map[string]json.RawMessage
-	// Propagate failures before publishing recovery state.
 	if err := json.Unmarshal(payload, &document); err != nil {
 		return err
 	}
 	// Validate each private payload collection using its documented legacy shape.
 	for _, key := range []string{"resourceCredentials", "workflowData"} {
 		var values map[string]string
-		// Validate the precondition before accepting protected state.
 		if raw := document[key]; len(raw) > 0 {
-			// Propagate failures before publishing recovery state.
 			if err := json.Unmarshal(raw, &values); err != nil {
 				return err
 			}
 		}
-		// Propagate failures before publishing recovery state.
 		if err := s.validateCiphertexts(values); err != nil {
 			return err
 		}
@@ -145,16 +134,13 @@ func (s *Store) validateLegacySecrets(payload []byte) error {
 	var secrets map[string]struct {
 		Revisions map[string]string `json:"revisions"`
 	}
-	// Validate the precondition before accepting protected state.
 	if raw := document["secrets"]; len(raw) > 0 {
-		// Propagate failures before publishing recovery state.
 		if err := json.Unmarshal(raw, &secrets); err != nil {
 			return err
 		}
 	}
 	// Process each protected record with the same validation rules.
 	for _, secret := range secrets {
-		// Propagate failures before publishing recovery state.
 		if err := s.validateCiphertexts(secret.Revisions); err != nil {
 			return err
 		}
@@ -166,15 +152,12 @@ func (s *Store) validateLegacySecrets(payload []byte) error {
 // regularOrMissing refuses links and special files in protected persistence paths.
 func regularOrMissing(path string) error {
 	info, err := os.Lstat(path)
-	// Propagate failures before publishing recovery state.
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	// Propagate failures before publishing recovery state.
 	if err != nil {
 		return err
 	}
-	// Validate the precondition before accepting protected state.
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("protected path must be a regular file: %s", path)
 	}
@@ -185,7 +168,6 @@ func regularOrMissing(path string) error {
 func (s *Store) validateCiphertexts(values map[string]string) error {
 	// Process each protected record with the same validation rules.
 	for _, value := range values {
-		// Validate the precondition before accepting protected state.
 		if _, err := s.Decrypt(value); err != nil {
 			return fmt.Errorf("legacy secret authentication failed: %w", err)
 		}
@@ -219,9 +201,7 @@ func (s *Store) validateLegacyWorkflowRecords(raw json.RawMessage) error {
 	}
 	// Results are encrypted only after a step has produced a private output.
 	for _, record := range records {
-		// Validate the precondition before accepting protected state.
 		if record.Result != "" {
-			// Validate the precondition before accepting protected state.
 			if _, err := s.Decrypt(record.Result); err != nil {
 				return fmt.Errorf("legacy workflow result authentication failed: %w", err)
 			}
