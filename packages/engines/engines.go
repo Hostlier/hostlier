@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"syscall"
 
 	"hostlier/internal/model"
@@ -265,8 +266,8 @@ func enrich(outputs map[string]string, c model.ResourceCredentials) {
 
 // connection requires verified TLS and rejects competing private aliases.
 func connection(engine string, req workflow.Request) (*url.URL, error) {
-	raw := req.Secrets["connection"]
-	other := req.Inputs["connection"]
+	raw := strings.TrimSpace(req.Secrets["connection"])
+	other := strings.TrimSpace(req.Inputs["connection"])
 	if raw != "" && other != "" { // Reject the operation: connection alias is ambiguous.
 		return nil, errors.New("connection alias is ambiguous")
 	}
@@ -353,44 +354,68 @@ func validatePostgresMode(c Config) error {
 
 // validateConnectionTLS limits accepted URLs to verified engine protocols.
 func validateConnectionTLS(engine string, u *url.URL) error {
-	if engine == "postgres" { // Reject the operation: postgres connection requires sslmode=verify-full.
-		if (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Query().Get("sslmode") != "verify-full" { // Reject the operation: postgres connection requires sslmode=verify-full.
-			return errors.New("postgres connection requires sslmode=verify-full")
+	// PostgreSQL connections must use postgres/postgresql schemes with verified TLS.
+	if engine == "postgres" {
+		// Reject non-PostgreSQL schemes before normalizing query options.
+		if u.Scheme != "postgres" && u.Scheme != "postgresql" {
+			return errors.New("postgres connection requires postgres or postgresql URL")
 		}
 		return validatePostgresQuery(u)
 	}
-	if u.Scheme != "rediss" { // Reject the operation: redis connection requires rediss verified TLS.
+	// Reject the operation: redis connection requires rediss verified TLS.
+	if u.Scheme != "rediss" {
 		return errors.New("redis connection requires rediss verified TLS")
 	}
 	return nil
 }
 
-// validatePostgresQuery permits only verified TLS, required channel binding, and connection timing.
+// validatePostgresQuery enforces verified TLS (defaulting omitted sslmode to verify-full) and permits only safe query options.
 func validatePostgresQuery(u *url.URL) error {
 	query, err := url.ParseQuery(u.RawQuery)
+	// Malformed query strings cannot be safely normalized or passed to pgx.
 	if err != nil {
 		return errors.New("postgres URL contains invalid connection options")
 	}
+	// Check each query option against the safe allowlist before normalizing defaults.
 	for key, values := range query {
-		// Duplicate options can make the provider and Hostlier choose different values.
-		if len(values) != 1 {
-			return errors.New("postgres URL contains duplicate connection options")
+		// Validate uniqueness and allowed values for every supplied parameter.
+		if err := validatePostgresQueryParam(key, values); err != nil {
+			return err
 		}
-		switch key {
-		case "sslmode":
-			if values[0] != "verify-full" {
-				return errors.New("postgres connection requires sslmode=verify-full")
-			}
-		case "channel_binding":
-			if values[0] != "require" {
-				return errors.New("postgres channel binding must be required")
-			}
-		case "connect_timeout":
-			// Existing connection timing behavior remains available.
-		default:
-			// Provider credentials, host overrides and local certificate paths are not app configuration.
-			return errors.New("postgres URL contains unsupported connection options; use private caCertificatePEM for trust")
+	}
+	// Default omitted sslmode to verify-full so verified TLS is always enforced without extra boilerplate.
+	if !query.Has("sslmode") {
+		query.Set("sslmode", "verify-full")
+		u.RawQuery = query.Encode()
+	}
+	return nil
+}
+
+// validatePostgresQueryParam allows only verified TLS, required channel binding, connection timeout, and application_name.
+func validatePostgresQueryParam(key string, values []string) error {
+	// Duplicate options can make the provider and Hostlier choose different values.
+	if len(values) != 1 {
+		return errors.New("postgres URL contains duplicate connection options")
+	}
+	// Permit only verified TLS and harmless non-authoritative connection metadata.
+	switch key {
+	// Require full CA and hostname verification when sslmode is specified.
+	case "sslmode":
+		// Reject disable, allow, prefer, require, and verify-ca to prevent downgrade or MITM attacks.
+		if values[0] != "verify-full" {
+			return errors.New("postgres connection requires sslmode=verify-full")
 		}
+	// Allow strict SCRAM channel binding as used by managed PostgreSQL providers.
+	case "channel_binding":
+		// Reject relaxed or disabled channel binding.
+		if values[0] != "require" {
+			return errors.New("postgres channel binding must be required")
+		}
+	// Connection timeout and application_name cannot override credentials, host, or local files.
+	case "connect_timeout", "application_name":
+	// Reject credential, host, file-path, and session-option overrides.
+	default:
+		return errors.New("postgres URL contains unsupported connection options; use private caCertificatePEM for trust")
 	}
 	return nil
 }

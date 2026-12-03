@@ -92,16 +92,43 @@ func TestPostgresDerivesOmittedDatabaseName(t *testing.T) {
 // TestRejectUnsafeConnectionsAndInlineCredentials checks strict boundaries without dialing.
 func TestRejectUnsafeConnectionsAndInlineCredentials(t *testing.T) {
 	req := remoteRequest("postgres")
-	for _, connection := range []string{"postgres://admin:secret@example.com/db", "postgres://admin:secret@example.com/db?sslmode=require", "redis://admin:secret@example.com"} { // Reject the operation: unverified transport accepted.
+	for _, connection := range []string{
+		"postgres://admin:secret@example.com/db?sslmode=disable",
+		"postgres://admin:secret@example.com/db?sslmode=prefer",
+		"postgres://admin:secret@example.com/db?sslmode=require",
+		"postgres://admin:secret@example.com/db?sslmode=verify-ca",
+		"redis://admin:secret@example.com",
+	} { // Reject the operation: unverified transport accepted.
 		req.Secrets["connection"] = connection
 		if _, err := (Package{Engine: "postgres"}).Handle(context.Background(), req); err == nil { // Reject the operation: unverified transport accepted.
-			t.Fatal("unverified transport accepted")
+			t.Fatalf("unverified transport accepted: %s", connection)
 		}
 	}
 	req = remoteRequest("redis")
 	req.Step.Config["password"] = "secret"
 	if _, err := (Package{Engine: "redis"}).Handle(context.Background(), req); err == nil { // Reject the operation: inline credential accepted.
 		t.Fatal("inline credential accepted")
+	}
+}
+
+// TestPostgresDefaultsOmittedSSLModeAndTrimsWhitespace ensures bare URLs and trailing newlines enforce verify-full.
+func TestPostgresDefaultsOmittedSSLModeAndTrimsWhitespace(t *testing.T) {
+	req := remoteRequest("postgres")
+	req.Secrets["connection"] = "  postgresql://admin:secret@example.com/admin?application_name=threadify&channel_binding=require\n"
+	// Planning must accept trailing whitespace, application_name, and omitted sslmode.
+	if _, err := (Package{Engine: "postgres"}).Handle(context.Background(), req); err != nil {
+		t.Fatalf("expected omitted sslmode and trailing newline to succeed: %v", err)
+	}
+	admin, err := connection("postgres", req)
+	// Normalized connection must enforce sslmode=verify-full while preserving allowed options.
+	if err != nil || admin.Query().Get("sslmode") != "verify-full" || admin.Query().Get("application_name") != "threadify" || admin.Query().Get("channel_binding") != "require" {
+		t.Fatalf("unexpected normalized connection: err=%v url=%v", err, admin)
+	}
+	app := scopedPostgresURL(admin, Config{Database: "workspace_acme"}, payload{Credentials: model.ResourceCredentials{Username: "scoped_user", Password: "scoped_password"}})
+	// Emitted scoped URL must carry sslmode=verify-full and verify via pgx without plaintext fallback.
+	parsed, err := pgx.ParseConfig(app.String())
+	if err != nil || parsed.TLSConfig == nil || parsed.TLSConfig.InsecureSkipVerify || len(parsed.Fallbacks) > 0 || parsed.RuntimeParams["application_name"] != "threadify" {
+		t.Fatalf("scoped pgx config did not enforce verified TLS: err=%v", err)
 	}
 }
 
