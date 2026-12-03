@@ -116,6 +116,9 @@ func (s SMTP) deliver(client *smtp.Client, m Message) error {
 	}
 	// JSON escaping keeps untrusted device labels from introducing deceptive terminal/email control characters.
 	body := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: Verify your Hostlier CLI connection\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nController: %q\r\nDevice: %q\r\nDevice fingerprint: %s\r\n\r\nVerification code: %s\r\n\r\nExpires in five minutes. Enter it only in the terminal where you started this connection. This registers a device; it does not approve deployments. Ignore this message if you did not request it.\r\n", s.From, m.Email, m.Controller, m.DeviceName, m.DeviceFingerprint, m.Code)
+	if m.Purpose == PurposeAppAccess {
+		body = fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: Your sign-in code\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nApplication: %q\r\nSite: %q\r\n\r\nSign-in code: %s\r\n\r\nExpires in %d minutes. Enter it only on the sign-in page you opened. Ignore this message if you did not request it.\r\n", s.From, m.Email, m.App, m.Controller, m.Code, m.ExpiresInSeconds/60)
+	}
 	// Propagate failure rather than continuing with incomplete or unverified state.
 	if _, err = writer.Write([]byte(body)); err != nil {
 		writer.Close()
