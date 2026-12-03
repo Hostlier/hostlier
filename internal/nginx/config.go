@@ -66,6 +66,8 @@ type Route struct {
 	Project     model.Project
 	Upstreams   []string
 	Unavailable bool
+	// Controller is the controller upstream that answers invite-only access checks.
+	Controller string
 }
 
 // safePath prevents configuration or command injection through administrator paths.
@@ -177,6 +179,7 @@ func hostServer(o Options, host, controller, upstream string, routes []Route) (s
 	// Route declarations preserve segment boundaries and explicit scale-to-zero behavior.
 	for _, route := range routes {
 		route.Gateway = o.Gateway
+		route.Controller = upstream
 		location, err := renderRoute(route)
 		// Stop activation when the required local operation fails.
 		if err != nil {
@@ -250,6 +253,9 @@ func renderRoute(route Route) (string, error) {
 	}
 	// Gateway policies validate original client methods and protocol metadata before HTTP/1 bridging.
 	if route.Gateway {
+		if model.InviteOnly(route.Project) {
+			return "", fmt.Errorf("invite-only access is not supported with the nginx gateway")
+		}
 		return renderGatewayRoute(route, parsed.Path)
 	}
 	// Policy endpoints generate exact allow locations and reserve the rest of their path scope.
@@ -267,7 +273,10 @@ func renderRoute(route Route) (string, error) {
 		return prefix + fmt.Sprintf(" location ^~ %s { return 503; }\n", descendantPath(parsed.Path)), nil
 	}
 	location, err := endpointLocation(route.Project, parsed.Path, strip, route.Upstreams)
-	return prefix + location, err
+	if err != nil {
+		return "", err
+	}
+	return inviteAccessLocations(route, parsed.Path, prefix+location)
 }
 
 // descendantPath appends a slash only for a non-root prefix.
