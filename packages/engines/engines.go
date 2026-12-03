@@ -369,7 +369,7 @@ func validateConnectionTLS(engine string, u *url.URL) error {
 	return nil
 }
 
-// validatePostgresQuery enforces verified TLS (defaulting omitted sslmode to verify-full) and permits only safe query options.
+// validatePostgresQuery enforces verified TLS (upgrading omitted or require sslmode to verify-full) and permits only safe query options.
 func validatePostgresQuery(u *url.URL) error {
 	query, err := url.ParseQuery(u.RawQuery)
 	// Malformed query strings cannot be safely normalized or passed to pgx.
@@ -383,8 +383,8 @@ func validatePostgresQuery(u *url.URL) error {
 			return err
 		}
 	}
-	// Default omitted sslmode to verify-full so verified TLS is always enforced without extra boilerplate.
-	if !query.Has("sslmode") {
+	// Default omitted sslmode and upgrade sslmode=require to verify-full so verified TLS is always enforced.
+	if query.Get("sslmode") != "verify-full" {
 		query.Set("sslmode", "verify-full")
 		u.RawQuery = query.Encode()
 	}
@@ -399,11 +399,11 @@ func validatePostgresQueryParam(key string, values []string) error {
 	}
 	// Permit only verified TLS and harmless non-authoritative connection metadata.
 	switch key {
-	// Require full CA and hostname verification when sslmode is specified.
+	// Accept verify-full directly and require (upgraded to verify-full) for managed PostgreSQL URLs.
 	case "sslmode":
-		// Reject disable, allow, prefer, require, and verify-ca to prevent downgrade or MITM attacks.
-		if values[0] != "verify-full" {
-			return errors.New("postgres connection requires sslmode=verify-full")
+		// Reject disable, allow, prefer, and verify-ca to prevent downgrade or unverified transport.
+		if values[0] != "verify-full" && values[0] != "require" {
+			return errors.New("postgres connection requires sslmode=verify-full or sslmode=require")
 		}
 	// Allow strict SCRAM channel binding as used by managed PostgreSQL providers.
 	case "channel_binding":
