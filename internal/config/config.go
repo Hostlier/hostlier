@@ -148,6 +148,9 @@ func ValidateProject(p model.Project) (model.Project, error) {
 	if err := ValidateSwarm(p); err != nil {
 		return p, err
 	}
+	if p.Access != nil && p.Kind != "" {
+		return p, invalid("access requires an ordinary application service")
+	}
 	if p.Kind == model.CronKind {
 		return validateCronProject(p)
 	}
@@ -187,7 +190,7 @@ func ValidateProject(p model.Project) (model.Project, error) {
 		return p, err
 	}
 	// Run the focused validators in their original order to preserve error precedence.
-	for _, validate := range []func(model.Project) (model.Project, error){normalizeFusedConnection, validateManagedConfigs, validateContainerSecurity, validateProjectIdentity, normalizeProjectRoute, validateProjectHealth, validateProjectResources, validateIdlePolicy, validateProjectAutoscaling, validateProjectLimits, validateProjectEnvironment, validateProjectSecrets, validateProjectVolumes, validateProjectDependencies, validateProjectBindings} {
+	for _, validate := range []func(model.Project) (model.Project, error){normalizeFusedConnection, validateManagedConfigs, validateContainerSecurity, validateProjectIdentity, normalizeProjectRoute, validateProjectHealth, validateProjectResources, validateIdlePolicy, validateProjectAutoscaling, validateProjectLimits, validateProjectEnvironment, validateProjectSecrets, validateProjectVolumes, validateProjectDependencies, validateProjectBindings, validateProjectAccess} {
 		p, err = validate(p)
 		// Return the partially normalized project with its first validation failure.
 		if err != nil {
