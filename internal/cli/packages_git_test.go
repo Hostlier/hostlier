@@ -118,6 +118,42 @@ func TestRepositoryArtifactAuthenticationIsScoped(t *testing.T) {
 	}
 }
 
+// TestRepositoryArtifactRetriesAnonymouslyOnExpiredToken verifies public catalogs survive a stale local GitHub token while private repos keep 401.
+func TestRepositoryArtifactRetriesAnonymouslyOnExpiredToken(t *testing.T) {
+	url := "https://api.github.com/repos/Hostlier/hostlier-packages/releases/assets/123"
+	// Public assets should succeed when the anonymous retry returns a redirect or OK response.
+	checkArtifactExpiredTokenRetry(t, url, http.StatusFound, http.StatusFound)
+	// Private assets returning 404 anonymously should preserve the original 401 bad-credentials status.
+	checkArtifactExpiredTokenRetry(t, url, http.StatusNotFound, http.StatusUnauthorized)
+}
+
+// checkArtifactExpiredTokenRetry exercises one authenticated 401 followed by an unauthenticated retry.
+func checkArtifactExpiredTokenRetry(t *testing.T, source string, anonymousStatus, wantStatus int) {
+	t.Helper()
+	calls := 0
+	transport := repositoryArtifactTransport{repository: "Hostlier/hostlier-packages", token: "expired-token"}
+	// Return 401 for the stale bearer token and the configured status for the anonymous fallback.
+	transport.base = packageTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		// Reject stale tokens on the first attempt and serve the anonymous response on the second.
+		if r.Header.Get("Authorization") == "Bearer expired-token" {
+			return &http.Response{StatusCode: http.StatusUnauthorized, Body: io.NopCloser(strings.NewReader(""))}, nil
+		}
+		// Anonymous fallback must omit the Authorization header completely.
+		if r.Header.Get("Authorization") != "" {
+			t.Fatalf("unexpected authorization on retry: %q", r.Header.Get("Authorization"))
+		}
+		return &http.Response{StatusCode: anonymousStatus, Body: io.NopCloser(strings.NewReader(""))}, nil
+	})
+	request, _ := http.NewRequestWithContext(context.Background(), "GET", source, nil)
+	response, err := transport.RoundTrip(request)
+	// Both authenticated and anonymous attempts must execute and yield the expected final status.
+	if err != nil || calls != 2 || response.StatusCode != wantStatus {
+		t.Fatalf("unexpected retry outcome: err=%v calls=%d status=%d want=%d", err, calls, response.StatusCode, wantStatus)
+	}
+	response.Body.Close()
+}
+
 // TestGitSourceFlagsRejectAmbiguousInstallIntent prevents URL and provider-coordinate mixing.
 func TestGitSourceFlagsRejectAmbiguousInstallIntent(t *testing.T) {
 	cases := [][]string{
@@ -234,6 +270,7 @@ func checkLocalOverrideAndEnrolledHostRejection(t *testing.T, home string) {
 
 // TestBarePackageInstallSelectsOfficialCatalog verifies bare `package install NAME` validates and targets Hostlier/hostlier-packages.
 func TestBarePackageInstallSelectsOfficialCatalog(t *testing.T) {
+	t.Setenv("GH_TOKEN", "should-not-be-used-for-public-catalog")
 	parsed, err := parseInvocation([]string{"package", "install", "postgres"})
 	// Bare install arguments must parse without requiring source or version flags.
 	if err != nil {
@@ -247,5 +284,18 @@ func TestBarePackageInstallSelectsOfficialCatalog(t *testing.T) {
 	// The default catalog URL must remain bound to Hostlier/hostlier-packages.
 	if got := s.packageRepository(); got != officialPackageCatalog {
 		t.Fatalf("expected default catalog %q, got %q", officialPackageCatalog, got)
+	}
+	transport, ok := s.gitClient().HTTP.Transport.(repositoryArtifactTransport)
+	// Official public catalog downloads must not read or attach local GitHub tokens.
+	if !ok || transport.token != "" {
+		t.Fatalf("expected empty token for official public catalog, got %+v", transport)
+	}
+	// Official public GitHub API clients must also stay unauthenticated.
+	if got := s.githubClient("Hostlier/hostlier-packages").Token; got != "" {
+		t.Fatalf("expected empty GitHub API token for official public catalog, got %q", got)
+	}
+	// Custom GitHub repositories still read local credentials for private access.
+	if got := s.githubClient("acme/private-packages").Token; got != "should-not-be-used-for-public-catalog" {
+		t.Fatalf("expected local token for custom GitHub repository, got %q", got)
 	}
 }

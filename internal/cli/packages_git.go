@@ -43,10 +43,15 @@ func (s *session) packageCatalog() (packageexec.Catalog, error) {
 	if repository := s.packageRepository(); repository != "" {
 		return s.gitClient().Available(s.ctx, repository, s.flags["version"])
 	}
-	return s.githubClient().Available(s.ctx, s.flags["github"], s.flags["version"])
+	return s.githubClient(s.flags["github"]).Available(s.ctx, s.flags["github"], s.flags["version"])
 }
 
-// gitClient uses normal local Git credentials, with existing GitHub login convenience only for GitHub sources.
+// isOfficialPackageRepository identifies the public official Hostlier package catalog and its pre-transfer name.
+func isOfficialPackageRepository(repository string) bool {
+	return strings.EqualFold(repository, githubpackages.DefaultRepository) || strings.EqualFold(repository, githubpackages.LegacyRepository)
+}
+
+// gitClient uses normal local Git credentials, with existing GitHub login convenience only for custom GitHub sources.
 func (s *session) gitClient() *gitpackages.Client {
 	// Tests can select isolated artifact transport while exercising real local Git repositories.
 	if s.options.Git != nil {
@@ -58,8 +63,12 @@ func (s *session) gitClient() *gitpackages.Client {
 	if repository == "" {
 		return client
 	}
-	token := githubpackages.Credentials(s.ctx)
-	// Git itself uses its configured credential helper. API credentials apply only to matching release-asset URLs.
+	token := ""
+	// The official Hostlier/hostlier-packages catalog is public and never needs local GitHub CLI credentials.
+	if !isOfficialPackageRepository(repository) {
+		token = githubpackages.Credentials(s.ctx)
+	}
+	// Git itself uses its configured credential helper. API credentials apply only to matching custom release-asset URLs.
 	client.HTTP.Transport = repositoryArtifactTransport{repository: repository, token: token, base: http.DefaultTransport}
 	return client
 }
@@ -94,13 +103,42 @@ type repositoryArtifactTransport struct {
 
 // RoundTrip keeps private GitHub release support optional without leaking its token to generic artifact hosts.
 func (t repositoryArtifactTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	request = request.Clone(request.Context())
-	t.canonicalizeAssetURL(request)
-	// Repository credentials apply only to exact asset endpoints for that same source repository.
-	if t.matches(request) && t.token != "" {
-		request.Header.Set("Authorization", "Bearer "+t.token)
+	attempt := t.prepareRequest(request, true)
+	authenticated := attempt.Header.Get("Authorization") != ""
+	response, err := t.base.RoundTrip(attempt)
+	// A stale or expired local GitHub token should not break public release asset downloads.
+	if err != nil || !authenticated || response.StatusCode != http.StatusUnauthorized {
+		return response, err
 	}
-	return t.base.RoundTrip(request)
+	return t.retryAnonymous(request, response)
+}
+
+// prepareRequest clones and canonicalizes the request, attaching credentials only for matching asset endpoints.
+func (t repositoryArtifactTransport) prepareRequest(request *http.Request, authenticate bool) *http.Request {
+	cloned := request.Clone(request.Context())
+	t.canonicalizeAssetURL(cloned)
+	// Repository credentials apply only to exact asset endpoints for that same source repository.
+	if authenticate && t.matches(cloned) && t.token != "" {
+		cloned.Header.Set("Authorization", "Bearer "+t.token)
+	} else {
+		cloned.Header.Del("Authorization")
+	}
+	return cloned
+}
+
+// retryAnonymous retries a 401 asset lookup without credentials so public catalogs survive expired local tokens.
+func (t repositoryArtifactTransport) retryAnonymous(request *http.Request, original *http.Response) (*http.Response, error) {
+	retry, err := t.base.RoundTrip(t.prepareRequest(request, false))
+	// Use the anonymous response whenever it succeeds or redirects to the asset download; preserve 401 for private repos.
+	if err == nil && retry.StatusCode < http.StatusBadRequest {
+		original.Body.Close()
+		return retry, nil
+	}
+	// Close any unsuccessful retry body before returning the original 401 diagnostic.
+	if retry != nil && retry.Body != nil {
+		retry.Body.Close()
+	}
+	return original, nil
 }
 
 // matches rejects cross-origin redirects, arbitrary API routes and other repositories' asset identities.

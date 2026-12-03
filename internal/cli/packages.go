@@ -167,6 +167,7 @@ func (s *session) installPackage(runner packageexec.Runner) error {
 	}
 	// Explicit local binary installation keeps its existing administrator-owned file checks.
 	if s.flags["file"] != "" {
+		s.packageProgress("Installing %s locally...", s.target)
 		item, err := runner.Install(s.target, s.packageFile())
 		// Failed local package operations must not print success.
 		if err != nil {
@@ -174,11 +175,14 @@ func (s *session) installPackage(runner packageexec.Runner) error {
 		}
 		return s.print(item)
 	}
-	download, err := s.packageDownload(packageexec.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	target := packageexec.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH}
+	s.packageProgress("Downloading %s (%s/%s) from %s...", s.target, target.OS, target.Arch, s.packageSourceLabel())
+	download, err := s.packageDownload(target)
 	// Only a complete checksum-verified native artifact can be activated locally.
 	if err != nil {
 		return err
 	}
+	s.packageProgress("Installing %s locally...", s.target)
 	item, err := runner.InstallVerified(download.Request, download.Data)
 	// Failed local installation must not print success.
 	if err != nil {
@@ -197,11 +201,15 @@ func (s *session) packageFile() string {
 	return source
 }
 
-// githubClient keeps repository access entirely on the CLI machine.
-func (s *session) githubClient() *githubpackages.Client {
+// githubClient keeps repository access on the CLI machine and skips local credentials for the public official catalog.
+func (s *session) githubClient(repository string) *githubpackages.Client {
 	// Tests may supply an isolated GitHub API fixture.
 	if s.options.GitHub != nil {
 		return s.options.GitHub
+	}
+	// The official Hostlier/hostlier-packages repository is public and requires no gh auth token.
+	if isOfficialPackageRepository(repository) {
+		return githubpackages.New("")
 	}
 	return githubpackages.New(githubpackages.Credentials(s.ctx))
 }
@@ -218,5 +226,5 @@ func (s *session) packageDownload(target packageexec.Platform) (githubpackages.D
 	if err := githubpackages.ValidateSelection(repository, defaultValue(version, "latest")); err != nil {
 		return githubpackages.Download{}, err
 	}
-	return s.githubClient().Package(s.ctx, repository, version, s.target, target)
+	return s.githubClient(repository).Package(s.ctx, repository, version, s.target, target)
 }

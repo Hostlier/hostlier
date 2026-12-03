@@ -27,7 +27,7 @@ func (s *session) sdk() error {
 	if !filepath.IsAbs(directory) {
 		directory = filepath.Join(s.cwd, directory)
 	}
-	github := s.githubClient()
+	github := s.githubClient(githubpackages.DefaultRepository)
 	commit, err := github.Commit(s.ctx, githubpackages.DefaultRepository, s.flags["version"])
 	// A missing or inaccessible ref cannot fall back to a moving repository head.
 	if err != nil {

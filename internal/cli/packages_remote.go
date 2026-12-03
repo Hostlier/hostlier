@@ -36,6 +36,8 @@ func (s *session) remotePackages() error {
 
 // installRemotePackage downloads or reads on the CLI, stages on the server, then requests exact human approval.
 func (s *session) installRemotePackage() error {
+	targetLabel := s.remotePackageLabel()
+	s.packageProgress("Checking platform on %s...", targetLabel)
 	var target packageexec.Platform
 	// Server architecture, not laptop architecture, selects the release artifact.
 	if err := s.request("GET", "/v1/packages/platform", nil, &target); err != nil {
@@ -50,6 +52,7 @@ func (s *session) installRemotePackage() error {
 	if err = s.uploadPackage(download); err != nil {
 		return err
 	}
+	s.packageProgress("Activating %s on %s...", s.target, targetLabel)
 	var installed packageexec.Installation
 	// Existing approval handling binds the owner decision to this name, digest and source metadata.
 	if err = s.request("POST", "/v1/packages", download.Request, &installed); err != nil {
@@ -66,8 +69,10 @@ func (s *session) installRemotePackage() error {
 func (s *session) remotePackageSource(target packageexec.Platform) (githubpackages.Download, error) {
 	// Release lookup and download stay on the authenticated CLI machine.
 	if s.flags["file"] == "" {
+		s.packageProgress("Downloading %s (%s/%s) from %s...", s.target, target.OS, target.Arch, s.packageSourceLabel())
 		return s.packageDownload(target)
 	}
+	s.packageProgress("Reading %s binary for %s/%s...", s.target, target.OS, target.Arch)
 	data, err := packageexec.ReadSource(s.packageFile())
 	// Unsafe local inputs cannot be converted into privileged remote uploads.
 	if err != nil {
@@ -83,6 +88,11 @@ func (s *session) remotePackageSource(target packageexec.Platform) (githubpackag
 
 // uploadPackage transfers bounded replayable chunks without executing or activating their content.
 func (s *session) uploadPackage(download githubpackages.Download) error {
+	progress := s.newUploadProgress(download.Request.Name, download.Request.Size)
+	progress.start()
+	sent := int64(0)
+	// Terminate any partial inline TTY progress line before returning an error.
+	defer func() { progress.finish(sent) }()
 	// Every chunk has a deterministic identity for connection-loss retries.
 	for offset := 0; offset < len(download.Data); offset += packageexec.ChunkBytes {
 		end := min(offset+packageexec.ChunkBytes, len(download.Data))
@@ -98,6 +108,8 @@ func (s *session) uploadPackage(download githubpackages.Download) error {
 		if response.Offset < int64(end) || response.Offset > download.Request.Size {
 			return model.Err("PACKAGE_UPLOAD", "Controller did not retain the expected package bytes")
 		}
+		sent = int64(end)
+		progress.update(sent)
 	}
 	return nil
 }

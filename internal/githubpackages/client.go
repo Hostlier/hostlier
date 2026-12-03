@@ -61,21 +61,14 @@ func ValidateSelection(repository, version string) error {
 
 // read fetches one bounded response while keeping authentication and provider errors private.
 func (c *Client) read(ctx context.Context, path, accept string, limit int64) ([]byte, error) {
-	request, err := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(c.BaseURL, "/")+path, nil)
-	// Malformed internal request paths cannot send credentials.
+	response, err := c.fetch(ctx, path, accept, c.Token != "")
+	// Propagate transport and malformed-URL failures without retrying.
 	if err != nil {
-		return nil, fmt.Errorf("invalid GitHub request")
+		return nil, err
 	}
-	request.Header.Set("Accept", accept)
-	request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	// Private repositories use a local token; it never enters controller requests.
-	if c.Token != "" {
-		request.Header.Set("Authorization", "Bearer "+c.Token)
-	}
-	response, err := c.HTTP.Do(request)
-	// Avoid echoing signed URLs or credential-bearing transport diagnostics.
-	if err != nil {
-		return nil, fmt.Errorf("cannot reach GitHub")
+	// Retry public endpoints anonymously when a stale local token produces HTTP 401.
+	if response.StatusCode == http.StatusUnauthorized && c.Token != "" {
+		response = c.retryAnonymous(ctx, path, accept, response)
 	}
 	defer response.Body.Close()
 	// GitHub error bodies can contain repository or token diagnostics; keep errors bounded and fixed.
@@ -88,6 +81,42 @@ func (c *Client) read(ctx context.Context, path, accept string, limit int64) ([]
 		return nil, fmt.Errorf("GitHub response incomplete or too large")
 	}
 	return data, nil
+}
+
+// fetch issues one GitHub API request with optional local bearer authentication.
+func (c *Client) fetch(ctx context.Context, path, accept string, authenticate bool) (*http.Response, error) {
+	request, err := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(c.BaseURL, "/")+path, nil)
+	// Malformed internal request paths cannot send credentials.
+	if err != nil {
+		return nil, fmt.Errorf("invalid GitHub request")
+	}
+	request.Header.Set("Accept", accept)
+	request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	// Private repositories use a local token; it never enters controller requests.
+	if authenticate && c.Token != "" {
+		request.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	response, err := c.HTTP.Do(request)
+	// Avoid echoing signed URLs or credential-bearing transport diagnostics.
+	if err != nil {
+		return nil, fmt.Errorf("cannot reach GitHub")
+	}
+	return response, nil
+}
+
+// retryAnonymous falls back to unauthenticated access on HTTP 401 so public repositories survive expired local tokens.
+func (c *Client) retryAnonymous(ctx context.Context, path, accept string, original *http.Response) *http.Response {
+	retry, err := c.fetch(ctx, path, accept, false)
+	// Keep the successful public response and close the expired-token 401 body.
+	if err == nil && retry.StatusCode == http.StatusOK {
+		original.Body.Close()
+		return retry
+	}
+	// Preserve the original 401 error for private repositories that genuinely require valid credentials.
+	if retry != nil && retry.Body != nil {
+		retry.Body.Close()
+	}
+	return original
 }
 
 // Commit resolves an explicitly selected tag or branch to an immutable Git revision for SDK installation.

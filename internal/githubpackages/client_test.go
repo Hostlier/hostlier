@@ -105,6 +105,44 @@ func TestPackageEmptyVersionResolvesLatestPublishedRelease(t *testing.T) {
 	}
 }
 
+// TestReadRetriesAnonymouslyOnExpiredToken verifies public API reads recover from stale tokens while private repos keep HTTP 401.
+func TestReadRetriesAnonymouslyOnExpiredToken(t *testing.T) {
+	client := New("expired-token")
+	calls := 0
+	// Return 401 for the stale bearer token and 200 OK when retried anonymously.
+	client.HTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		// Simulate GitHub rejecting an expired token before succeeding anonymously on a public repo.
+		if r.Header.Get("Authorization") != "" {
+			out := response(nil)
+			out.StatusCode = http.StatusUnauthorized
+			return out, nil
+		}
+		return response([]byte("public-ok")), nil
+	})
+	data, err := client.read(context.Background(), "/repos/Hostlier/hostlier-packages/releases/latest", "application/vnd.github+json", 100)
+	// Public endpoints must recover cleanly after one anonymous retry.
+	if err != nil || calls != 2 || string(data) != "public-ok" {
+		t.Fatalf("public 401 fallback failed: err=%v calls=%d data=%q", err, calls, string(data))
+	}
+	// Private endpoints returning 404 anonymously must preserve the original 401 error.
+	client.HTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		out := response(nil)
+		// Authenticated request gets 401; unauthenticated request gets 404.
+		if r.Header.Get("Authorization") != "" {
+			out.StatusCode = http.StatusUnauthorized
+		} else {
+			out.StatusCode = http.StatusNotFound
+		}
+		return out, nil
+	})
+	_, err = client.read(context.Background(), "/repos/private/packages/releases/latest", "application/vnd.github+json", 100)
+	// Preserve HTTP 401 so private-repo callers know their credentials expired.
+	if err == nil || !strings.Contains(err.Error(), "401") {
+		t.Fatalf("expected HTTP 401 to be preserved for private repo, got %v", err)
+	}
+}
+
 // TestRedirectNeverForwardsCredentials exercises net/http redirects, including same-host redirects.
 func TestRedirectNeverForwardsCredentials(t *testing.T) {
 	// Both API-origin and cross-origin redirects must drop the bearer token.
