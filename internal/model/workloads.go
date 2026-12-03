@@ -39,16 +39,31 @@ type Shutdown struct {
 	GraceSeconds int `json:"graceSeconds" yaml:"graceSeconds"`
 }
 
-// Public preserves the v1 public service default without publishing v2 workers.
+// Exposure values that publish a listener through the owned HTTPS edge.
+const (
+	// ExposurePublic routes a listener for any client that can reach the edge.
+	ExposurePublic = "public"
+	// ExposureInternal routes a listener only for networks allowed by its private domain.
+	ExposureInternal = "internal"
+)
+
+// Routed reports whether an endpoint exposure publishes a route through the HTTPS edge.
+func Routed(exposure string) bool {
+	return exposure == ExposurePublic || exposure == ExposureInternal
+}
+
+// Public reports whether a workload owns an edge route. Internal listeners are edge-routed too;
+// the private domain policy, not this predicate, decides which networks may reach them.
+// It preserves the v1 public service default without publishing v2 workers.
 func Public(p Project) bool {
 	// Named listeners may publish alongside a private primary.
 	for _, e := range p.Endpoints {
-		// A named public listener makes the workload publicly routed.
-		if e.Exposure == "public" {
+		// A named routed listener makes the workload edge-routed.
+		if Routed(e.Exposure) {
 			return true
 		}
 	}
-	return p.Version == 1 || (p.Endpoint != nil && p.Endpoint.Exposure == "public") || HasWorkflowAPI(p)
+	return p.Version == 1 || (p.Endpoint != nil && Routed(p.Endpoint.Exposure)) || HasWorkflowAPI(p)
 }
 
 // GraceSeconds gives all lifecycle paths the same termination window.

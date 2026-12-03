@@ -42,6 +42,8 @@ type Options struct {
 	SkipPublicHTTPSProbe                                                                          bool
 	HealthTimeout                                                                                 time.Duration
 	RegistryCredentials                                                                           map[string]RegistryCredential
+	// PrivateDomains restricts routes under these domains to operator networks with operator-selected certificates.
+	PrivateDomains map[string]model.PrivateDomain
 }
 
 // Runtime owns private edge access, application state and the selected standalone transport.
@@ -51,6 +53,10 @@ type Runtime struct {
 	idleAuth         map[string]string
 	idleAuthResolver func(string) (string, error)
 	edgeMu           sync.Mutex
+	// privateApplied is the private-certificate fingerprint last loaded into Caddy, guarded by edgeMu.
+	privateApplied string
+	// testEdgePort overrides the local HTTPS edge port in tests only.
+	testEdgePort string
 	usageMu       sync.Mutex
 	usageSamples  map[string]dockerUsageSample
 	stateFilename string

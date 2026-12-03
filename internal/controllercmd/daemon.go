@@ -56,7 +56,7 @@ func (s *session) runController() error {
 		return e
 	}
 	runtime, hostname, host, port := settings.runtime, settings.hostname, settings.host, settings.port
-	adapter, e := controllerRuntime(runtimes.Options{Proxy: settings.proxy, Type: runtime, StateDir: stateDir, Hostname: hostname, ControllerUpstream: fmt.Sprintf("%s:%d", host, port)})
+	adapter, e := controllerRuntime(runtimes.Options{Proxy: settings.proxy, Type: runtime, StateDir: stateDir, Hostname: hostname, ControllerUpstream: fmt.Sprintf("%s:%d", host, port), PrivateDomains: cfg.Private})
 	// Stop startup when the selected runtime or controller cannot be constructed.
 	if e != nil {
 		return e

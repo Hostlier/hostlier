@@ -61,8 +61,8 @@ func EndpointProjects(p Project) map[string]Project {
 	// Each copied route carries its protocol without mutating the signed project.
 	for _, name := range EndpointNames(p) {
 		endpoint := p.Endpoints[name]
-		// Private endpoints never allocate certificates or public routing.
-		if endpoint.Exposure != "public" {
+		// Private endpoints never allocate certificates or edge routing.
+		if !Routed(endpoint.Exposure) {
 			continue
 		}
 		copy := p

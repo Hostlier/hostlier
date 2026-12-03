@@ -1405,7 +1405,7 @@ func setRoutes(project map[string]any, primary string, routes map[string]string,
 			if !ok {
 				return errors.New("invalid endpoint")
 			}
-			if endpoint["exposure"] != "public" {
+			if !isRoutedExposure(endpoint["exposure"]) {
 				continue
 			}
 			address := routes[name]
@@ -1419,7 +1419,7 @@ func setRoutes(project map[string]any, primary string, routes map[string]string,
 				}
 			}
 			if address == "" {
-				return fmt.Errorf("customer route required for public endpoint %s", name)
+				return fmt.Errorf("customer route required for routed endpoint %s", name)
 			}
 			endpoint["route"] = address
 			if name == primaryName {
@@ -1430,7 +1430,7 @@ func setRoutes(project map[string]any, primary string, routes map[string]string,
 	}
 	version, _ := project["version"].(int)
 	endpoint, _ := project["endpoint"].(map[string]any)
-	if version == 1 || endpoint["exposure"] == "public" {
+	if version == 1 || isRoutedExposure(endpoint["exposure"]) {
 		resolved := primary
 		if resolved == "" && expandedRoutes["primary"] {
 			if endpoint != nil {
@@ -1441,14 +1441,20 @@ func setRoutes(project map[string]any, primary string, routes map[string]string,
 			}
 		}
 		if resolved == "" {
-			return errors.New("customer route required for public application")
+			return errors.New("customer route required for routed application")
 		}
 		project["route"] = resolved
 		if endpoint != nil {
 			endpoint["route"] = resolved
 		}
 	} else if primary != "" {
-		return errors.New("private application cannot receive a public route")
+		return errors.New("private application cannot receive an edge route")
 	}
 	return nil
+}
+
+// isRoutedExposure reports whether an endpoint exposure publishes through the HTTPS edge.
+func isRoutedExposure(value any) bool {
+	exposure, _ := value.(string)
+	return exposure == "public" || exposure == "internal"
 }

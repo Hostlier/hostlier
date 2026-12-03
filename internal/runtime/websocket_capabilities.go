@@ -53,8 +53,15 @@ func extendedCaddyVersion(value string) bool {
 
 // probeHTTP2Connect checks SETTINGS_ENABLE_CONNECT_PROTOCOL without sending any application request.
 func (r *Runtime) probeHTTP2Connect(ctx context.Context) error {
-	dialer := &tls.Dialer{Config: &tls.Config{MinVersion: tls.VersionTLS12, ServerName: r.options.Hostname, NextProtos: []string{"h2"}}}
-	connection, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(r.options.ProbeHost, "443"))
+	config := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: r.options.Hostname, NextProtos: []string{"h2"}}
+	// A controller hostname under a private domain is verified against that domain's roots.
+	if roots, private, err := r.edgeRoots(ctx, r.options.Hostname); err != nil {
+		return model.Err("EDGE_WEBSOCKET_UNSUPPORTED", "Cannot load the private domain trust roots for the controller hostname")
+	} else if private {
+		config.RootCAs = roots
+	}
+	dialer := &tls.Dialer{Config: config}
+	connection, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(r.options.ProbeHost, r.edgePort()))
 	// Capability checks preserve normal certificate verification and never fall back to plaintext.
 	if err != nil {
 		return model.Err("EDGE_WEBSOCKET_UNSUPPORTED", "Cannot verify the owned TLS edge's HTTP/2 CONNECT capability")

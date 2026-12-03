@@ -100,6 +100,7 @@ type Controller struct {
 	registryPulls          int
 	packagePulls           int
 	eventPersistedSequence uint64
+	privateCleanupNeeded   bool
 	operationChange        chan struct{}
 	jobChange              chan struct{}
 	exportSessions         map[string]exportSession

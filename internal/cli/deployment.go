@@ -147,9 +147,9 @@ func (s *session) deploymentRoute(spec model.Project) (model.Project, string, er
 	source := "project"
 	// Private workloads never prompt for public DNS or allocate a route.
 	if !model.Public(spec) {
-		// A public override cannot silently change a private workload's exposure.
+		// A route override cannot silently change a private workload's exposure.
 		if s.flags["route"] != "" {
-			return spec, source, model.Err("INVALID_CONFIG", "--route requires public exposure")
+			return spec, source, model.Err("INVALID_CONFIG", "--route requires public or internal exposure")
 		}
 		return spec, "private", nil
 	}
@@ -161,7 +161,7 @@ func (s *session) deploymentRoute(spec model.Project) (model.Project, string, er
 	// Ask for a full address only when no route was configured.
 	if spec.Route == "" {
 		var err error
-		spec.Route, err = s.ask("Full public address (hostname and optional path): ", false)
+		spec.Route, err = s.ask("Full route address (hostname and optional path): ", false)
 		// Honor input cancellation or read failure before consuming the supplied value.
 		if err != nil {
 			return spec, source, err

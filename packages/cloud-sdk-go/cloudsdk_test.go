@@ -492,3 +492,26 @@ func TestCloudSDKRetriesPurgeOnlyWhenControllerAcceptedNoAction(t *testing.T) {
 		t.Fatal("safe retry did not retire app", err)
 	}
 }
+
+func TestCloudSDKSupportsInternalExposureRoutes(t *testing.T) {
+	root := t.TempDir()
+	bundle := filepath.Join(root, "internal.hostlier")
+	internalBundle := strings.Replace(sampleBundle, "exposure: public", "exposure: internal", 1)
+	if err := os.WriteFile(bundle, []byte(internalBundle), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeRunner{}
+	client, err := Open(Options{BundlePath: bundle, StateDirectory: filepath.Join(root, "state"), Runner: runner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Create(context.Background(), CreateOptions{Name: "acme-admin", Route: "https://admin.corp.internal"}); err != nil {
+		t.Fatalf("internal single endpoint rejected: %v", err)
+	}
+	if runner.deployed["route"] != "https://admin.corp.internal" {
+		t.Fatalf("internal route not bound: %#v", runner.deployed["route"])
+	}
+	if runner.deployed["endpoint"].(map[string]any)["route"] != "https://admin.corp.internal" {
+		t.Fatalf("internal endpoint route not bound: %#v", runner.deployed["endpoint"])
+	}
+}

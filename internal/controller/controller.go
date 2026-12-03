@@ -126,6 +126,7 @@ func (c *Controller) initializeServices() error {
 	}
 	c.startActivityPersistence()
 	c.startGroupHealthMonitor()
+	c.startPrivateCertificateMonitor()
 	c.startRecoveryScheduler()
 	c.startTunnelExpiry()
 	c.startCleanupMonitor()
@@ -480,6 +481,10 @@ func (c *Controller) routeFree(spec model.Project) (model.Route, error) {
 		if err != nil {
 			return primary, err
 		}
+		// Internal listeners need a private domain and public listeners cannot claim one.
+		if err := c.checkRouteVisibility(project, route); err != nil {
+			return primary, err
+		}
 		// Active and accepted deployments retain all their named reservations.
 		if err := c.checkRouteReservation(spec, route); err != nil {
 			return primary, err
@@ -582,6 +587,15 @@ func (c *Controller) reconcileState(conf model.ServerConfig) error {
 	// Invalidate prior plans when authoritative configured domains changed.
 	if config.Fingerprint(c.state.Domains) != config.Fingerprint(conf.Domains) {
 		c.state.Domains = append([]string{}, conf.Domains...)
+		c.state.Generation++
+	}
+	// Invalidate prior plans when private-domain policies change and schedule edge cleanup when removed.
+	nextPrivate := privateConfigFingerprint(conf.Private)
+	if c.state.PrivateFingerprint != nextPrivate {
+		if c.state.PrivateFingerprint != "" && nextPrivate == "" {
+			c.privateCleanupNeeded = true
+		}
+		c.state.PrivateFingerprint = nextPrivate
 		c.state.Generation++
 	}
 	return c.migrateSecretWrites()

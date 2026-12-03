@@ -31,7 +31,7 @@ func validatePolicyOwnership(p model.Project) error {
 // checkPolicyShadow reports both endpoint owners instead of silently depending on route order.
 func checkPolicyShadow(name string, e model.Endpoint, paths []string, other string, sibling model.Endpoint) error {
 	// Private listeners cannot shadow a public edge route.
-	if e.Exposure != "public" || sibling.Exposure != "public" || len(paths) == 0 {
+	if !model.Routed(e.Exposure) || !model.Routed(sibling.Exposure) || len(paths) == 0 {
 		return nil
 	}
 	route, _ := ParseRoute(e.Route, nil, "")

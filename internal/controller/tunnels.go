@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -196,6 +197,20 @@ func (c *Controller) configureTunnelAuthority() error {
 	// Keep management authority outside the wildcard app namespace.
 	if c.tunnelHost(u.Hostname()) || c.tunnelHost(c.state.Hostname) {
 		return model.Err("INVALID_CONFIG", "Controller hostname must be outside the tunnel domain")
+	}
+	// Tunnel ingress is public and must not overlap a private-domain zone.
+	if privateDomain, _ := config.PrivateDomainFor(domain, c.opts.Config.Private); privateDomain != "" {
+		return model.Err("INVALID_CONFIG", "Tunnel domain must not overlap private domain "+privateDomain)
+	}
+	privateDomains := make([]string, 0, len(c.opts.Config.Private))
+	for privateDomain := range c.opts.Config.Private {
+		privateDomains = append(privateDomains, privateDomain)
+	}
+	sort.Strings(privateDomains)
+	for _, privateDomain := range privateDomains {
+		if c.tunnelHost(privateDomain) {
+			return model.Err("INVALID_CONFIG", "Tunnel domain must not overlap private domain "+privateDomain)
+		}
 	}
 	// Propagate the failed prerequisite before reporting success or serving traffic.
 	if err := c.validateTunnelNamespace(); err != nil {

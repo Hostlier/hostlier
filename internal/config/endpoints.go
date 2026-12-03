@@ -92,9 +92,9 @@ func (r *endpointReservations) add(e model.Endpoint) error {
 func validatePrimaryEndpoint(p model.Project, e model.Endpoint) error {
 	// A group with public routes needs a public primary compatibility URL.
 	for _, endpoint := range p.Endpoints {
-		// Any public secondary requires a publicly routed primary URL.
-		if endpoint.Exposure == "public" && e.Exposure != "public" {
-			return invalid("Select a public primaryEndpoint for a publicly routed workload")
+		// Any routed secondary requires an edge-routed primary URL.
+		if model.Routed(endpoint.Exposure) && !model.Routed(e.Exposure) {
+			return invalid("Select a public or internal primaryEndpoint for an edge-routed workload")
 		}
 	}
 	return validateEndpointCompatibility(p, e)
@@ -138,8 +138,8 @@ func validateNamedEndpointPolicy(p model.Project, name string, e model.Endpoint)
 		return invalid("Invalid endpoint name")
 	}
 	// Only the primary can request interactive address selection in the CLI.
-	if e.Exposure == "public" && e.Route == "" && name != model.PrimaryEndpointName(p) {
-		return invalid("Secondary public endpoints require a route")
+	if model.Routed(e.Exposure) && e.Route == "" && name != model.PrimaryEndpointName(p) {
+		return invalid("Secondary public or internal endpoints require a route")
 	}
 	// A gRPC method path is part of its public protocol identity.
 	if nativeGRPC(e) && p.Proxy != nil && p.Proxy.StripPrefix {
@@ -147,7 +147,7 @@ func validateNamedEndpointPolicy(p model.Project, name string, e model.Endpoint)
 	}
 	// Private endpoint discovery currently retains the primary-only binding contract.
 	if e.Exposure == "private" && name != model.PrimaryEndpointName(p) {
-		return invalid("Private endpoint bindings require the primaryEndpoint; secondary endpoints support public or loopback exposure")
+		return invalid("Private endpoint bindings require the primaryEndpoint; secondary endpoints support public, internal or loopback exposure")
 	}
 	return nil
 }

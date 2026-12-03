@@ -21,8 +21,8 @@ func validateTrafficPolicy(e model.Endpoint) error {
 		return nil
 	}
 	// A false claim of enforcement is worse than rejecting a private policy.
-	if e.Exposure != "public" {
-		return invalid("Traffic policies require a public endpoint")
+	if !model.Routed(e.Exposure) {
+		return invalid("Traffic policies require a public or internal endpoint")
 	}
 	route, err := ParseRoute(e.Route, nil, "")
 	// The enclosing route remains the complete ownership and denial boundary.

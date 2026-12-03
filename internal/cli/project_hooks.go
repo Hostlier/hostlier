@@ -286,10 +286,10 @@ func (s *session) resolvePackageRoute(p *model.Project, originEnv string) error 
 		endpoint = &value
 	}
 	// Leave private primary listeners untouched.
-	if endpoint == nil || endpoint.Exposure != "public" {
+	if endpoint == nil || !model.Routed(endpoint.Exposure) {
 		// A route override cannot change the reviewed network exposure.
 		if s.flags["route"] != "" {
-			return fmt.Errorf("--route requires a public primary endpoint")
+			return fmt.Errorf("--route requires a public or internal primary endpoint")
 		}
 		return nil
 	}

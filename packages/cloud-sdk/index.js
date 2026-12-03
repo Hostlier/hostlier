@@ -371,25 +371,25 @@ export async function createHostlierCloud(options) {
       const primary = project.primaryEndpoint || ['http', 'main', 'default'].find(name => name in project.endpoints) || names[0];
       for (const endpointName of Object.keys(routes)) if (!(endpointName in project.endpoints)) throw new Error('Route names an unknown endpoint');
       for (const [endpointName, endpoint] of Object.entries(project.endpoints)) {
-        if (endpoint.exposure !== 'public') continue;
+        if (endpoint.exposure !== 'public' && endpoint.exposure !== 'internal') continue;
         let address = endpointName === primary ? route ?? routes[endpointName] : routes[endpointName];
         if (!address && (expandedRoutes.has(`endpoint:${endpointName}`) || (endpointName === primary && expandedRoutes.has('primary')))) {
           address = typeof endpoint.route === 'string' && endpoint.route ? endpoint.route : (endpointName === primary ? project.route : undefined);
         }
-        if (typeof address !== 'string' || !address) throw new Error(`Customer route required for public endpoint ${endpointName}`);
+        if (typeof address !== 'string' || !address) throw new Error(`Customer route required for routed endpoint ${endpointName}`);
         endpoint.route = address;
         if (endpointName === primary) project.route = address;
       }
-    } else if (project.version === 1 || project.endpoint?.exposure === 'public') {
+    } else if (project.version === 1 || project.endpoint?.exposure === 'public' || project.endpoint?.exposure === 'internal') {
       let resolvedRoute = route;
       if (!resolvedRoute && expandedRoutes.has('primary')) {
         resolvedRoute = project.endpoint?.route || project.route;
       }
-      if (typeof resolvedRoute !== 'string' || !resolvedRoute) throw new Error('Customer route required for public application');
+      if (typeof resolvedRoute !== 'string' || !resolvedRoute) throw new Error('Customer route required for routed application');
       project.route = resolvedRoute;
       if (project.endpoint) project.endpoint.route = resolvedRoute;
     } else if (route !== undefined) {
-      throw new Error('Private application cannot receive a public route');
+      throw new Error('Private application cannot receive an edge route');
     }
     project.env = { ...project.env, ...environment(env) };
     secretBindings(project.secrets, secrets);

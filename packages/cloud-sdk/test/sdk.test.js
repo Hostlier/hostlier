@@ -392,3 +392,11 @@ test('pending purge recovery confirms a new operation or safely retries', async 
   await recovering.recoverPendingPurge('other-app');
   assert.equal(JSON.parse(await readFile(join(g.options.stateDirectory, 'other-app', 'retired.json'), 'utf8')).disposition, 'purged');
 });
+
+test('internal exposure accepts customer routes in single and multi-endpoint bundles', async () => {
+  const f = await fixture(bundle.replace('exposure: public', 'exposure: internal'));
+  await f.sdk.create({ name: 'acme-admin', route: 'https://admin.corp.internal' });
+  const deployed = f.calls.find(call => call.args[0] === 'deploy').project;
+  assert.equal(deployed.route, 'https://admin.corp.internal');
+  assert.equal(deployed.endpoint.route, 'https://admin.corp.internal');
+});

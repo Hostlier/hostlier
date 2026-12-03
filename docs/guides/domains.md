@@ -15,4 +15,6 @@ Configure the corresponding DNS records yourself. A wildcard record such as `*.e
 
 `hostlier domains add DOMAIN` updates the server configuration. After editing the file directly, restart `hostlier.service` to apply it. Removing domains that still serve applications or accepted deployments is rejected.
 
+To serve some apps only to a VPN or VPC, with your own certificates, mark a domain private. See [Private domains](private-domains.md).
+
 Next: [Deploy an application](deploy.md). For an existing proxy, see [Nginx coexistence](../nginx-coexistence.md).

@@ -117,11 +117,28 @@ func (r *Runtime) publishCaddy(ctx context.Context, s state, build func(appRecor
 		if e != nil {
 			return e
 		}
+		// Private-domain and internal routes only answer allowed networks.
+		r.gatePrivateRoute(a, route)
 		routes = append(routes, route)
 	}
 	server["routes"] = routes
 	server["protocols"] = edgeHTTPVersions(s)
-	_, e = request(ctx, r.web, "POST", r.options.CaddyAdmin+"/load", configuration, nil)
+	private, e := r.renderPrivateEdge(r.edgeHosts(apps))
+	// Unreadable private certificate material stops publication instead of dropping the domain.
+	if e != nil {
+		return e
+	}
+	applyPrivateEdge(configuration, server, private)
+	var headers map[string]string
+	// Caddy skips unchanged configuration, so rotated certificate files need an explicit reload.
+	if len(r.options.PrivateDomains) > 0 && private.fingerprint != r.privateApplied {
+		headers = map[string]string{"Cache-Control": "must-revalidate"}
+	}
+	_, e = request(ctx, r.web, "POST", r.options.CaddyAdmin+"/load", configuration, headers)
+	// Remember the loaded material only after Caddy accepted it.
+	if e == nil && len(r.options.PrivateDomains) > 0 {
+		r.privateApplied = private.fingerprint
+	}
 	return e
 }
 
@@ -151,6 +168,14 @@ func (r *Runtime) publicProbeReady(ctx context.Context, target string, health bo
 		fresh.DisableKeepAlives = true
 		client.Transport = fresh
 		defer fresh.CloseIdleConnections()
+	}
+	// Private routes are verified through the local edge against the domain's own trust roots.
+	privateClient, private, err := r.privateProbeClient(ctx, target, &client)
+	if err != nil {
+		return err
+	}
+	if private {
+		client = *privateClient
 	}
 	consecutive := 0
 	// Retry certificate issuance and public routing within the configured readiness window.
@@ -185,6 +210,10 @@ func (r *Runtime) publicProbeReady(ctx context.Context, target string, health bo
 		if e = pause(ctx, 500*time.Millisecond); e != nil {
 			break
 		}
+	}
+	// Private routes never depend on public DNS or inbound internet reachability.
+	if private {
+		return model.Err("HTTPS_NOT_READY", "Private HTTPS not ready; verify the private domain certificate settings and that the edge trusts its root")
 	}
 	return model.Err("HTTPS_NOT_READY", "HTTPS not ready; verify DNS, certificate validation and external TCP 80/443")
 }

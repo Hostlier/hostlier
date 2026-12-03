@@ -33,6 +33,8 @@ health:
   path: /health
 ```
 
+Use `exposure: internal` instead of `public` for a listener that should only answer your VPN or VPC. Its route must be under a [private domain](private-domains.md). Internal listeners otherwise behave like public ones, and one application can mix both.
+
 Use domains authorized on your controller. Every named public route participates in domain checks, pending-operation reservations and conflicts with other applications or operator routes. Routes within the same application can share a hostname with different path prefixes; the more specific path wins. `--route` changes the primary only. Native gRPC method paths cannot use `proxy.stripPrefix`. Typed endpoints proxy the exact configured path and its descendants without adding a trailing-slash redirect, preserving literal MCP addresses and RPC methods. Existing untyped web routes keep their previous redirect behavior.
 
 Docker maps public listeners to separate loopback ports on the owned namespace container. Sidecars share its network namespace; all their listener ports are checked for collisions. Kubernetes uses named ClusterIP service ports. Applications remain one deployment, revision and rollback unit. Private application discovery keeps its existing primary endpoint contract; secondary private endpoints are rejected explicitly. Sidecars may use named loopback listeners.

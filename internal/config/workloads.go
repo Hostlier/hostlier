@@ -63,17 +63,17 @@ func validateEndpoint(p model.Project) error {
 	if err := validateListener(p); err != nil {
 		return err
 	}
-	// Public routes alone may request certificate and edge configuration.
-	if e.Exposure == "public" {
+	// Edge-routed listeners alone may request certificate and edge configuration.
+	if model.Routed(e.Exposure) {
 		// Route selection can be completed interactively by the CLI.
 		if p.Workload != "service" {
-			return invalid("Only services may be public")
+			return invalid("Only services may be public or internal")
 		}
 	} else if e.Route != "" || p.Route != "" { // Private workloads cannot accidentally retain old routes.
-		return invalid("Only public services may declare a route")
+		return invalid("Only public or internal services may declare a route")
 	}
 	// Accept only the documented exposure values.
-	if e.Exposure != "public" && e.Exposure != "private" && e.Exposure != "none" && e.Exposure != "loopback" {
+	if !model.Routed(e.Exposure) && e.Exposure != "private" && e.Exposure != "none" && e.Exposure != "loopback" {
 		return invalid("Unknown endpoint exposure")
 	}
 	return validateEndpointPolicies(p)

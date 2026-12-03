@@ -44,6 +44,7 @@ type State struct {
 	Runtime               string                           `json:"runtime"`
 	Hostname              string                           `json:"hostname"`
 	Domains               []string                         `json:"domains"`
+	PrivateFingerprint    string                           `json:"privateFingerprint,omitempty"`
 	Clients               map[string]*Client               `json:"clients"`
 	Enrollments           map[string]*Enrollment           `json:"enrollments"`
 	Requests              map[string]*Enrollment           `json:"requests"`

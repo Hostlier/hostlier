@@ -9,7 +9,7 @@ In the terminal, use `hostlier --help` for the command index, `hostlier app --he
 1. [Build the CLI and server bundle](docs/guides/build.md).
 2. [Install on your server](docs/guides/install.md).
 3. [Connect your laptop](docs/guides/connect.md).
-4. [Configure domains](docs/guides/domains.md).
+4. [Configure domains](docs/guides/domains.md), including [private VPN/VPC-only domains](docs/guides/private-domains.md).
 5. [Initialize an app, Compose project, or monorepo](docs/guides/init.md).
 6. [Deploy and update an app](docs/guides/deploy.md).
 

@@ -41,7 +41,11 @@ func (c *Controller) setDomains(domains []string) error {
 	if err := c.validateDomains(domains); err != nil {
 		return err
 	}
-	validated, err := config.ValidateServer(model.ServerConfig{Version: 1, Domains: domains})
+	// Private network settings are file-managed; API edits must keep every declared private domain.
+	if err := c.checkPrivateDomainsRetained(domains); err != nil {
+		return err
+	}
+	validated, err := config.ValidateServer(model.ServerConfig{Version: 1, Domains: domains, Private: c.opts.Config.Private})
 	// Reject an invalid server domain allowlist before changing authoritative state.
 	if err != nil {
 		return err
@@ -73,7 +77,7 @@ func (c *Controller) checkDomainConfig() error {
 	if c.opts.ConfigPath != "" {
 		onDisk, readErr := config.ReadServer(c.opts.ConfigPath)
 		// Reject this path: Server configuration changed on disk; restart to validate and load it before editing domains.
-		if readErr != nil || config.Fingerprint(onDisk.Domains) != config.Fingerprint(c.state.Domains) {
+		if readErr != nil || config.Fingerprint(onDisk.Domains) != config.Fingerprint(c.state.Domains) || config.Fingerprint(onDisk.Private) != config.Fingerprint(c.opts.Config.Private) {
 			return model.Err("CONFIG_CHANGED", "Server configuration changed on disk; restart to validate and load it before editing domains")
 		}
 	}
@@ -83,7 +87,8 @@ func (c *Controller) checkDomainConfig() error {
 
 // writeDomainConfig atomically replaces configuration and syncs its directory for durability.
 func (c *Controller) writeDomainConfig(domains []string) error {
-	data, err := yaml.Marshal(model.ServerConfig{Version: 1, Domains: domains})
+	// Preserve file-managed private network settings when rewriting the domain allowlist.
+	data, err := yaml.Marshal(model.ServerConfig{Version: 1, Domains: domains, Private: c.opts.Config.Private})
 	// Require valid serialized configuration before writing a replacement artifact.
 	if err != nil {
 		return err
@@ -138,6 +143,21 @@ func writeConfigFile(file *os.File, data []byte) error {
 		return model.Err("CONFIG_WRITE_FAILED", "Cannot commit server configuration")
 	}
 
+	return nil
+}
+
+// checkPrivateDomainsRetained explains why a domain with private settings cannot be removed through the API.
+func (c *Controller) checkPrivateDomainsRetained(domains []string) error {
+	kept := map[string]bool{}
+	for _, domain := range domains {
+		kept[domain] = true
+	}
+	// Every private policy must keep its domain; the policy itself lives in config.yaml.
+	for domain := range c.opts.Config.Private {
+		if !kept[domain] {
+			return model.Err("DOMAIN_PRIVATE", "Domain "+domain+" has private network settings in the server configuration; remove them there and restart before removing the domain")
+		}
+	}
 	return nil
 }
 

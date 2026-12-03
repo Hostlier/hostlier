@@ -78,7 +78,10 @@ func validateRuntimeOptions(o Options) error {
 	if err := model.ValidateRecoveryLocation(o.StateDir); err != nil {
 		return err
 	}
-	return validateProxySelection(o.Proxy)
+	if err := validateProxySelection(o.Proxy); err != nil {
+		return err
+	}
+	return validatePrivateEdge(o)
 }
 
 // inspectExternalRoute refuses occupied external hostnames before creating any Docker workload.

@@ -85,6 +85,12 @@ func ValidateServer(value model.ServerConfig) (model.ServerConfig, error) {
 		domains = append(domains, host)
 	}
 	value.Domains = domains
+	private, err := validatePrivateDomains(domains, value.Private)
+	// Private network policies must be coherent before any edge renders them.
+	if err != nil {
+		return value, err
+	}
+	value.Private = private
 	return value, nil
 }
 

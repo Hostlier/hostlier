@@ -97,6 +97,7 @@ The CLI and Cloud SDKs communicate with the controller over gRPC (`HTTP/2`). Whe
 - [Initialize apps and convert Docker Compose](docs/guides/init.md)
 - [Deploy and update apps](docs/guides/deploy.md)
 - [Private container images](docs/guides/private-images.md)
+- [Private domains: VPN/VPC-only apps with your own certificates](docs/guides/private-domains.md)
 - [Databases and storage](docs/guides/databases.md)
 - [Cron jobs](docs/guides/cron.md)
 - [Products and Go workflows](docs/guides/products-and-workflows.md)

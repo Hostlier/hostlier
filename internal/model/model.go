@@ -3,10 +3,52 @@ package model
 
 import "hostlier/pkg/workflow"
 
-// ServerConfig contains only server-wide authorized domains and the configuration version.
+// ServerConfig contains server-wide authorized domains, optional private-network policies and the configuration version.
 type ServerConfig struct {
 	Version int      `json:"version" yaml:"version"`
 	Domains []string `json:"domains" yaml:"domains"`
+	// Private marks configured domains as reachable only from operator networks, keyed by domain.
+	Private map[string]PrivateDomain `json:"private,omitempty" yaml:"private,omitempty"`
+}
+
+// PrivateDomain restricts every route under a configured domain to operator networks with operator-selected certificates.
+type PrivateDomain struct {
+	// Allow lists the VPN/VPC client CIDRs or addresses that may reach routes under this domain.
+	Allow []string  `json:"allow" yaml:"allow"`
+	TLS   DomainTLS `json:"tls" yaml:"tls"`
+}
+
+// Private-domain certificate sources.
+const (
+	// TLSFiles serves an operator-supplied certificate chain and key, reloaded when the files change.
+	TLSFiles = "files"
+	// TLSInternal issues certificates from a Hostlier-owned private CA on this edge.
+	TLSInternal = "internal"
+	// TLSCA issues certificates from an operator-supplied intermediate CA chained to the operator's root.
+	TLSCA = "ca"
+	// TLSACME obtains certificates from an operator's private ACME directory such as Vault PKI or step-ca.
+	TLSACME = "acme"
+)
+
+// DomainTLS selects how a private domain obtains certificates. Paths are absolute files on the edge host.
+type DomainTLS struct {
+	Mode string `json:"mode" yaml:"mode"`
+	// Certificate is the served chain (files) or the intermediate CA chain (ca).
+	Certificate string `json:"certificate,omitempty" yaml:"certificate,omitempty"`
+	// Key is the served private key (files) or the intermediate CA private key (ca).
+	Key string `json:"key,omitempty" yaml:"key,omitempty"`
+	// CA is the root certificate that clients trust; required for ca, optional for files and acme.
+	CA string `json:"ca,omitempty" yaml:"ca,omitempty"`
+	// Directory is the private ACME directory URL (acme only).
+	Directory string `json:"directory,omitempty" yaml:"directory,omitempty"`
+	// EAB optionally binds ACME registration to an external account (acme only).
+	EAB *DomainEAB `json:"eab,omitempty" yaml:"eab,omitempty"`
+}
+
+// DomainEAB references ACME external account binding credentials without copying the MAC key into edge configuration.
+type DomainEAB struct {
+	KeyID      string `json:"keyId" yaml:"keyId"`
+	MACKeyFile string `json:"macKeyFile" yaml:"macKeyFile"`
 }
 
 // Health defines the HTTP readiness probe used before routing an application.

@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"hostlier/internal/config"
 	"hostlier/internal/controller"
 	"hostlier/internal/installer"
 	"hostlier/internal/model"
@@ -345,6 +346,14 @@ func placeholderSecrets(app *controller.Application) map[string]string {
 // adapters keeps this migration step within its validated recovery boundary.
 func adapters(o Options, installed installer.Installation, security *runtimes.K3sSecurityPolicy) (*runtimes.Runtime, *runtimes.K3s, error) {
 	options := runtimes.Options{Type: "docker", StateDir: o.StateDir, Hostname: installed.ControllerHostname, Proxy: installed.Proxy, ControllerUpstream: "127.0.0.1:7463", DockerLogin: installed.DockerLogin, K3sSecurity: security}
+	// Republished routes must keep private-domain certificates and network gates during migration.
+	if o.Config != "" {
+		server, err := config.ReadServer(o.Config)
+		if err != nil {
+			return nil, nil, err
+		}
+		options.PrivateDomains = server.Private
+	}
 	d, err := runtimes.New(options)
 	// Preserve failure before advancing to the next external-effect boundary.
 	if err != nil {
