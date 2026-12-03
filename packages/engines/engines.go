@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/url"
 	"os"
@@ -150,9 +149,9 @@ func matchesEngineFingerprint(engine string, req workflow.Request, prepared payl
 	return prepared.InspectFingerprint != "" && prepared.InspectFingerprint == inspectFingerprint(engine, req)
 }
 
-// notStartedErr marks an apply failure that happened before any external mutation or after confirmed rollback.
-func notStartedErr(err error) error {
-	return fmt.Errorf("%w: %w", workflow.ErrNotStarted, err)
+// notStartedReason marks an apply failure before external changes with a static secret-free reason code.
+func notStartedReason(reason string, err error) error {
+	return workflow.NotStartedReason(reason, err)
 }
 
 // identity derives a portable stable resource and role identity.
@@ -245,13 +244,13 @@ func (p Package) apply(ctx context.Context, req workflow.Request, c Config, prep
 func (p Package) localApply(ctx context.Context, req workflow.Request, c Config, prepared payload) (workflow.Result, error) {
 	lock, err := resourceLock(req.Host.StateDir)
 	if err != nil { // Require successful completion before using the returned engine state.
-		return workflow.Result{}, notStartedErr(err)
+		return workflow.Result{}, notStartedReason("local_lock_failed", err)
 	}
 	defer lock.Close()
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 	m, err := manager(req)
 	if err != nil { // Require successful completion before using the returned engine state.
-		return workflow.Result{}, notStartedErr(err)
+		return workflow.Result{}, notStartedReason("local_manager_failed", err)
 	}
 	resource, err := m.Provision(ctx, spec(p.Engine, req, c), model.ResourceContext{Credentials: prepared.Credentials, OperationID: req.Key})
 	if err != nil { // Require successful completion before using the returned engine state.

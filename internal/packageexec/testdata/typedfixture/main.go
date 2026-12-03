@@ -4,7 +4,7 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"hostlier/pkg/packagekit"
 	"hostlier/pkg/packagekit/protected"
 	"hostlier/pkg/workflow"
@@ -65,7 +65,7 @@ func apply(ctx context.Context, c packagekit.Call[config, string], h protected.H
 	}
 	// Simulate a clean pre-mutation failure before writing any external receipt.
 	if c.Config.FailNotStarted {
-		return packagekit.Result[string, outputs]{}, fmt.Errorf("%w: private-pre-mutation-diagnostic", workflow.ErrNotStarted)
+		return packagekit.Result[string, outputs]{}, workflow.NotStartedReason("fixture_not_started", errors.New("private-pre-mutation-diagnostic"))
 	}
 	raw, _ := json.Marshal(receipt{Owner: c.Request.Step.ID, Operation: c.Request.Key, Artifact: h.SHA256, Result: result()})
 	// Persist the completion receipt before returning or simulating a lost response.

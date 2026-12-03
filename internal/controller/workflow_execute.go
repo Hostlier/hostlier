@@ -86,8 +86,9 @@ func (c *Controller) executeWorkflowStep(plan WorkflowPlan, inputs map[string]st
 	defer c.mu.Unlock()
 	// Clean pre-mutation failures release the uncertain reservation without hiding the error.
 	if errors.Is(err, workflow.ErrNotStarted) {
-		c.releaseUncertainStep(plan, operationID)
-		return workflow.Result{}, model.Err("PACKAGE_APPLY_FAILED", "Package execution failed before changing external resources; fix configuration and retry")
+		reason := workflow.ReasonOf(err)
+		c.releaseUncertainStep(plan, operationID, reason)
+		return workflow.Result{}, notStartedApplyError(reason)
 	}
 	// Failure leaves the durable uncertain marker intact for operator reconciliation.
 	if err != nil {
@@ -96,8 +97,18 @@ func (c *Controller) executeWorkflowStep(plan WorkflowPlan, inputs map[string]st
 	return c.completeWorkflowStep(plan, result, operationID)
 }
 
+// notStartedApplyError formats a secret-free API error for clean pre-mutation package failures.
+func notStartedApplyError(reason string) error {
+	base := model.Err("PACKAGE_APPLY_FAILED", "Package execution failed before changing external resources; fix configuration and retry")
+	// Preserve the validated static reason code across failOperation sanitization.
+	if reason != "" {
+		return workflow.NotStartedReason(reason, model.Err("PACKAGE_APPLY_FAILED", "Package execution failed before changing external resources ("+reason+"); fix configuration and retry"))
+	}
+	return base
+}
+
 // releaseUncertainStep clears or restores a reservation when Apply proves zero external effects.
-func (c *Controller) releaseUncertainStep(plan WorkflowPlan, operationID string) {
+func (c *Controller) releaseUncertainStep(plan WorkflowPlan, operationID, reason string) {
 	current := c.state.WorkflowRecords[plan.Key]
 	// Release only the exact uncertain reservation created for this execution attempt.
 	if current == nil || current.Status != "uncertain" || current.PlanID != plan.ID {
@@ -110,7 +121,12 @@ func (c *Controller) releaseUncertainStep(plan WorkflowPlan, operationID string)
 		delete(c.state.WorkflowRecords, plan.Key)
 	}
 	c.state.Generation++
-	c.log("Package step failed before external changes; released lock: "+plan.Step.ID, operationID, "info")
+	message := "Package step failed before external changes; released lock: " + plan.Step.ID
+	// Attach the validated static reason code to controller logs for immediate diagnosis.
+	if reason != "" {
+		message += " (" + reason + ")"
+	}
+	c.log(message, operationID, "info")
 	// Keep the conservative uncertain marker if durable persistence fails.
 	if err := c.absentDeploymentActivity(plan); err != nil {
 		c.state.WorkflowRecords[plan.Key] = current

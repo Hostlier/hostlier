@@ -133,11 +133,12 @@ func TestCreatePostgresRollsBackOnlyFreshRole(t *testing.T) {
 		count          int
 		wantUncertain  bool
 		wantNotStarted bool
+		wantReason     string
 	}{
 		{name: "create role transport failure", failAt: map[int]error{1: errors.New("failed")}, count: 1},
-		{name: "create role server rejection", failAt: map[int]error{1: &pgconn.PgError{Code: "42501"}}, count: 1, wantNotStarted: true},
-		{name: "grant", failAt: map[int]error{2: errors.New("failed")}, count: 3, wantNotStarted: true},
-		{name: "create database", failAt: map[int]error{3: errors.New("failed")}, count: 4, wantNotStarted: true},
+		{name: "create role server rejection", failAt: map[int]error{1: &pgconn.PgError{Code: "42501"}}, count: 1, wantNotStarted: true, wantReason: "postgres_create_role_failed_42501"},
+		{name: "grant", failAt: map[int]error{2: &pgconn.PgError{Code: "42501"}}, count: 3, wantNotStarted: true, wantReason: "postgres_grant_role_failed_42501"},
+		{name: "create database", failAt: map[int]error{3: &pgconn.PgError{Code: "25001"}}, count: 4, wantNotStarted: true, wantReason: "postgres_create_database_failed_25001"},
 		{name: "rollback failure", failAt: map[int]error{3: errors.New("failed"), 4: errors.New("failed")}, count: 4, wantUncertain: true},
 		{name: "set owner role", failAt: map[int]error{4: errors.New("failed")}, count: 4, wantUncertain: true},
 		{name: "revoke", failAt: map[int]error{5: errors.New("failed")}, count: 6, wantUncertain: true},
@@ -146,17 +147,17 @@ func TestCreatePostgresRollsBackOnlyFreshRole(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			db := &recordingPostgresExecutor{failAt: test.failAt}
 			err := createPostgres(context.Background(), db, config, prepared, 180000)
-			assertPostgresCreateFailure(t, test.name, err, db.statements, test.count, test.wantUncertain, test.wantNotStarted)
+			assertPostgresCreateFailure(t, test.name, err, db.statements, test.count, test.wantUncertain, test.wantNotStarted, test.wantReason)
 		})
 	}
 }
 
 // assertPostgresCreateFailure verifies statement rollback, uncertainty wording, and ErrNotStarted classification.
-func assertPostgresCreateFailure(t *testing.T, name string, err error, statements []string, count int, wantUncertain, wantNotStarted bool) {
+func assertPostgresCreateFailure(t *testing.T, name string, err error, statements []string, count int, wantUncertain, wantNotStarted bool, wantReason string) {
 	t.Helper()
-	// Verify the returned error matches expected rollback and uncertainty semantics.
-	if err == nil || len(statements) != count || strings.Contains(err.Error(), "uncertain") != wantUncertain || errors.Is(err, workflow.ErrNotStarted) != wantNotStarted {
-		t.Fatalf("unexpected failure handling: %v, statements %q", err, statements)
+	// Verify the returned error matches expected rollback, uncertainty, and static reason semantics.
+	if err == nil || len(statements) != count || strings.Contains(err.Error(), "uncertain") != wantUncertain || errors.Is(err, workflow.ErrNotStarted) != wantNotStarted || workflow.ReasonOf(err) != wantReason {
+		t.Fatalf("unexpected failure handling: %v (reason=%q), statements %q", err, workflow.ReasonOf(err), statements)
 	}
 	// Verify post-CREATE-ROLE failures always attempt DROP ROLE cleanup.
 	if name == "grant" || name == "create database" || name == "rollback failure" {

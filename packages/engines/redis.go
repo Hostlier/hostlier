@@ -17,20 +17,20 @@ import (
 func redisApply(ctx context.Context, req workflow.Request, c Config, p payload) (workflow.Result, error) {
 	u, err := connection("redis", req)
 	if err != nil { // Require successful completion before using the returned engine state.
-		return workflow.Result{}, notStartedErr(err)
+		return workflow.Result{}, notStartedReason("redis_invalid_connection", err)
 	}
 	options, err := redisOptions(u.String(), req)
 	if err != nil { // Require successful completion before using the returned engine state.
-		return workflow.Result{}, notStartedErr(err)
+		return workflow.Result{}, notStartedReason("redis_invalid_tls_options", err)
 	}
 	admin := redis.NewClient(options)
 	defer admin.Close()
 	prior, err := admin.Do(ctx, "ACL", "GETUSER", p.Credentials.Username).Result()
 	if err != nil && !errors.Is(err, redis.Nil) { // Reject the operation: redis ownership lookup failed.
-		return workflow.Result{}, notStartedErr(errors.New("redis ownership lookup failed"))
+		return workflow.Result{}, notStartedReason("redis_ownership_lookup_failed", errors.New("redis ownership lookup failed"))
 	}
 	if prior != nil && len(req.Previous) == 0 { // Reject the operation: refusing existing untracked redis user.
-		return workflow.Result{}, notStartedErr(errors.New("refusing existing untracked redis user"))
+		return workflow.Result{}, notStartedReason("redis_existing_untracked_user", errors.New("refusing existing untracked redis user"))
 	}
 	keyPrefix := redisPrefix(req, c)
 	args := redisACLArguments(p, keyPrefix)
@@ -61,7 +61,7 @@ func redisCreateUserError(err error) error {
 	var redisErr redis.Error
 	// A Redis protocol error proves the server rejected ACL SETUSER without mutating the user.
 	if errors.As(err, &redisErr) {
-		return notStartedErr(errors.New("redis scoped ACL creation failed"))
+		return notStartedReason("redis_acl_setuser_failed", errors.New("redis scoped ACL creation failed"))
 	}
 	return errors.New("redis scoped ACL creation failed")
 }

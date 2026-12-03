@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"hostlier/internal/model"
+	"hostlier/pkg/workflow"
 )
 
 var safeCode = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
@@ -261,8 +262,13 @@ func (c *Controller) failOperation(op *Operation, err error) {
 	if errors.As(err, &typed) && safeCode.MatchString(typed.Code) {
 		code = typed.Code
 	}
+	message := "Runtime operation failed; inspect server diagnostics"
+	// Surface strictly validated static reason codes from clean pre-mutation package failures.
+	if reason := workflow.ReasonOf(err); reason != "" {
+		message = "Package execution failed before changing external resources (" + reason + "); fix configuration and retry"
+	}
 	op.Status = "failed"
-	op.Error = &model.Error{Code: code, Message: "Runtime operation failed; inspect server diagnostics"}
+	op.Error = &model.Error{Code: code, Message: message}
 	c.log("Operation failed", op.ID, "error")
 	// A fixed-stage marker is useful after Nginx rolls back its temporary
 	// challenge include. Keep it in the root-only file, never public events.

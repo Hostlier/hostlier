@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,11 +19,11 @@ import (
 func postgresApply(ctx context.Context, req workflow.Request, c Config, p payload) (workflow.Result, error) {
 	u, err := connection("postgres", req)
 	if err != nil { // Require successful completion before using the returned engine state.
-		return workflow.Result{}, notStartedErr(err)
+		return workflow.Result{}, notStartedReason("postgres_invalid_connection", err)
 	}
 	db, err := connectPostgres(ctx, u.String(), req)
 	if err != nil { // Reject the operation: postgres administrative connection failed.
-		return workflow.Result{}, notStartedErr(errors.New("postgres administrative connection failed"))
+		return workflow.Result{}, notStartedReason(postgresReason("postgres_admin_connect_failed", err), errors.New("postgres administrative connection failed"))
 	}
 	defer db.Close(ctx)
 	if err = ensurePostgres(ctx, db, req, c, p, u.Query().Get("sslmode") != "require"); err != nil { // Require successful completion before using the returned engine state.
@@ -98,10 +99,10 @@ func createPostgres(ctx context.Context, db postgresExecutor, c Config, p payloa
 	// The administrative role gains access to the new role; the application role
 	// gains no membership in the administrative role.
 	if _, err := db.Exec(ctx, grant); err != nil {
-		return rollbackCreatedPostgresRole(db, role, "postgres role ownership grant failed")
+		return rollbackCreatedPostgresRole(db, role, "postgres role ownership grant failed", postgresReason("postgres_grant_role_failed", err))
 	}
 	if _, err := db.Exec(ctx, "CREATE DATABASE "+database+" OWNER "+role); err != nil {
-		return rollbackCreatedPostgresRole(db, role, "postgres database creation failed")
+		return rollbackCreatedPostgresRole(db, role, "postgres database creation failed", postgresReason("postgres_create_database_failed", err))
 	}
 	// The new role owns the database. Run the revocation as that owner so
 	// PostgreSQL removes the default PUBLIC privileges instead of warning that
@@ -119,26 +120,44 @@ func createPostgres(ctx context.Context, db postgresExecutor, c Config, p payloa
 	return nil
 }
 
+// postgresReason derives a bounded static reason code using only PostgreSQL SQLSTATE or TLS verify categories.
+func postgresReason(prefix string, err error) string {
+	var pgErr *pgconn.PgError
+	// PostgreSQL SQLSTATE codes are fixed 5-character identifiers and contain no user or secret data.
+	if errors.As(err, &pgErr) && pgErr.Code != "" {
+		candidate := prefix + "_" + strings.ToLower(pgErr.Code)
+		// Validate the combined code against the strict static identifier allowlist.
+		if workflow.ValidReason(candidate) {
+			return candidate
+		}
+	}
+	// Distinguish x509 certificate verification failures from generic network errors.
+	if postgresCertificateFailure(err) {
+		return prefix + "_tls_verify"
+	}
+	return prefix
+}
+
 // postgresCreateRoleError marks server-rejected role creation as not-started while keeping transport failures uncertain.
 func postgresCreateRoleError(err error) error {
 	var pgErr *pgconn.PgError
 	// A PostgreSQL protocol error proves the server rejected CREATE ROLE without creating the role.
 	if errors.As(err, &pgErr) {
-		return notStartedErr(errors.New("postgres role creation failed"))
+		return notStartedReason(postgresReason("postgres_create_role_failed", err), errors.New("postgres role creation failed"))
 	}
 	return errors.New("postgres role creation failed")
 }
 
 // rollbackCreatedPostgresRole removes only the role created by this attempt. DROP ROLE
 // fails if the database was created despite a lost response, leaving it for inspection.
-func rollbackCreatedPostgresRole(db postgresExecutor, role, cause string) error {
+func rollbackCreatedPostgresRole(db postgresExecutor, role, cause, reason string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	// Failed rollback leaves the role or database in an uncertain state for inspection.
 	if _, err := db.Exec(ctx, "DROP ROLE "+role); err != nil {
 		return errors.New(cause + "; inspect uncertain operation")
 	}
-	return notStartedErr(errors.New(cause))
+	return notStartedReason(reason, errors.New(cause))
 }
 
 // verifyPostgresScope refuses changed server privileges or database ownership before publication.
@@ -166,14 +185,14 @@ func verifyPostgresIsolation(ctx context.Context, app *pgx.Conn) error {
 func ensurePostgres(ctx context.Context, db *pgx.Conn, req workflow.Request, c Config, p payload, requireVerifiedTLS bool) error {
 	// Plaintext and fallback connections are always forbidden; verify-full also requires certificate verification.
 	if db.Config().TLSConfig == nil || len(db.Config().Fallbacks) > 0 || (requireVerifiedTLS && db.Config().TLSConfig.InsecureSkipVerify) {
-		return notStartedErr(errors.New("postgres requires encrypted TLS"))
+		return notStartedReason("postgres_tls_required", errors.New("postgres requires encrypted TLS"))
 	}
 	var exists bool
 	if err := db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM pg_roles WHERE rolname=$1) OR EXISTS (SELECT FROM pg_database WHERE datname=$2)", p.Credentials.Username, c.Database).Scan(&exists); err != nil { // Reject the operation: postgres ownership lookup failed.
-		return notStartedErr(errors.New("postgres ownership lookup failed"))
+		return notStartedReason(postgresReason("postgres_ownership_lookup_failed", err), errors.New("postgres ownership lookup failed"))
 	}
 	if exists && len(req.Previous) == 0 { // Reject the operation: refusing existing untracked postgres role or database.
-		return notStartedErr(errors.New("refusing existing untracked postgres role or database"))
+		return notStartedReason("postgres_existing_untracked_resource", errors.New("refusing existing untracked postgres role or database"))
 	}
 	if exists { // Reuse only a resource already tracked by this dependency.
 		return nil
@@ -181,7 +200,7 @@ func ensurePostgres(ctx context.Context, db *pgx.Conn, req workflow.Request, c C
 	var serverVersion int
 	// Querying the server version is read-only and causes no external effects on failure.
 	if err := db.QueryRow(ctx, "SELECT current_setting('server_version_num')::int").Scan(&serverVersion); err != nil {
-		return notStartedErr(errors.New("postgres server version lookup failed"))
+		return notStartedReason(postgresReason("postgres_version_lookup_failed", err), errors.New("postgres server version lookup failed"))
 	}
 	return createPostgres(ctx, db, c, p, serverVersion)
 }

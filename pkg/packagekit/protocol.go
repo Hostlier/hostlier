@@ -60,7 +60,7 @@ func validPlanResponse(response workflow.Response) bool {
 func validApplyResponse(response workflow.Response) bool {
 	// Clean pre-mutation failures carry only a not-started observation without outputs.
 	if response.Inspection != nil {
-		return response.Result == nil && response.Prepared == nil && response.Inspection.Status == workflow.NotStarted && response.Inspection.Result == nil
+		return response.Result == nil && response.Prepared == nil && response.Inspection.Status == workflow.NotStarted && response.Inspection.Valid()
 	}
 	return response.Result != nil && response.Prepared == nil && workflow.ValidResult(*response.Result)
 }

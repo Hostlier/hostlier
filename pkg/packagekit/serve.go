@@ -27,7 +27,7 @@ func Serve(ctx context.Context, handler Handler, in io.Reader, out io.Writer) er
 	response, err := handler.Handle(ctx, req)
 	// Clean pre-mutation apply failures emit a bounded NotStarted marker without diagnostics.
 	if req.Action == "apply" && errors.Is(err, workflow.ErrNotStarted) {
-		response = workflow.Response{Version: 1, Inspection: &workflow.Inspection{Status: workflow.NotStarted}}
+		response = workflow.Response{Version: 1, Inspection: &workflow.Inspection{Status: workflow.NotStarted, Reason: workflow.ReasonOf(err)}}
 		err = nil
 	}
 	// Package errors never publish partial success state.

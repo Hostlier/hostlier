@@ -218,7 +218,7 @@ func lockRecoverySpec() model.Project {
 // TestWorkflowAutoReleaseOnNotStartedApply releases initial reservations when Apply proves zero side effects.
 func TestWorkflowAutoReleaseOnNotStartedApply(t *testing.T) {
 	dir := t.TempDir()
-	runner := &lockRecoveryRunner{applyErr: workflow.ErrNotStarted}
+	runner := &lockRecoveryRunner{applyErr: workflow.NotStartedReason("postgres_create_role_failed_42501", errors.New("private-url"))}
 	runtime := &recordingRuntime{}
 	c := newTestController(t, dir, runtime, nil)
 	c.opts.Packages = runner
@@ -227,9 +227,11 @@ func TestWorkflowAutoReleaseOnNotStartedApply(t *testing.T) {
 	_, _ = call(t, c, true, "PUT", "/v1/secrets/admin-db", map[string]any{"value": "bad-url", "requestId": "s1"}, "")
 	spec := lockRecoverySpec()
 	status, plan := call(t, c, true, "POST", "/v1/plans", map[string]any{"spec": spec}, "")
-	// Clean pre-mutation failure must still fail the deploy operation.
-	if status != 200 || resourceApply(t, c, plan, "not-started")["status"] != "failed" {
-		t.Fatal("expected clean pre-mutation deploy failure", status, plan)
+	failedOp := resourceApply(t, c, plan, "not-started")
+	errMsg, _ := failedOp["error"].(map[string]any)["message"].(string)
+	// Clean pre-mutation failure must fail the deploy with its static reason code and zero private leakage.
+	if status != 200 || failedOp["status"] != "failed" || !strings.Contains(errMsg, "postgres_create_role_failed_42501") || strings.Contains(errMsg, "private-url") {
+		t.Fatal("expected clean pre-mutation deploy failure with static reason", status, failedOp)
 	}
 	// Auto-release must remove the uncertain reservation so retries are not deadlocked.
 	if c.state.WorkflowRecords[c.state.WorkflowNamespace+"/sample/database"] != nil {

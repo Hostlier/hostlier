@@ -71,9 +71,9 @@ func verifyNotStartedApply(t *testing.T, runner Runner, req workflow.Request, st
 	}
 	req.Prepared = p.Payload
 	_, err = runner.Apply(context.Background(), req, p.Digest)
-	// Runner.Apply must surface workflow.ErrNotStarted without leaking private subprocess text.
-	if !errors.Is(err, workflow.ErrNotStarted) || strings.Contains(err.Error(), "private-pre-mutation-diagnostic") {
-		t.Fatalf("expected sanitized ErrNotStarted, got %v", err)
+	// Runner.Apply must surface workflow.ErrNotStarted and its static reason without leaking private subprocess text.
+	if !errors.Is(err, workflow.ErrNotStarted) || workflow.ReasonOf(err) != "fixture_not_started" || strings.Contains(err.Error(), "private-pre-mutation-diagnostic") {
+		t.Fatalf("expected sanitized ErrNotStarted with reason, got %v", err)
 	}
 }
 

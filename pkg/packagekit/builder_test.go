@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 
 	"hostlier/pkg/workflow"
@@ -148,9 +147,9 @@ func notStartedFixture(t *testing.T) *Definition[testConfig, string, string, str
 		Plan: func(context.Context, Call[testConfig, string]) (Plan[string], error) {
 			return Plan[string]{Prepared: "saved", Summary: []string{"one change"}}, nil
 		},
-		// Apply fails cleanly before external mutations with a private diagnostic cause.
+		// Apply fails cleanly before external mutations with a static reason code and private cause.
 		Apply: func(context.Context, Call[testConfig, string], string) (Result[string, string], error) {
-			return Result[string, string]{}, fmt.Errorf("%w: private-admin-password", workflow.ErrNotStarted)
+			return Result[string, string]{}, workflow.NotStartedReason("fixture_precheck_failed", errors.New("private-admin-password"))
 		},
 		// Inspect verifies readiness only when presented with the rotated secret value.
 		Inspect: func(_ context.Context, c Call[testConfig, string], _ string) (Observation[string, string], error) {
@@ -191,13 +190,21 @@ func TestServeApplyNotStarted(t *testing.T) {
 		t.Fatal("leaked private diagnostic", out.String())
 	}
 	var resp workflow.Response
-	// The wire output must decode to a valid NotStarted inspection without result or prepared state.
-	if json.Unmarshal(out.Bytes(), &resp) != nil || resp.Inspection == nil || resp.Inspection.Status != workflow.NotStarted || resp.Result != nil {
+	// The wire output must decode to a valid NotStarted inspection with its static reason code.
+	if json.Unmarshal(out.Bytes(), &resp) != nil || resp.Inspection == nil || resp.Inspection.Status != workflow.NotStarted || resp.Inspection.Reason != "fixture_precheck_failed" || resp.Result != nil {
 		t.Fatalf("unexpected apply not-started response: %s", out.String())
 	}
-	// validApplyResponse must reject non-NotStarted inspections during apply.
+}
+
+// TestValidApplyResponseRejectsInvalidInspection blocks uncertain markers and arbitrary reason strings on apply.
+func TestValidApplyResponseRejectsInvalidInspection(t *testing.T) {
+	// Uncertain inspections cannot be returned from apply.
 	if validApplyResponse(workflow.Response{Version: 1, Inspection: &workflow.Inspection{Status: workflow.Uncertain}}) {
 		t.Fatal("apply accepted uncertain inspection")
+	}
+	// Arbitrary reason text containing URLs or punctuation must be rejected.
+	if validApplyResponse(workflow.Response{Version: 1, Inspection: &workflow.Inspection{Status: workflow.NotStarted, Reason: "postgres://user:pass@host"}}) {
+		t.Fatal("apply accepted non-code reason string")
 	}
 }
 
