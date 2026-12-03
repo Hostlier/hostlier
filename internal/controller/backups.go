@@ -96,7 +96,7 @@ func (c *Controller) createBackup(r *http.Request, resource *ResourceRecord) (an
 	if err != nil {
 		op.Status = "failed"
 		c.signalOperationChange()
-		op.Error = &model.Error{Code: "BACKUP_FAILED", Message: "Resource backup failed"}
+		op.Error = c.publicOperationError(err, "BACKUP_FAILED", "Resource backup failed")
 		c.store.Save(c.state)
 		return nil, op.Error
 	}

@@ -3,6 +3,7 @@ package controller
 import (
 	"errors"
 	"regexp"
+	"strings"
 	"time"
 
 	"hostlier/internal/model"
@@ -250,31 +251,55 @@ func (c *Controller) finishOperation(op *Operation, result operationResult) {
 	}
 }
 
-// failOperation exposes a safe error code while keeping runtime diagnostics out of public responses.
+// failOperation preserves curated Hostlier error messages while sanitizing untyped runtime errors.
 func (c *Controller) failOperation(op *Operation, err error) {
 	// Mark a failed provisioned resource so later status exposes the failure.
 	if op.Kind == "resource" && c.state.Resources[op.Name] != nil && !resourcePackagePreflight(err) {
 		c.state.Resources[op.Name].Status = "failed"
 	}
-	code := "RUNTIME_FAILED"
-	var typed *model.Error
-	// Expose only bounded machine-readable error codes from typed runtime failures.
-	if errors.As(err, &typed) && safeCode.MatchString(typed.Code) {
-		code = typed.Code
-	}
-	message := "Runtime operation failed; inspect server diagnostics"
-	// Surface strictly validated static reason codes from clean pre-mutation package failures.
-	if reason := workflow.ReasonOf(err); reason != "" {
-		message = "Package execution failed before changing external resources (" + reason + "); fix configuration and retry"
-	}
 	op.Status = "failed"
-	op.Error = &model.Error{Code: code, Message: message}
+	op.Error = c.publicOperationError(err, "RUNTIME_FAILED", "Runtime operation failed; inspect server diagnostics")
 	c.log("Operation failed", op.ID, "error")
 	// A fixed-stage marker is useful after Nginx rolls back its temporary
 	// challenge include. Keep it in the root-only file, never public events.
 	if stage := protectedFailureStage(err); stage != "" && c.opts.LogPath != "" {
 		c.appendLog(LogEntry{Timestamp: c.opts.Now().UTC().Format(time.RFC3339Nano), Level: "error", Message: "Nginx activation failed at " + stage, OperationID: op.ID, Application: op.Name})
 	}
+}
+
+// publicOperationError preserves curated Hostlier model.Error codes and redacted messages
+// while keeping untyped runtime or driver errors strictly sanitized.
+func (c *Controller) publicOperationError(err error, fallbackCode, fallbackMessage string) *model.Error {
+	code, message := fallbackCode, fallbackMessage
+	var typed *model.Error
+	// Expose bounded curated Hostlier errors rather than discarding actionable messages.
+	if errors.As(err, &typed) && safeCode.MatchString(typed.Code) {
+		code = typed.Code
+		// Redact retained secret material before exposing any curated error message.
+		if trimmed := strings.TrimSpace(typed.Message); trimmed != "" {
+			message = c.sanitizePublicMessage(trimmed)
+		}
+	}
+	// Surface strictly validated static reason codes from clean pre-mutation package failures.
+	if reason := workflow.ReasonOf(err); reason != "" {
+		message = "Package execution failed before changing external resources (" + reason + "); fix configuration and retry"
+	}
+	return &model.Error{Code: code, Message: message}
+}
+
+// sanitizePublicMessage redacts secrets, normalizes whitespace, and bounds curated error text.
+func (c *Controller) sanitizePublicMessage(message string) string {
+	// Remove retained plaintext secrets whenever the encrypted store is attached.
+	if c.store != nil {
+		message = c.redact(message)
+	}
+	message = strings.ReplaceAll(message, "\r", " ")
+	message = strings.ReplaceAll(message, "\n", " ")
+	// Keep persisted error messages bounded to a compact display size.
+	if len(message) > 512 {
+		message = message[:512]
+	}
+	return message
 }
 
 func protectedFailureStage(err error) string {
