@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"hostlier/internal/gitpackages"
 	"hostlier/internal/packageexec"
 )
 
@@ -116,9 +115,9 @@ func buildNativePackageFixture(t *testing.T) []byte {
 // catalogPullTransport serves deterministic GitHub commits, manifest, and raw binary responses.
 func catalogPullTransport(t *testing.T, commit string, data []byte, wantToken string) pullRoundTripFunc {
 	t.Helper()
-	manifest := gitpackages.Manifest{Version: 1, Packages: []gitpackages.Package{{
+	manifest := packageexec.CatalogManifest{Version: 1, Packages: []packageexec.CatalogPackage{{
 		Name: "postgres",
-		Artifacts: []gitpackages.Artifact{{
+		Artifacts: []packageexec.CatalogArtifact{{
 			OS:     runtime.GOOS,
 			Arch:   runtime.GOARCH,
 			Path:   "binaries/hostlier-postgres",

@@ -45,7 +45,7 @@ func (c *Client) Available(ctx context.Context, repository, ref string) (package
 	if err != nil {
 		return packageexec.Catalog{}, err
 	}
-	return manifest.catalog(repository, repo.commit), nil
+	return catalogFromManifest(manifest, repository, repo.commit), nil
 }
 
 // Package resolves a source ref once, then verifies exactly the selected native binary.
@@ -65,7 +65,7 @@ func (c *Client) Package(ctx context.Context, repository, ref, name string, targ
 	if err != nil {
 		return packageexec.Download{}, err
 	}
-	artifact, err := manifest.selectArtifact(name, target)
+	artifact, err := manifest.SelectArtifact(name, target)
 	// Missing architectures must fail before downloading or staging any executable.
 	if err != nil {
 		return packageexec.Download{}, err
