@@ -13,6 +13,8 @@ import (
 type AccessRoute struct {
 	Host string `json:"host"`
 	Base string `json:"base"`
+	// Clients lists accepted credentials; empty means browser only, as recorded before tokens existed.
+	Clients []string `json:"clients,omitempty"`
 }
 
 // AppAccessSettings is the controller's retained view of an invite-only application.
@@ -25,6 +27,7 @@ type AppAccessSettings struct {
 type AccessInvite struct {
 	Email     string `json:"email"`
 	CreatedAt int64  `json:"createdAt"`
+	Tokens    bool   `json:"tokens"`
 }
 
 // ErrAccessLinkInvalid reports a missing, expired, used or revoked invite link.
@@ -35,7 +38,37 @@ func (s *Store) initializeAppAccess() error {
 	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS app_access_settings (app TEXT PRIMARY KEY, session_ttl INTEGER NOT NULL, routes TEXT NOT NULL);
 	 CREATE TABLE IF NOT EXISTS app_access_invites (app TEXT NOT NULL, email TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(app,email));
 	 CREATE TABLE IF NOT EXISTS app_access_revocations (app TEXT NOT NULL, email TEXT NOT NULL, PRIMARY KEY(app,email));
-	 CREATE TABLE IF NOT EXISTS app_access_links (hash TEXT PRIMARY KEY, app TEXT NOT NULL, email TEXT NOT NULL, expires_at INTEGER NOT NULL);`)
+	 CREATE TABLE IF NOT EXISTS app_access_links (hash TEXT PRIMARY KEY, app TEXT NOT NULL, email TEXT NOT NULL, expires_at INTEGER NOT NULL);
+	 CREATE TABLE IF NOT EXISTS app_access_tokens (id TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, app TEXT NOT NULL, email TEXT NOT NULL, name TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL, last_used_at INTEGER NOT NULL DEFAULT 0, created_by TEXT NOT NULL);
+	 CREATE INDEX IF NOT EXISTS app_access_tokens_owner ON app_access_tokens(app, email);`)
+	if err != nil {
+		return err
+	}
+	return s.addAppAccessInviteTokensColumn()
+}
+
+// addAppAccessInviteTokensColumn upgrades invite tables created before per-invitee token permission existed.
+func (s *Store) addAppAccessInviteTokensColumn() error {
+	rows, err := s.db.Query("PRAGMA table_info(app_access_invites)")
+	if err != nil {
+		return err
+	}
+	found := false
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, kind string
+		var def sql.NullString
+		if err := rows.Scan(&cid, &name, &kind, &notNull, &def, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		found = found || name == "tokens"
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || found {
+		return err
+	}
+	_, err = s.db.Exec("ALTER TABLE app_access_invites ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0")
 	return err
 }
 
@@ -118,6 +151,9 @@ func (s *Store) RevokeAppAccess(app, email string) (bool, error) {
 	if _, err = tx.Exec("DELETE FROM app_access_links WHERE app=? AND email=?", app, email); err != nil {
 		return false, err
 	}
+	if _, err = tx.Exec("DELETE FROM app_access_tokens WHERE app=? AND email=?", app, email); err != nil {
+		return false, err
+	}
 	if _, err = tx.Exec("INSERT OR IGNORE INTO app_access_revocations(app,email) VALUES(?,?)", app, email); err != nil {
 		return false, err
 	}
@@ -136,7 +172,7 @@ func (s *Store) AppAccessInvited(app, email string) (bool, error) {
 
 // AppAccessInvites lists invited addresses in a stable order.
 func (s *Store) AppAccessInvites(app string) ([]AccessInvite, error) {
-	rows, err := s.db.Query("SELECT email, created_at FROM app_access_invites WHERE app=? ORDER BY email", app)
+	rows, err := s.db.Query("SELECT email, created_at, tokens FROM app_access_invites WHERE app=? ORDER BY email", app)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +180,7 @@ func (s *Store) AppAccessInvites(app string) ([]AccessInvite, error) {
 	out := []AccessInvite{}
 	for rows.Next() {
 		var invite AccessInvite
-		if err := rows.Scan(&invite.Email, &invite.CreatedAt); err != nil {
+		if err := rows.Scan(&invite.Email, &invite.CreatedAt, &invite.Tokens); err != nil {
 			return nil, err
 		}
 		out = append(out, invite)
