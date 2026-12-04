@@ -148,8 +148,8 @@ func ValidateProject(p model.Project) (model.Project, error) {
 	if err := ValidateSwarm(p); err != nil {
 		return p, err
 	}
-	if p.Access != nil && p.Kind != "" {
-		return p, invalid("access requires an ordinary application service")
+	if p.Access != nil && p.Kind != "" && p.Kind != model.FunctionKind && p.Kind != model.WorkflowKind {
+		return p, invalid("access is not supported on kind: " + p.Kind)
 	}
 	if p.Kind == model.CronKind {
 		return validateCronProject(p)

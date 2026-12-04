@@ -155,6 +155,7 @@ type AccessPolicy struct {
 	Mode       string   `json:"mode" yaml:"mode"`
 	Invites    []string `json:"invites,omitempty" yaml:"invites,omitempty"`
 	SessionTTL string   `json:"sessionTTL,omitempty" yaml:"sessionTTL,omitempty"`
+	Clients    []string `json:"clients,omitempty" yaml:"clients,omitempty"`
 }
 
 // InviteOnly reports whether the edge must consult the controller before proxying.
