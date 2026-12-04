@@ -14,23 +14,13 @@ import (
 	"hostlier/internal/model"
 )
 
-// inspectPackages records installed Ubuntu Docker and Caddy package versions.
+// inspectPackages records installed Ubuntu Caddy package version.
 func inspectPackages(ctx context.Context, p *Plan) {
-	p.Snapshot.Docker = component(ctx, "docker.io")
 	p.Snapshot.Caddy = component(ctx, "caddy")
 }
 
 // inspectExternalPackages flags untracked binaries that package installation must not replace.
 func inspectExternalPackages(ctx context.Context, p *Plan) {
-	o := p.Options
-
-	// Check external Docker binaries only when the approved runtime requires Docker.
-	if o.Runtime == "docker" && !p.Snapshot.Docker.Installed && !externalDocker(o) {
-		// An untracked binary must not be overwritten by Ubuntu package installation.
-		if _, found := exec.LookPath("docker"); found == nil {
-			p.Errors = append(p.Errors, "An externally installed Docker engine requires a separately reviewed integration; Ubuntu package installation will not replace it.")
-		}
-	}
 	// Detect externally installed Caddy before proposing package ownership.
 	if p.Proxy == "caddy" && !p.Snapshot.Caddy.Installed {
 		// Require explicit review before adopting an untracked edge binary.
@@ -52,18 +42,10 @@ func inspectSystemd(ctx context.Context, p *Plan) {
 // inspectPackageVersions flags installed versions outside the supported runtime pins.
 func inspectPackageVersions(ctx context.Context, p *Plan) {
 	o := p.Options
-
-	// Compare installed packages with the supported pinned versions.
-	for name, c := range map[string]Component{"Docker": p.Snapshot.Docker, "Caddy": p.Snapshot.Caddy} {
-		expected := dockerPackageVersion(*p)
-		// Use the Caddy version pin for the edge package.
-		if name == "Caddy" {
-			expected = caddyPackageVersion(*p)
-		}
-		// Do not require Docker compatibility for a k3s-only installation.
-		if c.Installed && c.Version != expected && selectedPackage(o, name) {
-			p.Errors = append(p.Errors, fmt.Sprintf("Existing %s %s is unsupported; expected %s.", name, c.Version, expected))
-		}
+	c := p.Snapshot.Caddy
+	expected := caddyPackageVersion(*p)
+	if c.Installed && c.Version != expected && selectedPackage(o, "Caddy") {
+		p.Errors = append(p.Errors, fmt.Sprintf("Existing Caddy %s is unsupported; expected %s.", c.Version, expected))
 	}
 }
 
@@ -72,10 +54,10 @@ func inspectInstallationRecord(ctx context.Context, p *Plan) {
 	o := p.Options
 	// An unresolved prerequisite transaction owns its cluster and swap recovery sources.
 	if _, err := os.Lstat(filepath.Join(o.StateDir, "migration-preparation-active")); !os.IsNotExist(err) {
-		p.Errors = append(p.Errors, "Migration preparation is unresolved; inspect its retained journal and finish rollback before init or update.")
+		p.Errors = append(p.Errors, "Migration preparation is unresolved; resolve or roll it back with v0.1.17 before upgrading.")
 	}
 	if _, err := os.Lstat(filepath.Join(o.StateDir, "migration-active")); !os.IsNotExist(err) {
-		p.Errors = append(p.Errors, "Runtime migration is active; use hostlier-controller migrate status/rollback before init or update.")
+		p.Errors = append(p.Errors, "Runtime migration is active; resolve or roll it back with v0.1.17 before upgrading.")
 	}
 
 	// Load prior ownership only from an existing installation record.
@@ -143,7 +125,7 @@ func inspectK3sVersion(ctx context.Context, p *Plan) {
 	// Inspect a cluster binary only when k3s is selected.
 	if o.Runtime == "k3s" {
 		p.Snapshot.K3s = installedK3sBinary(ctx)
-		if !p.Snapshot.K3s.Installed && (migrationFileExists("/usr/local/bin/k3s") || migrationFileExists("/var/lib/rancher/k3s/server")) {
+		if !p.Snapshot.K3s.Installed && (pathExists("/usr/local/bin/k3s") || pathExists("/var/lib/rancher/k3s/server")) {
 			p.Errors = append(p.Errors, "Cannot verify the existing K3s version. Recover the matching K3s binary before continuing")
 		}
 		if p.Snapshot.K3s.Installed && !ownedK3sInstallation(p) {
@@ -197,8 +179,8 @@ func inspectPlatform(p *Plan) {
 		p.Errors = append(p.Errors, "Run init as root on the target server.")
 	}
 	// An unsupported runtime cannot reach service or package activation.
-	if o.Runtime != "docker" && o.Runtime != "k3s" {
-		p.Errors = append(p.Errors, "Unsupported installation runtime.")
+	if o.Runtime != "k3s" {
+		p.Errors = append(p.Errors, "Unsupported installation runtime; only k3s is supported.")
 	}
 }
 
@@ -249,8 +231,7 @@ func inspectPacketFiltering(ctx context.Context, p *Plan) {
 	// comments and port lists. Trust those INPUT representations only
 	// after both textual views independently match the owned rules.
 	verifiedCluster := verifiedCompatibility(ownedCluster, iptablesOK, ip6tablesOK, ipv4Blocks, ipv6Blocks, nft, iptables, ip6tables)
-	ownedDocker := ownedDockerInstallation(p)
-	nftBlocks, nftErr := nftInputFiltering([]byte(nft), verifiedCluster, ownedDocker)
+	nftBlocks, nftErr := nftInputFiltering([]byte(nft), verifiedCluster)
 	// Any blocking or undecodable ingress view requires a separately reviewed firewall.
 	if nftOK && (nftErr != nil || nftBlocks) || ipv4Blocks || ipv6Blocks {
 		p.Errors = append(p.Errors, "Unsupported active nftables/iptables firewall; configure reviewed web rules before retrying.")
@@ -286,21 +267,12 @@ func describeCaddyInstallation(p *Plan) {
 	o := p.Options
 	p.Changes = append(p.Changes, describeRuntimeChoice(p))
 
-	// Describe whether each required Ubuntu package will be installed or reused.
-	for _, c := range []struct {
-		name, version string
-		installed     bool
-	}{{"Caddy", caddyPackageVersion(*p), p.Snapshot.Caddy.Installed}} {
-		verb := "Install"
-		// Mark supported installed components as reuse in the approval text.
-		if c.installed {
-			verb = "Reuse"
-		}
-		// Exclude Docker package changes from k3s plans.
-		if c.name != "Docker" || o.Runtime == "docker" {
-			p.Changes = append(p.Changes, fmt.Sprintf("%s %s %s from Ubuntu archive", verb, c.name, c.version))
-		}
+	// Describe whether the Caddy Ubuntu package will be installed or reused.
+	verb := "Install"
+	if p.Snapshot.Caddy.Installed {
+		verb = "Reuse"
 	}
+	p.Changes = append(p.Changes, fmt.Sprintf("%s Caddy %s from Ubuntu archive", verb, caddyPackageVersion(*p)))
 	// Expose cluster networking, firewall and storage limitations in the approval preview.
 	if o.Runtime == "k3s" {
 		p.Changes = append(p.Changes, "Disable Traefik/ServiceLB; single-node host-gw networking; restrict NodePorts to 127/8", "Persist owned IPv4/IPv6 TCP6443/10250 management firewall guards; permit host-local and 10.42/16 pod sources, preserve SSH and unrelated rules", "Start k3s.service and hostlier-k3s-firewall.service at boot; local-path PVC requested capacity has no enforced quota")
@@ -319,11 +291,6 @@ func describeCaddyInstallation(p *Plan) {
 			p.Changes = append(p.Changes, fmt.Sprintf("Allow inbound TCP %d from Anywhere using UFW IPv4/IPv6; preserve existing rules", port))
 		}
 	}
-}
-
-// ownedDockerInstallation requires recorded runtime ownership and the supported package pin.
-func ownedDockerInstallation(p *Plan) bool {
-	return p.Snapshot.Installation != nil && p.Snapshot.Installation.Runtime == "docker" && p.Snapshot.Docker.Version == dockerPackageVersion(*p)
 }
 
 // ownedCaddyInstallation requires retained ownership of a supported Caddy package.

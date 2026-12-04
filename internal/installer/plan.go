@@ -13,7 +13,6 @@ type Options struct {
 	MasterURL          string              `json:"masterURL,omitempty"`
 	MasterFingerprint  string              `json:"masterFingerprint,omitempty"`
 	DockerLogin        *dockerlogin.Source `json:"dockerLogin,omitempty"`
-	DockerMode         string              `json:"dockerMode,omitempty"`
 	CollectorSource    string              `json:"collectorSource"`
 	Proxy              string              `json:"proxy,omitempty"`
 	Domain             string              `json:"domain"`
@@ -35,7 +34,6 @@ type Installation struct {
 	MasterURL          string              `json:"masterURL,omitempty"`
 	MasterFingerprint  string              `json:"masterFingerprint,omitempty"`
 	DockerLogin        *dockerlogin.Source `json:"dockerLogin,omitempty"`
-	DockerMode         string              `json:"dockerMode,omitempty"`
 	Proxy              string              `json:"proxy,omitempty"`
 	OwnedNginx         bool                `json:"ownedNginx,omitempty"`
 	Runtime            string              `json:"runtime"`
@@ -50,15 +48,12 @@ type Installation struct {
 // Snapshot captures host conditions that must remain unchanged after approval.
 type Snapshot struct {
 	UbuntuVersion       string        `json:"ubuntuVersion,omitempty"`
-	DetectedDocker      bool          `json:"detectedDocker"`
 	DetectedNginx       bool          `json:"detectedNginx"`
 	ExistingNginxDigest string        `json:"existingNginxDigest,omitempty"`
-	ExistingDockerID    string        `json:"existingDockerId,omitempty"`
 	CollectorDigest     string        `json:"collectorDigest"`
 	Nginx               Component     `json:"nginx"`
 	Certbot             Component     `json:"certbot"`
 	K3s                 Component     `json:"k3s"`
-	Docker              Component     `json:"docker"`
 	Caddy               Component     `json:"caddy"`
 	Firewall            string        `json:"firewall"`
 	Rules               []int         `json:"rules"`

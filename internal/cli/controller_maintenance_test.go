@@ -35,18 +35,13 @@ func (r *maintenanceRequester) Request(_ context.Context, method, path string, b
 		if r.old {
 			return model.Err("NOT_FOUND", "Endpoint not found")
 		}
-		value = map[string]bool{"updates": true, "migrationPreview": true, "migrationPreparation": true}
-	// Preparation inspection has no apply route or remote host effects.
-	case strings.HasPrefix(path, "/v1/controller/migration/preparation?"):
-		value = map[string]any{"disableSwap": true, "quarantineK3s": true, "errors": []string{"external cluster active"}}
+		value = map[string]bool{"updates": true}
 	case path == "/v1/controller/update/plan":
-		plan := model.ControllerUpdatePlan{ID: strings.Repeat("a", 32), Fingerprint: "exact", Version: "v1.2.3", Runtime: "docker"}
+		plan := model.ControllerUpdatePlan{ID: strings.Repeat("a", 32), Fingerprint: "exact", Version: "v1.2.3", Runtime: "k3s"}
 		if r.blockers {
 			plan.Errors = []string{"fixture preflight blocker"}
 		}
 		value = plan
-	case strings.HasPrefix(path, "/v1/controller/migration/plan?"):
-		value = map[string]any{"to": "k3s", "errors": []string{"fixture migration blocker"}}
 	case path == "/v1/controller/update/apply":
 		value = model.ControllerUpdateJob{ID: strings.Repeat("a", 32), Status: "queued"}
 	case strings.HasPrefix(path, "/v1/controller/update/jobs/"):
@@ -73,16 +68,14 @@ func runMaintenanceCLI(t *testing.T, r *maintenanceRequester, args ...string) (s
 
 // TestControllerMaintenanceCLIReadOnly verifies previews never submit a privileged update request.
 func TestControllerMaintenanceCLIReadOnly(t *testing.T) {
-	for _, args := range [][]string{{"update", "--dry-run"}, {"migrate", "plan", "--to", "k3s", "--backup-dir", "/var/backups/hostlier/new"}, {"migrate", "prepare", "--backup-dir", "/var/backups/hostlier/preparation"}} {
-		r := &maintenanceRequester{}
-		output, err := runMaintenanceCLI(t, r, args...)
-		if err != nil || output == "" {
-			t.Fatal(output, err)
-		}
-		for _, call := range r.calls {
-			if strings.HasPrefix(call, "POST") {
-				t.Fatal("preview mutated server", r.calls)
-			}
+	r := &maintenanceRequester{}
+	output, err := runMaintenanceCLI(t, r, "update", "--dry-run")
+	if err != nil || output == "" {
+		t.Fatal(output, err)
+	}
+	for _, call := range r.calls {
+		if strings.HasPrefix(call, "POST") {
+			t.Fatal("preview mutated server", r.calls)
 		}
 	}
 }

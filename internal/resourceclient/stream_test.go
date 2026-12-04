@@ -49,7 +49,7 @@ esac
 	if err := os.WriteFile(pkgPath, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "resources-docker.json"), []byte(`{"db":{"name":"db","type":"postgres"}}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "resources-k3s.json"), []byte(`{"db":{"name":"db","type":"postgres"}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 

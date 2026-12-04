@@ -19,7 +19,6 @@ type nftRule struct {
 // nftGraph owns the inspected ruleset and cycle detection during traversal.
 type nftGraph struct {
 	trusted bool
-	docker  bool
 	chains  map[string]nftChain
 	rules   map[string][]nftRule
 	starts  []string
@@ -30,7 +29,7 @@ type nftGraph struct {
 func nftKey(family, table, name string) string { return family + "/" + table + "/" + name }
 
 // parseNFTGraph collects ingress hooks and their jump targets without mutating rules.
-func parseNFTGraph(raw []byte, trusted bool, docker ...bool) (*nftGraph, error) {
+func parseNFTGraph(raw []byte, trusted bool) (*nftGraph, error) {
 	var document struct {
 		NFTables []map[string]json.RawMessage `json:"nftables"`
 	}
@@ -43,8 +42,6 @@ func parseNFTGraph(raw []byte, trusted bool, docker ...bool) (*nftGraph, error) 
 		return nil, fmt.Errorf("missing nftables ruleset")
 	}
 	graph := &nftGraph{trusted: trusted, chains: map[string]nftChain{}, rules: map[string][]nftRule{}, visited: map[string]bool{}}
-	// Docker exceptions require an independently owned pinned installation.
-	graph.docker = len(docker) > 0 && docker[0]
 	// Collect every chain and rule before following ingress jumps.
 	for _, entry := range document.NFTables {
 		// A malformed entry invalidates the whole inspection.
@@ -103,7 +100,7 @@ func (g *nftGraph) blocks(key string) (bool, error) {
 	// Inspect rules in declaration order.
 	for _, rule := range g.rules[key] {
 		// Skip only rules backed by the independently verified cluster ownership contract.
-		if g.ownedRule(chain, rule) || g.ownedDockerRule(chain, rule) {
+		if g.ownedRule(chain, rule) {
 			continue
 		}
 		// Propagate unsafe verdicts and parser failures immediately.
@@ -132,10 +129,6 @@ func (g *nftGraph) ownedRule(chain nftChain, rule nftRule) bool {
 
 // ruleBlocks preserves expression order and stops at the first unsafe verdict.
 func (g *nftGraph) ruleBlocks(chain nftChain, rule nftRule) (bool, error) {
-	// A recognized NAT entry still traverses DOCKER so unrelated target rules cannot hide.
-	if g.docker && chain.Table == "nat" && chain.Name == "PREROUTING" && dockerNATEntry(withoutCounters(rule.Expr)) {
-		return g.blocks(nftKey(chain.Family, chain.Table, "DOCKER"))
-	}
 	// Preserve expression order within each rule.
 	for _, expr := range rule.Expr {
 		// Inspect every expression kind, including unexpected vendor extensions.

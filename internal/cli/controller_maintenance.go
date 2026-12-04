@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"regexp"
 	"time"
 
@@ -30,39 +29,8 @@ func (s *session) controllerMaintenanceCommand() error {
 			return model.Err("ARGUMENTS", "Usage: hostlier server controller update-status ID [--watch] [--server NAME]")
 		}
 		return s.controllerUpdateStatus(s.target, s.flags["watch"] != "")
-	// Remote migration execution is deliberately absent from this read-only command.
-	case "migrate":
-		// Preparation is another fixed read-only route; local remediation is never exposed.
-		if s.validPreparationPreviewInvocation() {
-			return s.previewControllerPreparation()
-		}
-		// Require the read-only command and an explicit server backup destination.
-		if !s.validMigrationPreviewInvocation() {
-			return model.Err("ARGUMENTS", "Usage: hostlier server controller migrate plan --to k3s --backup-dir NEW_SERVER_DIRECTORY [--server NAME]")
-		}
-		return s.previewControllerMigration()
 	}
 	return model.Err("ARGUMENTS", "Unsupported controller maintenance command")
-}
-
-// validPreparationPreviewInvocation admits only the fixed read-only prerequisite preview.
-func (s *session) validPreparationPreviewInvocation() bool {
-	return len(s.parsed.args) == 3 && s.target == "prepare" && s.flags["backup-dir"] != ""
-}
-
-// previewControllerPreparation inspects reversible prerequisite actions without SSH or host changes.
-func (s *session) previewControllerPreparation() error {
-	// New prerequisite previews require an explicitly advertised server capability.
-	if err := s.requireControllerCapability("migrationPreparation"); err != nil {
-		return err
-	}
-	query := url.Values{"backupDir": {s.flags["backup-dir"]}}
-	return s.getPrint("/v1/controller/migration/preparation?" + query.Encode())
-}
-
-// validMigrationPreviewInvocation admits only the read-only Docker to k3s preview.
-func (s *session) validMigrationPreviewInvocation() bool {
-	return len(s.parsed.args) == 3 && s.target == "plan" && defaultValue(s.flags["to"], "k3s") == "k3s" && s.flags["backup-dir"] != ""
 }
 
 // requireControllerCapability explains old-controller bootstrap without attempting SSH fallback.
@@ -82,16 +50,6 @@ func (s *session) requireControllerCapability(feature string) error {
 		return model.Err("CONTROLLER_UPGRADE_REQUIRED", "This controller needs one initial administrator upgrade to a maintenance-capable release; updating the CLI alone cannot add server support")
 	}
 	return nil
-}
-
-// previewControllerMigration reads the configured server using the saved login.
-func (s *session) previewControllerMigration() error {
-	// Confirm server-side support before requesting maintenance work.
-	if err := s.requireControllerCapability("migrationPreview"); err != nil {
-		return err
-	}
-	query := url.Values{"to": {"k3s"}, "backupDir": {s.flags["backup-dir"]}}
-	return s.getPrint("/v1/controller/migration/plan?" + query.Encode())
 }
 
 // updateController presents the server-retained review before requesting independent approval.

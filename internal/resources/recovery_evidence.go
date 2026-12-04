@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"hostlier/internal/model"
 	"regexp"
 	"strings"
@@ -54,29 +53,6 @@ func decodeEvidence(engine string, version, data []byte) (model.DatabaseEvidence
 	return out, nil
 }
 
-// Evidence verifies the selected private database through its own authenticated query protocol.
-func (m *Manager) Evidence(ctx context.Context, name string, c model.ResourceContext) (model.DatabaseEvidence, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	item, err := m.find(name)
-	// Never inspect a different owner's database.
-	if err != nil {
-		return model.DatabaseEvidence{}, err
-	}
-	versionCmd, dataCmd := evidenceCommands(item.Type, c.Credentials)
-	version, err := m.execute(ctx, name, versionCmd, authEnv(item.Type, c.Credentials))
-	// Query failures are not readiness evidence.
-	if err != nil {
-		return model.DatabaseEvidence{}, err
-	}
-	data, err := m.execute(ctx, name, dataCmd, authEnv(item.Type, c.Credentials))
-	// Data-query failures prevent a verified recovery point.
-	if err != nil {
-		return model.DatabaseEvidence{}, err
-	}
-	return decodeEvidence(item.Type, version, data)
-}
-
 // Evidence performs the same verification inside the selected Kubernetes deployment.
 func (m *K3sManager) Evidence(ctx context.Context, name string, c model.ResourceContext) (model.DatabaseEvidence, error) {
 	m.mu.Lock()
@@ -103,7 +79,73 @@ func (m *K3sManager) Evidence(ctx context.Context, name string, c model.Resource
 	return decodeEvidence(item.Type, version, data)
 }
 
-// Fence fails closed on Kubernetes until a storage/connection fencing mechanism can establish exclusive writers.
-func (m *K3sManager) Fence(context.Context, string, bool, model.ResourceContext) error {
-	return fmt.Errorf("upgrade fencing currently requires Docker; Kubernetes backups and verified restores remain supported")
+// Fence isolates or restores Kubernetes network access for an owned resource during a fenced upgrade.
+// Fencing persists workflow ownership, applies a deny-all-ingress NetworkPolicy, and removes the ClusterIP
+// Service while leaving loopback kubectl exec maintenance access available.
+func (m *K3sManager) Fence(ctx context.Context, name string, fenced bool, c model.ResourceContext) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	state, err := m.read()
+	if err != nil {
+		return err
+	}
+	item, ok := state[name]
+	if !ok || c.OperationID == "" || (item.RecoveryFence != "" && item.RecoveryFence != c.OperationID) {
+		return model.Err("RECOVERY_FENCE", "Resource fence belongs to another workflow")
+	}
+	ns, err := m.get(ctx, "namespace", item.Network, "")
+	if err != nil {
+		return err
+	}
+	if ns == nil || !m.owned(ns, name) {
+		return model.Err("RESOURCE_OWNERSHIP", "Resource namespace belongs to another owner")
+	}
+	svc, err := m.get(ctx, "service", "engine", item.Network)
+	if err != nil {
+		return err
+	}
+	if svc != nil {
+		if !m.owned(svc, name) {
+			return model.Err("RESOURCE_OWNERSHIP", "Resource service belongs to another owner")
+		}
+		if err = checkK3sServicePrivate(svc); err != nil {
+			return err
+		}
+	}
+	if fenced {
+		item.RecoveryFence = c.OperationID
+		state[name] = item
+		if err = m.save(state); err != nil {
+			return err
+		}
+		if err = m.apply(ctx, m.isolationPolicy(item.Spec, true), name); err != nil {
+			return err
+		}
+		return m.remove(ctx, "service", "engine", item.Network, name)
+	}
+	if err = m.apply(ctx, m.isolationPolicy(item.Spec, false), name); err != nil {
+		return err
+	}
+	if err = m.apply(ctx, m.engineService(item.Spec), name); err != nil {
+		return err
+	}
+	if item.RecoveryFence != "" {
+		item.RecoveryFence = ""
+		state[name] = item
+		return m.save(state)
+	}
+	return nil
+}
+
+// checkK3sServicePrivate rejects externally published Services that could bypass private-network fencing.
+func checkK3sServicePrivate(svc map[string]any) error {
+	spec, _ := svc["spec"].(map[string]any)
+	svcType, _ := spec["type"].(string)
+	if svcType != "" && svcType != "ClusterIP" {
+		return model.Err("RECOVERY_FENCE", "Published database service prevents safe fencing")
+	}
+	if ext, ok := spec["externalIPs"].([]any); ok && len(ext) > 0 {
+		return model.Err("RECOVERY_FENCE", "Published database service prevents safe fencing")
+	}
+	return nil
 }

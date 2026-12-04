@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/json"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,29 +19,18 @@ type maintenanceProvider struct {
 	started, release chan struct{}
 }
 
-// PreviewPreparation shares the provider's inspection counter and never starts a host operation.
-func (m *maintenanceProvider) PreviewPreparation(_ context.Context, backup string) (json.RawMessage, error) {
-	m.previews.Add(1)
-	return json.Marshal(map[string]any{"backupDirectory": backup, "errors": []string{"external cluster active"}})
-}
-
-// PreviewMigration waits only when exercising lock-free inspection.
-func (m *maintenanceProvider) PreviewMigration(ctx context.Context, backup string) (json.RawMessage, error) {
+// PreviewUpdate returns a concrete server-retained review independent of caller payload.
+func (m *maintenanceProvider) PreviewUpdate(ctx context.Context, _ string, _ int64) (model.ControllerUpdatePlan, error) {
 	m.previews.Add(1)
 	if m.started != nil {
 		close(m.started)
 		// Bound the observation so lock retention becomes an explicit test failure.
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return model.ControllerUpdatePlan{}, ctx.Err()
 		case <-m.release:
 		}
 	}
-	return json.Marshal(map[string]any{"to": "k3s", "backupDirectory": backup, "errors": []string{"fixture blocker"}})
-}
-
-// PreviewUpdate returns a concrete server-retained review independent of caller payload.
-func (m *maintenanceProvider) PreviewUpdate(context.Context, string, int64) (model.ControllerUpdatePlan, error) {
 	return model.ControllerUpdatePlan{ID: "review", Fingerprint: "exact", Version: "v1.2.3", Changes: []string{"verified release"}}, nil
 }
 
@@ -76,7 +64,7 @@ func TestMaintenanceRequiresOwnerLogin(t *testing.T) {
 	defer closeController(t, c)
 	provider := &maintenanceProvider{}
 	c.opts.Maintenance = provider
-	paths := []string{"/v1/controller/capabilities", "/v1/controller/migration/plan?to=k3s&backupDir=/backup/new", "/v1/controller/migration/preparation?backupDir=/backup/preparation", "/v1/controller/update/plan", "/v1/controller/update/jobs/job"}
+	paths := []string{"/v1/controller/capabilities", "/v1/controller/update/plan", "/v1/controller/update/jobs/job"}
 	for _, path := range paths {
 		status, _ := humanHTTP(t, c, false, "GET", path, nil, "", "")
 		if status == 200 {
@@ -104,20 +92,12 @@ func TestMaintenanceGRPCSavedLoginAndApproval(t *testing.T) {
 	paired, _, _ := pairWithKey(t, c, deploymentScope{}, pub, key)
 	api, _, _ := grpcFixture(t, c, client.EncodeDeviceCredential(paired.Token, key))
 	ctx := context.Background()
-	var preview map[string]any
-	if err := api.Request(ctx, "GET", "/v1/controller/migration/plan?to=k3s&backupDir=/backup/new", nil, &preview); err != nil {
+	var preview model.ControllerUpdatePlan
+	if err := api.Request(ctx, "GET", "/v1/controller/update/plan", nil, &preview); err != nil {
 		t.Fatal(err)
 	}
-	if preview["to"] != "k3s" || provider.previews.Load() != 1 {
+	if preview.Version != "v1.2.3" || provider.previews.Load() != 1 || provider.starts.Load() != 0 {
 		t.Fatal(preview)
-	}
-	// The new route uses the same signed gRPC login while remaining read-only.
-	if err := api.Request(ctx, "GET", "/v1/controller/migration/preparation?backupDir=/backup/preparation", nil, &preview); err != nil {
-		t.Fatal(err)
-	}
-	// Preparation inspection cannot submit an update or runtime migration.
-	if provider.previews.Load() != 2 || provider.starts.Load() != 0 {
-		t.Fatal("preparation crossed the mutation boundary")
 	}
 	exerciseMaintenanceApproval(t, api, provider)
 	// New protected work is rejected while the detached job reserves the controller.
@@ -172,7 +152,7 @@ func TestMaintenanceInspectionDoesNotLockController(t *testing.T) {
 	api, _, _ := pairedScopeFixture(t, c, deploymentScope{})
 	done := make(chan error, 1)
 	go func() {
-		done <- api.Request(context.Background(), "GET", "/v1/controller/migration/plan?to=k3s", nil, nil)
+		done <- api.Request(context.Background(), "GET", "/v1/controller/update/plan", nil, nil)
 	}()
 	<-provider.started
 	// A short independent deadline exposes accidental retention of the aggregate lock.

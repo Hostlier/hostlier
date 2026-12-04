@@ -2,20 +2,6 @@ package runtime
 
 import "context"
 
-// releaseRollbackCandidate verifies candidate removal before an old volume writer may resume.
-func (d *dockerDeployment) releaseRollbackCandidate(ctx context.Context) error {
-	// Replaying a committed operation must never delete the active recorded workload.
-	if d.candidate.ID == "" || d.candidate.ID == d.old.RuntimeID {
-		return nil
-	}
-	err := d.runtime.api(ctx, "DELETE", "/containers/"+d.candidate.ID+"?force=true", nil, nil, nil)
-	// A completed removal or authoritative absence both prove this candidate cannot keep writing.
-	if hasCode(err, "HTTP_404") {
-		return nil
-	}
-	return err
-}
-
 // releaseRollbackCandidate waits for all candidate pods before restoring the source PVC writer.
 func (d *k3sDeployment) releaseRollbackCandidate(ctx context.Context) error {
 	// An idempotent replay may reference the current committed active workload.
@@ -32,13 +18,6 @@ func (d *k3sDeployment) releaseRollbackCandidate(ctx context.Context) error {
 		return err
 	}
 	return k.remove(ctx, "secret", d.version, d.namespace)
-}
-
-// rollbackCandidate enforces verified candidate removal for v1 and any stopped volume writer.
-func (d *dockerDeployment) rollbackCandidate(ctx context.Context) bool {
-	err := d.releaseRollbackCandidate(ctx)
-	// Preserve single-writer safety whenever an earlier writer was stopped or v1 semantics apply.
-	return (d.spec.Version != 1 && !d.oldStopped) || err == nil
 }
 
 // rollbackCandidate waits for candidate pods before restoring v1 or any stopped single-writer v2 source.

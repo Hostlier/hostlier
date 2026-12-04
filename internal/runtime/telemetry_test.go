@@ -3,92 +3,21 @@ package runtime
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"strings"
 	"testing"
 
 	"hostlier/internal/model"
 )
 
-// telemetryRuntimeFixture retains a primary, generic sidecar, previous runtime, and network holder.
+// telemetryRuntimeFixture retains a primary, generic sidecar, and previous runtime.
 func telemetryRuntimeFixture(t *testing.T) *Runtime {
 	t.Helper()
 	r := &Runtime{owner: "fixture-owner", options: Options{StateDir: t.TempDir()}}
-	app := appRecord{Deployment: model.Deployment{Name: "demo", RuntimeID: strings.Repeat("a", 64)}, Anchor: strings.Repeat("d", 64), PreviousRuntimeID: strings.Repeat("c", 64), Members: map[string]string{"worker": strings.Repeat("b", 64), "orphan": strings.Repeat("e", 64)}, Spec: model.Project{Sidecars: map[string]model.Project{"worker": {Workload: "worker"}}}}
-	// Persist through the production state writer so lookup paths cannot rely on test-only maps.
+	app := appRecord{Deployment: model.Deployment{Name: "demo", RuntimeID: strings.Repeat("a", 64)}, PreviousRuntimeID: strings.Repeat("c", 64), Spec: model.Project{Sidecars: map[string]model.Project{"worker": {Workload: "worker"}}}}
 	if err := r.save(state{Apps: map[string]appRecord{"demo": app}}); err != nil {
 		t.Fatal(err)
 	}
 	return r
-}
-
-// TestDockerTelemetryResolvesOnlyCurrentOwnedMembers covers stable component and instance attribution.
-func TestDockerTelemetryResolvesOnlyCurrentOwnedMembers(t *testing.T) {
-	r := telemetryRuntimeFixture(t)
-	r.docker = &http.Client{Transport: sidecarTransport(func(request *http.Request) (*http.Response, error) { // Return only the requested owned daemon object.
-		id := strings.Split(request.URL.Path, "/")[2]
-		return sidecarResponse(map[string]any{"Id": id, "Config": map[string]any{"Labels": r.labels("demo")}})
-	})}
-	// Both primary and generic worker sidecars require daemon ownership verification.
-	for _, component := range []string{"app", "worker"} {
-		id := strings.Repeat("a", 64)
-		if component == "worker" { // The sidecar has a separate full daemon ID.
-			id = strings.Repeat("b", 64)
-		}
-		identity, err := r.ResolveTelemetry(context.Background(), map[string]string{"container.id": id, "hostlier.app": "forged", "hostlier.component": "forged"})
-		// User-supplied semantic labels cannot override the runtime's trusted mapping.
-		if err != nil || identity.Application != "demo" || identity.Component != component || identity.Instance != id {
-			t.Fatalf("%s: %+v %v", component, identity, err)
-		}
-	}
-}
-
-// TestDockerTelemetryRejectsUntrustedCoordinates excludes stale, infrastructure, and malformed records.
-func TestDockerTelemetryRejectsUntrustedCoordinates(t *testing.T) {
-	r := telemetryRuntimeFixture(t)
-	// None of these identities is admitted far enough to query the daemon.
-	for _, id := range []string{"", "application-name", strings.Repeat("a", 12), strings.Repeat("c", 64), strings.Repeat("d", 64), strings.Repeat("e", 64), strings.Repeat("f", 64)} {
-		_, err := r.ResolveTelemetry(context.Background(), map[string]string{"container.id": id})
-		if err == nil { // An ID hint alone cannot select another application or revision.
-			t.Fatalf("accepted %q", id)
-		}
-	}
-}
-
-// TestDockerTelemetryRechecksDaemonOwnership rejects tampered labels and mismatched inspection IDs.
-func TestDockerTelemetryRechecksDaemonOwnership(t *testing.T) {
-	r := telemetryRuntimeFixture(t)
-	// Full ownership and exact daemon identity are independent checks.
-	for _, invalid := range []string{"owner", "application", "managed", "id"} {
-		id, labels := strings.Repeat("a", 64), r.labels("demo")
-		if invalid == "id" { // A daemon response cannot silently resolve a different object.
-			id = strings.Repeat("f", 64)
-		} else { // A valid container ID with foreign metadata is still inadmissible.
-			keys := map[string]string{"owner": "io.hostlier.owner", "application": "io.hostlier.app", "managed": "io.hostlier.managed"}
-			labels[keys[invalid]] = "foreign"
-		}
-		r.docker = &http.Client{Transport: sidecarTransport(func(*http.Request) (*http.Response, error) { // Inject exactly one ownership or identity mismatch.
-			return sidecarResponse(map[string]any{"Id": id, "Config": map[string]any{"Labels": labels}})
-		})}
-		_, err := r.ResolveTelemetry(context.Background(), map[string]string{"container.id": strings.Repeat("a", 64)})
-		if err == nil { // Daemon ownership failure must never return a trusted mapping.
-			t.Fatal("accepted invalid", invalid)
-		}
-	}
-}
-
-// TestDockerTelemetryRechecksStateAfterInspection rejects a rollout concurrent with daemon I/O.
-func TestDockerTelemetryRechecksStateAfterInspection(t *testing.T) {
-	r := telemetryRuntimeFixture(t)
-	r.docker = &http.Client{Transport: sidecarTransport(func(*http.Request) (*http.Response, error) { // Simulate a rollout while inspection is in flight.
-		advanceTelemetryRevision(t, r)
-		return sidecarResponse(map[string]any{"Id": strings.Repeat("b", 64), "Config": map[string]any{"Labels": r.labels("demo")}})
-	})}
-	_, err := r.ResolveTelemetry(context.Background(), map[string]string{"container.id": strings.Repeat("b", 64)})
-	// Even a surviving member cannot carry the retired group's revision attribution.
-	if err == nil {
-		t.Fatal("admitted stale revision after concurrent rollout")
-	}
 }
 
 // advanceTelemetryRevision also proves the mutation mutex is not held during network callbacks.

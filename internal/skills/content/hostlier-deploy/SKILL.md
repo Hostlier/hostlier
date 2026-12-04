@@ -133,9 +133,9 @@ The primary reaches this database at `127.0.0.1:5432`. Supply its DSN through an
 
 Run protected mutations serially and wait for each CLI command to confirm completion before starting the next. Approvals bind the reviewed controller generation; another completed mutation can make an outstanding review stale. Inspect secret/application/operation metadata before retrying an expired review, and never duplicate an already accepted operation.
 
-## Confined nonroot Docker containers
+## Confined nonroot containers
 
-Version 2 supports an optional restricted `security` policy. It requires numeric nonroot user/group IDs, a read-only root filesystem, dropped Linux capabilities and no-new-privileges. Discover actual IDs from the image's published runtime contract; do not assume a username or grant extra capabilities. Example:
+Version 2 supports an optional restricted `security` policy on k3s. It requires numeric nonroot user/group IDs, a read-only root filesystem, dropped Linux capabilities and no-new-privileges. Discover actual IDs from the image's published runtime contract; do not assume a username or grant extra capabilities. Example:
 
 ```yaml
 security:
@@ -161,21 +161,21 @@ volumes:
     size: 2Gi
 ```
 
-`seccompConfig` names a nonsecret managed config whose immutable JSON bytes are passed to Docker; it is not an arbitrary host path. Use the profile shipped with the exact application image/release. Profiles must be bounded, default-deny (`SCMP_ACT_ERRNO`) with literal syscall names and allow/deny actions. The entire profile participates in plan review and rollback. Omitting `seccompConfig` retains Docker's normal seccomp policy. Privileged mode, unconfined policy, host namespaces, added capabilities and writable container roots are not exposed by this contract. The application runs directly as the declared UID/GID, so select an in-image entrypoint that supports that identity; image wrappers that need root initialization cannot be used unchanged.
+`seccompConfig` names a nonsecret managed config whose immutable JSON bytes are installed as a node-local kubelet seccomp profile; it is not an arbitrary host path. Use the profile shipped with the exact application image/release. Profiles must be bounded, default-deny (`SCMP_ACT_ERRNO`) with literal syscall names and allow/deny actions. The entire profile participates in plan review and rollback. Omitting `seccompConfig` retains the runtime default seccomp policy. Privileged mode, unconfined policy, host namespaces, added capabilities and writable container roots are not exposed by this contract. The application runs directly as the declared UID/GID, so select an in-image entrypoint that supports that identity; image wrappers that need root initialization cannot be used unchanged.
 
-Tmpfs mounts are limited to four targets, 1Gi each, always `nosuid,nodev`, and may not overlap managed files, other scratch mounts or persistent volumes. Modes default to `0700`; shared `/tmp` conventionally uses `01777`. Writable runtime files must live in explicit scratch/volume mounts. New Docker volumes copy the image directory's existing ownership; check ownership when reusing an older volume.
+Tmpfs mounts are limited to four targets, 1Gi each, always `nosuid,nodev`, and may not overlap managed files, other scratch mounts or persistent volumes. Modes default to `0700`; shared `/tmp` conventionally uses `01777`. Writable runtime files must live in explicit scratch/volume mounts. Persistent volumes use `fsGroup` ownership matching the declared nonroot group.
 
-A host administrator may install a confined AppArmor profile and select it with `security.appArmorProfile: hostlier-PROFILE_NAME`. The name must start with `hostlier-`; unconfined is rejected. Do not disable host namespace restrictions globally. Kernel/AppArmor denials require administrator diagnosis of the specific application profile. Security requirements are Docker-only in this release; Kubernetes rejects the contract before mutation instead of silently ignoring it. See the actual application's worker docs for its readiness environment flags and subprocess limits.
+A host administrator may install a confined AppArmor profile and select it with `security.appArmorProfile: hostlier-PROFILE_NAME`. The name must start with `hostlier-`; unconfined is rejected. Do not disable host namespace restrictions globally. Kernel/AppArmor denials require administrator diagnosis of the specific application profile. Node-level confinement (swap disabled and `podPidsLimit`) is enforced through the managed k3s security policy (`k3s-security.json`). See the actual application's worker docs for its readiness environment flags and subprocess limits.
 
 
-Version 2 process overrides are top-level literal arrays: `command` maps to the OCI/Docker entrypoint, and `args` maps to the OCI/Docker command arguments. They are separate from `source` and never interpreted by a shell. For an image whose nonroot entrypoint is an init wrapper around its binary:
+Version 2 process overrides are top-level literal arrays: `command` maps to the OCI container entrypoint, and `args` maps to the OCI command arguments. They are separate from `source` and never interpreted by a shell. For an image whose nonroot entrypoint is an init wrapper around its binary:
 
 ```yaml
 command: [/usr/bin/tini, --, /app/fused-engine]
 args: [start]
 ```
 
-Omit overrides to retain image defaults. The restricted security contract also requires `security.noSwap: true` and an explicit `resources.memory`; Docker's total RAM-plus-swap limit is set equal to its memory limit, allowing no additional swap. CPU/memory values are per-container deployment limits rather than throughput promises; choose the budget for the actual host.
+Omit overrides to retain image defaults. The restricted security contract also requires `security.noSwap: true` and an explicit `resources.memory`. CPU/memory values are per-container deployment limits rather than throughput promises; choose the budget for the actual host.
 
 ## Explicit traffic policies
 

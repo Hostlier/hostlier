@@ -2,68 +2,11 @@ package runtime
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"time"
 
 	"hostlier/internal/model"
 )
-
-// Stop/start only the committed application and its optional namespace holder.
-// Inspect ownership and current state before each action so retries are idempotent.
-func (r *Runtime) idleCapacity(ctx context.Context, app appRecord, awake bool) (string, error) {
-	// Readiness and port discovery depend on a successful process transition.
-	if err := r.setIdleContainers(ctx, app, awake); err != nil {
-		return "", err
-	}
-	// A sleeping service retains its former address until the next start.
-	if !awake {
-		return app.Upstream, nil
-	}
-	portOwner := app.RuntimeID
-	// Grouped containers share the namespace holder's port mapping.
-	if app.Anchor != "" {
-		portOwner = app.Anchor
-	}
-	port, err := r.backendPort(ctx, portOwner, app.Spec.Port)
-	// A stale host port must never receive the queued request.
-	if err != nil {
-		return "", err
-	}
-	// Use the same HTTP or exec readiness policy as a normal deployment.
-	if err := r.memberReady(ctx, app.Name, app.RuntimeID, portOwner, app.Spec); err != nil {
-		return "", err
-	}
-	return net.JoinHostPort(r.options.UpstreamHost, port), nil
-}
-
-// Preserve the network namespace lifetime while starting or stopping a version-two group.
-func (r *Runtime) setIdleContainers(ctx context.Context, app appRecord, awake bool) error {
-	action := "stop"
-	// Only a wake may start retained processes.
-	if awake {
-		action = "start"
-	}
-	// The public port belongs to the namespace holder on version-two Docker services.
-	if awake && app.Anchor != "" {
-		// The namespace holder must exist before the primary starts.
-		if err := r.groupContainerAction(ctx, app.Name, app.Anchor, action, model.GraceSeconds(app.Spec)); err != nil {
-			return err
-		}
-	}
-	// All process transitions go through ownership-checked, idempotent Docker actions.
-	if err := r.groupContainerAction(ctx, app.Name, app.RuntimeID, action, model.GraceSeconds(app.Spec)); err != nil {
-		return err
-	}
-	// Stop the namespace only after the primary process exits.
-	if !awake && app.Anchor != "" {
-		// A failed namespace stop leaves sleep intent pending for recovery.
-		if err := r.groupContainerAction(ctx, app.Name, app.Anchor, action, model.GraceSeconds(app.Spec)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
 
 // Scale the retained owned Kubernetes deployment without rebuilding its image or creating a revision.
 func (k *K3s) idleCapacity(ctx context.Context, app appRecord, awake bool) (string, error) {

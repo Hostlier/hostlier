@@ -1,14 +1,12 @@
 package runtime
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"hostlier/internal/config"
 	"hostlier/internal/model"
@@ -72,23 +70,6 @@ func (f *sidecarLifecycle) containerRequest(id, action string) (*http.Response, 
 		return sidecarResponse(map[string]string{"Id": id})
 	}
 	return sidecarResponse(map[string]any{"Id": id, "Config": map[string]any{"Labels": f.runtime.labels("demo")}, "State": map[string]bool{"Running": f.running[id]}})
-}
-
-// TestDockerGenericSidecarRestartWaitsForReadiness prevents dependency races on start and restart.
-func TestDockerGenericSidecarRestartWaitsForReadiness(t *testing.T) {
-	// Both successful and permanently failing dependencies must respect primary startup ordering.
-	for _, failed := range []bool{false, true} {
-		f := &sidecarLifecycle{running: map[string]bool{}, failed: failed}
-		r := &Runtime{owner: "test", options: Options{HealthTimeout: 25 * time.Millisecond}, docker: &http.Client{Transport: sidecarTransport(f.request)}}
-		f.runtime = r
-		probe := &model.Health{Exec: []string{"/app/ready"}}
-		app := appRecord{Deployment: model.Deployment{Name: "demo", RuntimeID: "primary"}, Anchor: "network", Members: map[string]string{"backend": "backend"}, Spec: model.Project{Version: 2, Name: "demo", Workload: "worker", Endpoint: &model.Endpoint{Exposure: "none"}, Health: probe, Sidecars: map[string]model.Project{"backend": {Health: probe}}}}
-		_, err := r.startGroup(context.Background(), app)
-		// A successful dependency starts first; failed readiness never starts the primary.
-		if f.unsafe || f.started == failed || (err != nil) != failed {
-			t.Fatalf("failed=%v started=%v unsafe=%v err=%v", failed, f.started, f.unsafe, err)
-		}
-	}
 }
 
 // genericSidecarProject builds a framework-independent backend and listenerless helper.

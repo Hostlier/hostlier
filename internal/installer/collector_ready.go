@@ -44,7 +44,7 @@ func awaitCollector(ctx context.Context, client *http.Client, address string, in
 		select {
 		// Return a safe diagnostic without leaking runtime output or credentials.
 		case <-ctx.Done():
-			return model.Err("COLLECTOR_NOT_READY", "Minimal collector is not ready: "+lastStatus+". Inspect the controller status and Docker collector, then retry init")
+			return model.Err("COLLECTOR_NOT_READY", "Minimal collector is not ready: "+lastStatus+". Inspect the controller status and k3s collector, then retry init")
 		// Retry after the configured interval instead of spinning on the local socket.
 		case <-ticker.C:
 		}

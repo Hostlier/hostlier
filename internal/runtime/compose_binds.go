@@ -8,17 +8,6 @@ import (
 	"strings"
 )
 
-// dockerServerBinds names existing daemon-host paths without copying or creating their contents.
-func dockerServerBinds(p model.Project) []any {
-	mounts := []any{}
-	// Docker's structured bind API rejects absent sources instead of implicitly creating directories.
-	for _, name := range slices.Sorted(maps.Keys(p.Binds)) {
-		bind := p.Binds[name]
-		mounts = append(mounts, map[string]any{"Type": "bind", "Source": bind.Source, "Target": bind.Mount, "ReadOnly": bind.ReadOnly, "BindOptions": map[string]any{"Propagation": "rprivate"}})
-	}
-	return mounts
-}
-
 // appendK3sServerBinds gives each container explicit node paths and preserves read-only intent.
 func appendK3sServerBinds(pod, container map[string]any, p model.Project, member string) {
 	// Deployment resolves each source to a non-creating File or Directory hostPath check.

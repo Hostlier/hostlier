@@ -96,7 +96,7 @@ func (c *Client) requestTransport(method, path string) *http.Client {
 	httpClient := c.HTTP
 	// Root inspection and verified release staging may outlive an ordinary read.
 	route, _, _ := strings.Cut(path, "?")
-	if method == "GET" && (route == "/v1/controller/update/plan" || route == "/v1/controller/migration/plan") {
+	if method == "GET" && route == "/v1/controller/update/plan" {
 		bounded := *c.HTTP
 		bounded.Timeout = 15 * time.Minute
 		return &bounded

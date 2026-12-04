@@ -264,9 +264,9 @@ func (c *Controller) queueUpgrade(input recoveryInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Reject this request: Upgrade requires Docker and detached application dependencies.
-	if c.opts.ResourceManager.Name() != "docker" || len(c.resourceDependents(source.Name)) > 0 {
-		return nil, model.Err("UPGRADE_PREFLIGHT", "Upgrade requires Docker and detached application dependencies")
+	// Reject this request: Upgrade requires k3s and detached application dependencies.
+	if c.opts.ResourceManager.Name() != "k3s" || len(c.resourceDependents(source.Name)) > 0 {
+		return nil, model.Err("UPGRADE_PREFLIGHT", "Upgrade requires k3s and detached application dependencies")
 	}
 	image := model.UpgradeImage(source.Type, input.To)
 	// Reject this request: Choose a supported transition and an unused target name.

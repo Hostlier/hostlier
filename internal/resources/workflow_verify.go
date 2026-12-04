@@ -6,21 +6,6 @@ import (
 	"strings"
 )
 
-// VerifyWorkflow observes owned native state and authenticates approved credentials without provisioning.
-func (m *Manager) VerifyWorkflow(ctx context.Context, name string, c model.ResourceCredentials) error {
-	item, err := m.Status(ctx, name)
-	// Missing, stopped, or unowned workloads cannot establish completion.
-	if err != nil {
-		return err
-	}
-	// Only live engines can prove their protected credentials.
-	if item.Status != "running" {
-		return model.Err("RESOURCE_READINESS", "Resource is not running")
-	}
-	out, err := m.execute(ctx, name, readinessCommand(item.Type, c), authEnv(item.Type, c))
-	return verifiedProtocol(item.Type, out, err)
-}
-
 // VerifyWorkflow authenticates the owned Kubernetes engine without applying manifests.
 func (m *K3sManager) VerifyWorkflow(ctx context.Context, name string, c model.ResourceCredentials) error {
 	_, err := m.Status(ctx, name)

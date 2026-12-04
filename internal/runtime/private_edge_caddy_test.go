@@ -81,7 +81,7 @@ func TestPrivateDomainsAgainstRealCaddy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := rt.(*Runtime)
+	r := rt.(*K3s).base
 	r.testEdgePort = httpsPort
 	upstreamAddr := strings.TrimPrefix(upstream.URL, "http://")
 	s := state{Apps: map[string]appRecord{}}
@@ -146,7 +146,7 @@ func TestPrivateDomainsAgainstRealCaddy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := plain.(*Runtime).caddy(ctx, state{Apps: map[string]appRecord{}}); err != nil {
+	if err := plain.(*K3s).base.caddy(ctx, state{Apps: map[string]appRecord{}}); err != nil {
 		t.Fatalf("Caddy rejected cleanup: %v", err)
 	}
 	res, err := http.Get(admin + "/config/apps/")

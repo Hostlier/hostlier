@@ -91,7 +91,7 @@ func edgeRuntime(t *testing.T, f *fakeCaddy, private map[string]model.PrivateDom
 	if err != nil {
 		t.Fatal(err)
 	}
-	return r.(*Runtime)
+	return r.(*K3s).base
 }
 
 func routedApp(name, exposure, route string) appRecord {
@@ -379,7 +379,7 @@ func TestPrivateProbeUsesLocalEdgeAndDomainRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := rt.(*Runtime)
+	r := rt.(*K3s).base
 	r.testEdgePort = port
 	// admin.corp.internal does not resolve here; success proves the probe used the local edge and private root.
 	if err := r.publicProbeReady(context.Background(), "https://admin.corp.internal/health", true); err != nil {
@@ -475,10 +475,10 @@ func TestReconcilePrivateCertificatesCleansUpRemovedPrivateDomains(t *testing.T)
 		t.Fatal(err)
 	}
 	s := state{Apps: map[string]appRecord{"admin": routedApp("admin", "internal", "https://admin.corp.internal")}}
-	if err := rt.(*Runtime).save(s); err != nil {
+	if err := rt.(*K3s).base.save(s); err != nil {
 		t.Fatal(err)
 	}
-	if err := rt.(*Runtime).caddy(context.Background(), s); err != nil {
+	if err := rt.(*K3s).base.caddy(context.Background(), s); err != nil {
 		t.Fatal(err)
 	}
 
@@ -487,7 +487,7 @@ func TestReconcilePrivateCertificatesCleansUpRemovedPrivateDomains(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain := plainRT.(*Runtime)
+	plain := plainRT.(*K3s).base
 	changed, err := plain.ReconcilePrivateCertificates(context.Background())
 	if err != nil || !changed {
 		t.Fatalf("expected cleanup reconcile: changed=%v err=%v", changed, err)

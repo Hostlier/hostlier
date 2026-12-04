@@ -10,41 +10,6 @@ import (
 	"strings"
 )
 
-// endpointPortBindings publishes every public listener on host loopback, never a wildcard address.
-func endpointPortBindings(p model.Project) (map[string]any, error) {
-	bindings := map[string]any{}
-	// Public aliases sharing one container listener reuse its exact private host port.
-	for _, project := range model.EndpointProjects(p) {
-		key := strconv.Itoa(project.Port) + "/tcp"
-		// A port is bound once even when several named routes target it.
-		if _, ok := bindings[key]; ok {
-			continue
-		}
-		value, err := privatePortBinding(project.Port)
-		// Failure to reserve a private mapping cannot fall back to host networking.
-		if err != nil {
-			return nil, err
-		}
-		bindings[key] = value[key]
-	}
-	return bindings, nil
-}
-
-// endpointUpstreams resolves approved named routes against the same namespace as their primary.
-func (d *dockerDeployment) endpointUpstreams() (map[string]string, error) {
-	out := map[string]string{}
-	// Named listeners use independent loopback mappings on the owned namespace container.
-	for name, p := range model.EndpointProjects(d.spec) {
-		port, err := d.runtime.backendPort(d.ctx, d.anchor, p.Port)
-		// Every public listener must have a verified private mapping before edge activation.
-		if err != nil {
-			return nil, err
-		}
-		out[name] = net.JoinHostPort(d.runtime.options.UpstreamHost, port)
-	}
-	return out, nil
-}
-
 // endpointURLs are public addresses only; internal ports are not published as host URLs.
 func endpointURLs(p model.Project) map[string]string {
 	out := map[string]string{}

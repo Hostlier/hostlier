@@ -14,7 +14,7 @@ import (
 func TestDockerLoginOwnerSurvivesRetry(t *testing.T) {
 	owner := &dockerlogin.Source{Username: "alice", UID: "1000", GID: "1000", Home: "/home/alice", Directory: "/home/alice/.docker"}
 	other := &dockerlogin.Source{Username: "root", UID: "0", GID: "0", Home: "/root", Directory: "/root/.docker"}
-	options, err := resolveDockerLogin(Options{Runtime: "docker", DockerLogin: other}, &Installation{DockerLogin: owner})
+	options, err := resolveDockerLogin(Options{Runtime: "k3s", DockerLogin: other}, &Installation{DockerLogin: owner})
 	// Credential source changes require explicit metadata changes, never ambient sudo state.
 	if err != nil || options.DockerLogin != owner {
 		t.Fatal("retry replaced login owner")
@@ -35,7 +35,7 @@ func TestDockerLoginOwnerSurvivesRetry(t *testing.T) {
 // TestDockerLoginServiceIsolation checks read-only access without exposing unrelated homes or modifying Docker units.
 func TestDockerLoginServiceIsolation(t *testing.T) {
 	source := &dockerlogin.Source{Username: "alice", UID: "1000", GID: "1000", Home: "/home/alice", Directory: "/opt/alice-docker"}
-	assets, err := InstallationAssets(Options{Domain: "apps.example.com", Runtime: "docker", DockerMode: "existing", DockerLogin: source})
+	assets, err := InstallationAssets(Options{Domain: "apps.example.com", Runtime: "k3s", DockerLogin: source})
 	// Only Hostlier's unit should gain narrowly scoped read-only login mounts.
 	if err != nil || !strings.Contains(assets.Service, "ProtectHome=tmpfs\nBindReadOnlyPaths=-/home/alice -/opt/alice-docker -/run/user/1000") || strings.Contains(assets.Service, "Requires=docker.service") {
 		t.Fatal("login service isolation missing", err)

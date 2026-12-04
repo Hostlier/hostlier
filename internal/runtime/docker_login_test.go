@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -14,34 +13,26 @@ import (
 	"testing"
 
 	"hostlier/internal/dockerlogin"
-	"hostlier/internal/model"
 )
 
-// registryLoginFixture gives the runtime an isolated on-disk Docker login and a cache miss.
+// registryLoginFixture gives the runtime an isolated on-disk Docker login.
 func registryLoginFixture(t *testing.T, authority string, c dockerlogin.Credential) *Runtime {
 	t.Helper()
 	directory := t.TempDir()
 	raw, _ := json.Marshal(map[string]any{"auths": map[string]any{authority: c}})
-	// No test may load the developer's Docker account or helper configuration.
 	if err := os.WriteFile(filepath.Join(directory, "config.json"), raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	// Model only a local cache miss; registry authentication uses a real verified TLS server.
-	return &Runtime{options: Options{DockerLogin: &dockerlogin.Source{Directory: directory}}, web: &http.Client{}, docker: &http.Client{Transport: sidecarTransport(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader(""))}, nil
-	})}}
+	return &Runtime{options: Options{DockerLogin: &dockerlogin.Source{Directory: directory}}, web: &http.Client{}}
 }
 
-// TestDockerLoginAuthenticatedResolutionAndPull exercises actual TLS challenge exchange and daemon auth delivery.
-func TestDockerLoginAuthenticatedResolutionAndPull(t *testing.T) {
+// TestDockerLoginAuthenticatedResolution exercises actual TLS challenge exchange using saved Docker login.
+func TestDockerLoginAuthenticatedResolution(t *testing.T) {
 	var endpoint string
 	tokenRequests := 0
-	// The real TLS endpoint observes the authentication protocol at the wire boundary.
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// The token endpoint must receive credentials only for the expected pull scope.
 		if r.URL.Path == "/token" {
 			user, password, ok := r.BasicAuth()
-			// Validate both credentials and the narrowly requested repository scope.
 			if !ok || user != "alice" || password != "secret" || r.URL.Query().Get("scope") != "repository:team/private:pull" {
 				t.Error("incorrect registry token authority")
 			}
@@ -49,7 +40,6 @@ func TestDockerLoginAuthenticatedResolutionAndPull(t *testing.T) {
 			io.WriteString(w, `{"token":"registry-access"}`)
 			return
 		}
-		// The manifest is inaccessible until a successful bearer exchange.
 		if r.Header.Get("Authorization") != "Bearer registry-access" {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="`+endpoint+`/token",service="fixture"`)
 			w.WriteHeader(401)
@@ -63,32 +53,8 @@ func TestDockerLoginAuthenticatedResolutionAndPull(t *testing.T) {
 	r := registryLoginFixture(t, authority, dockerlogin.Credential{Username: "alice", Password: "secret"})
 	r.web = server.Client()
 	info, err := r.InspectImage(context.Background(), authority+"/team/private:latest")
-	// Planning must resolve the protected tag to an immutable digest through verified TLS.
 	if err != nil || tokenRequests != 1 || !strings.HasSuffix(info.Digest, fixtureDigest(fixtureManifest())) {
 		t.Fatal("authenticated resolution failed", err)
-	}
-	assertDockerPullLogin(t, r, info.Digest)
-}
-
-// assertDockerPullLogin observes the actual Engine API payload rather than only testing the lookup function.
-func assertDockerPullLogin(t *testing.T, r *Runtime, image string) {
-	t.Helper()
-	pulls := 0
-	// Decode the Engine request to ensure credentials reach only the image pull.
-	r.docker = &http.Client{Transport: sidecarTransport(func(req *http.Request) (*http.Response, error) {
-		raw, err := base64.URLEncoding.DecodeString(req.Header.Get("X-Registry-Auth"))
-		var c RegistryCredential
-		// Only the pull endpoint may receive these credentials, for the approved immutable image.
-		if err != nil || json.Unmarshal(raw, &c) != nil || c.Username != "alice" || c.Password != "secret" || req.URL.Query().Get("fromImage") != image || req.URL.Path != "/images/create" {
-			t.Error("incorrect Docker pull auth")
-		}
-		pulls++
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("{}\n"))}, nil
-	})}
-	attempt := dockerDeployment{runtime: r, ctx: context.Background(), spec: model.Project{Image: image}}
-	// Pulls must reuse the login without involving the Docker CLI or rewriting its config.
-	if err := attempt.pull(); err != nil || pulls != 1 {
-		t.Fatal("authenticated pull failed", err)
 	}
 }
 

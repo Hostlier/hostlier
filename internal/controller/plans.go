@@ -122,8 +122,7 @@ func (c *Controller) pinDeploymentWorkload(r *http.Request, spec model.Project) 
 	if err := c.validateWorkloadReferences(spec); err != nil {
 		return spec, nil, err
 	}
-	spec, err = c.pinNamespaceImage(r, spec)
-	return spec, warnings, err
+	return spec, warnings, nil
 }
 
 // applyPlan validates approval and durably accepts exactly one operation per request.
@@ -320,25 +319,6 @@ func (c *Controller) approvedPlan(r *http.Request, id, actor string) (*Plan, app
 	}
 
 	return plan, b, nil
-}
-
-// pinNamespaceImage resolves Docker's stable network holder before approval.
-func (c *Controller) pinNamespaceImage(r *http.Request, spec model.Project) (model.Project, error) {
-	// Docker group namespaces use an immutable, reviewed infrastructure image.
-	if spec.Version == 2 && c.opts.Runtime.Name() == "docker" {
-		info, e := c.opts.Runtime.InspectImage(r.Context(), "registry.k8s.io/pause:3.10")
-		// Namespace ownership must not depend on a mutable image after approval.
-		if e != nil {
-			return spec, e
-		}
-		pinned, e := immutableImage(model.Project{Image: "registry.k8s.io/pause:3.10"}, info.Digest)
-		// Reject unresolved infrastructure images alongside application images.
-		if e != nil {
-			return spec, e
-		}
-		spec.NamespaceImage = pinned.Image
-	}
-	return spec, nil
 }
 
 // syncEndpointRoute retains one canonical route across the versioned schema fields.

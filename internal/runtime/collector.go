@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -111,59 +110,4 @@ func (p *preparedCollector) installExporterCA(config map[string]any) error {
 	raw, err := yaml.Marshal(config)
 	p.config = string(raw)
 	return err
-}
-
-// collectorDirectory creates only protected directories beneath the configured runtime state root.
-func (r *Runtime) collectorDirectory(revision string) (string, error) {
-	// Runtime state may be new on the first automatic provisioning attempt.
-	if err := os.MkdirAll(r.options.StateDir, 0700); err != nil {
-		return "", err
-	}
-	dir, err := filepath.EvalSymlinks(r.options.StateDir)
-	// Resolve an existing installation root before enforcing protected child-directory ownership.
-	if err != nil {
-		return "", err
-	}
-	for _, part := range []string{"observations", "collector", revision} { // Every generated child must be an ordinary private directory.
-		dir = filepath.Join(dir, part)
-		if err = privateCollectorDirectory(dir); err != nil { // Refuse redirected child paths before writing any credential.
-			return "", err
-		}
-	}
-	return dir, nil
-}
-
-// privateCollectorDirectory rejects symlinks and restricts access to the controller account.
-func privateCollectorDirectory(path string) error {
-	info, err := os.Lstat(path)
-	// Create missing children with private permissions from the outset.
-	if os.IsNotExist(err) {
-		return os.Mkdir(path, 0700)
-	}
-	// An existing symlink or nondirectory cannot redirect collector credential writes.
-	if err != nil || !info.IsDir() {
-		return model.Err("COLLECTOR_PATH", "Collector state directory is unsafe")
-	}
-	return os.Chmod(path, 0700)
-}
-
-// writeCollectorFile atomically publishes a protected file without following an existing destination link.
-func writeCollectorFile(path string, data []byte) error {
-	file, err := os.CreateTemp(filepath.Dir(path), ".collector-")
-	// A failed private staging file leaves the currently mounted revision unchanged.
-	if err != nil {
-		return err
-	}
-	defer os.Remove(file.Name())
-	_, err = file.Write(data)
-	closeErr := file.Close()
-	// Incomplete content must not replace an existing collector configuration.
-	if err != nil {
-		return err
-	}
-	// Closing the staged file must succeed before publishing it.
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(file.Name(), path)
 }

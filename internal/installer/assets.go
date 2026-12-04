@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
-	"strings"
 
 	"hostlier/internal/config"
 	"hostlier/internal/controledge"
@@ -49,9 +48,9 @@ func InstallationAssets(o Options) (Assets, error) {
 	}
 	a := Assets{Service: fmt.Sprintf(`[Unit]
 Description=Hostlier controller
-After=network-online.target docker.service caddy.service
+After=network-online.target k3s.service caddy.service
 Wants=network-online.target
-Requires=docker.service
+Requires=k3s.service
 StartLimitIntervalSec=60
 StartLimitBurst=10
 
@@ -99,14 +98,6 @@ ReadWritePaths=/var/lib/caddy
 	caddy := map[string]any{"admin": map[string]any{"listen": "127.0.0.1:2019"}, "apps": map[string]any{"http": map[string]any{"servers": map[string]any{"hostlier": map[string]any{"listen": []string{":443"}, "routes": []any{controledge.CaddyRoute(o.ControllerHostname, ordinary, rpc)}}}}}}
 	data, e := json.MarshalIndent(caddy, "", "  ")
 	a.Caddy = string(data)
-	// Bind controller startup to the approved cluster service for k3s plans.
-	if o.Runtime == "k3s" {
-		a.Service = strings.ReplaceAll(a.Service, "docker.service", "k3s.service")
-	}
-	// An external Docker service must not be started or stopped through systemd dependencies.
-	if externalDocker(o) {
-		a.Service = strings.ReplaceAll(a.Service, "Requires=docker.service\n", "")
-	}
 	return installationProxyAssets(o, a, e)
 }
 

@@ -1,11 +1,9 @@
 package runtime
 
 import (
-	"context"
 	"hostlier/internal/config"
 	"hostlier/internal/model"
 	"net"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -33,41 +31,6 @@ func groupHasVolumes(p model.Project) bool {
 		}
 	}
 	return false
-}
-
-// memberEnvironment separates resolved credentials by member without inheriting siblings.
-func memberEnvironment(p model.Project, member string, values map[string]string) []string {
-	merged := map[string]string{}
-	// Literal environment is scoped to this component.
-	for key, value := range p.Env {
-		merged[key] = value
-	}
-	prefix := member + "/"
-	// The primary has unprefixed destinations for compatibility with v1.
-	if member == "" {
-		prefix = ""
-	}
-	// Only explicitly scoped values reach a member's container.
-	for key, value := range values {
-		rest, ok := strings.CutPrefix(key, prefix)
-		// Nested or sibling destinations never become environment variables.
-		if !ok || strings.Contains(rest, "/") {
-			continue
-		}
-		// Sidecars may receive only environment variables declared in their own secrets or bindings,
-		// preventing namespace collisions with reserved prefixes such as "files/" or "auth/".
-		if member != "" && p.Secrets[rest] == "" && p.Bindings[rest] == "" {
-			continue
-		}
-		merged[rest] = value
-	}
-	out := []string{}
-	// Encode an exec environment without shell interpolation.
-	for key, value := range merged {
-		out = append(out, key+"="+value)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // resolveWorkloadBindings checks provider grants again against runtime state.
@@ -112,14 +75,4 @@ func runtimeConsumer(p model.Project, name string) bool {
 		}
 	}
 	return false
-}
-
-// pullMember uses the existing authenticated immutable image pull contract.
-func (r *Runtime) pullMember(ctx context.Context, image string) error {
-	// Direct runtime callers must not bypass immutable input validation.
-	if !digestPattern.MatchString(image) {
-		return model.Err("UNPINNED_IMAGE", "Group images must be immutable")
-	}
-	d := dockerDeployment{runtime: r, ctx: ctx, spec: model.Project{Image: image}}
-	return d.pull()
 }

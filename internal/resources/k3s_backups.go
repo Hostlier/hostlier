@@ -4,11 +4,21 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"strings"
 	"time"
 
 	"hostlier/internal/model"
 )
+
+// redisConfig renders an authenticated Redis configuration with the requested AOF mode.
+func redisConfig(c model.ResourceCredentials, aof bool) string {
+	enabled := "no"
+	if aof {
+		enabled = "yes"
+	}
+	return fmt.Sprintf("bind 0.0.0.0\nprotected-mode yes\nport 6379\ndir /data\nappendonly %s\nappendfsync everysec\nuser default off\nuser %s on >%s ~* +@all\n", enabled, c.Username, c.Password)
+}
 
 // engineExec runs a script in the engine deployment using protected stdin.
 func (m *K3sManager) engineExec(ctx context.Context, item record, script string, input []byte) ([]byte, error) {

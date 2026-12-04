@@ -3,9 +3,31 @@ package resources
 import (
 	"context"
 	"encoding/json"
-	"hostlier/internal/model"
+	"math"
+	"strconv"
 	"time"
+
+	"hostlier/internal/config"
+	"hostlier/internal/model"
 )
+
+// resizeSpec restricts maintenance to finite CPU and positive memory allocations.
+func resizeSpec(prior, next model.ResourceSpec) error {
+	cpu, err := strconv.ParseFloat(next.CPU, 64)
+	if err != nil || math.IsNaN(cpu) || math.IsInf(cpu, 0) || cpu < 0.001 || cpu > 1024 || math.Abs(cpu*1000-math.Round(cpu*1000)) > 0.000001 {
+		return model.Err("RESOURCE_ALLOCATION", "CPU must be 0.001 to 1024 cores in increments of 0.001")
+	}
+	if _, err := config.ParseMemory(next.Memory); err != nil {
+		return err
+	}
+	prior.CPU = next.CPU
+	prior.Memory = next.Memory
+	prior.PackageDigest = next.PackageDigest
+	if prior != next {
+		return model.Err("RESOURCE_RESIZE", "Resize may change only CPU and memory")
+	}
+	return nil
+}
 
 // PlanResize previews Kubernetes Recreate maintenance without changing PVC or Secret objects.
 func (m *K3sManager) PlanResize(ctx context.Context, next model.ResourceSpec) (model.ResourcePlan, error) {

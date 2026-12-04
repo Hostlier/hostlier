@@ -2,16 +2,10 @@ package installer
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
-	"io"
-	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	edge "hostlier/internal/nginx"
 )
@@ -95,43 +89,6 @@ func standardNginxMasterCommand(commandLine []byte) bool {
 		}
 	}
 	return standardBinary && standardConfig
-}
-
-// inspectExistingDocker probes the same rootful local socket the controller will use, ignoring CLI contexts.
-func inspectExistingDocker(ctx context.Context) (string, string, error) {
-	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { // Inspect the controller socket directly instead of an ambient Docker context.
-		return (&net.Dialer{}).DialContext(ctx, "unix", "/var/run/docker.sock")
-	}}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
-	req, _ := http.NewRequestWithContext(ctx, "GET", "http://docker/info", nil)
-	response, err := client.Do(req)
-	if err != nil { // Inspect the controller socket directly instead of an ambient Docker context.
-		return "", "", fmt.Errorf("cannot connect to existing Docker at /var/run/docker.sock")
-	}
-	defer response.Body.Close()
-	var info struct {
-		ID, ServerVersion, OSType string
-		SecurityOptions           []string
-	}
-	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&info) != nil { // Inspect the controller socket directly instead of an ambient Docker context.
-		return "", "", fmt.Errorf("cannot inspect existing Docker daemon")
-	}
-	return info.ServerVersion, info.ID, validateExistingDocker(info.ServerVersion, info.ID, info.OSType, info.SecurityOptions)
-}
-
-// validateExistingDocker limits the initial compatibility contract to rootful Linux engines with safe loopback publication.
-func validateExistingDocker(version, id, osType string, security []string) error {
-	major, err := strconv.Atoi(strings.Split(version, ".")[0])
-	if err != nil || major < 28 || major > 29 || osType != "linux" || id == "" { // Reject daemon capabilities outside the initial coexistence contract.
-		return fmt.Errorf("Docker reuse requires a rootful Linux Docker Engine 28.x or 29.x")
-	}
-	for _, option := range security { // Reject daemon capabilities outside the initial coexistence contract.
-		if strings.Contains(option, "rootless") { // Reject daemon capabilities outside the initial coexistence contract.
-			return fmt.Errorf("rootless Docker is not supported for reuse")
-		}
-	}
-	return nil
 }
 
 // describeSharedInstallation exposes only changes belonging to Hostlier in the approval preview.

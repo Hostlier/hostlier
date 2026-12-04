@@ -5,7 +5,7 @@ description: Deploy, invoke, inspect and manage externally triggered scale-to-ze
 
 # `hostlier function`
 
-Use `kind: function` for fast, stateless, externally triggered HTTP functions backed by Hostlier's path-aware warm scale-to-zero gateway (`idleGateway`) on Docker or K3s.
+Use `kind: function` for fast, stateless, externally triggered HTTP functions backed by Hostlier's path-aware warm scale-to-zero gateway (`idleGateway`) on K3s.
 
 ## When to use `kind: function`
 

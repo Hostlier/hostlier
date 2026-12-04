@@ -12,7 +12,7 @@ func TestResizePlanPreservesIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := manager.(*Manager)
+	m := manager.(*K3sManager)
 	prior := model.ResourceSpec{Name: "db", Type: "postgres", Storage: "1Gi", Image: Images["postgres"]}
 	// Retain fixture metadata before testing allocation invariants.
 	if err := m.save(map[string]record{"db": {Resource: model.Resource{Name: "db", Type: "postgres", Status: "running"}, Spec: prior}}); err != nil {

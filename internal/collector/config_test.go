@@ -11,10 +11,7 @@ import (
 
 // TestRenderContracts checks deployment shape, signal paths, and credential separation.
 func TestRenderContracts(t *testing.T) {
-	// Exercise both supported native telemetry paths.
-	for _, runtime := range []string{"docker", "k3s"} {
-		checkBundle(t, runtime)
-	}
+	checkBundle(t, "k3s")
 }
 
 // checkBundle validates shared exporter guarantees before runtime-specific discovery checks.
@@ -95,13 +92,14 @@ func TestRenderRejectsUnsafeOptions(t *testing.T) {
 	// Each malformed input crosses a separate rendering boundary.
 	for _, o := range []Options{
 		{Runtime: "unknown", Endpoint: "https://hostlier.example.com"},
-		{Runtime: "docker", Endpoint: "http://hostlier.example.com"},
-		{Runtime: "docker", Endpoint: "https://user:password@hostlier.example.com"},
-		{Runtime: "docker", Endpoint: "https://hostlier.example.com?token=x"},
-		{Runtime: "docker", Endpoint: "https://hostlier.example.com/path"},
+		{Runtime: "docker", Endpoint: "https://hostlier.example.com"},
+		{Runtime: "k3s", Endpoint: "http://hostlier.example.com"},
+		{Runtime: "k3s", Endpoint: "https://user:password@hostlier.example.com"},
+		{Runtime: "k3s", Endpoint: "https://hostlier.example.com?token=x"},
+		{Runtime: "k3s", Endpoint: "https://hostlier.example.com/path"},
 		{Runtime: "k3s", Endpoint: "https://hostlier.example.com", Namespace: "../invalid"},
-		{Runtime: "docker", Endpoint: "https://hostlier.example.com", Image: "latest"},
-		{Runtime: "docker", Endpoint: "https://hostlier.example.com", CAFile: "/tmp/ca.pem"},
+		{Runtime: "k3s", Endpoint: "https://hostlier.example.com", Image: "latest"},
+		{Runtime: "k3s", Endpoint: "https://hostlier.example.com", CAFile: "/tmp/ca.pem"},
 	} {
 		// Invalid options must be rejected before producing configuration.
 		if _, err := Render(o); err == nil {

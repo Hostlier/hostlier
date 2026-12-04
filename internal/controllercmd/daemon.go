@@ -13,7 +13,6 @@ import (
 	"hostlier/internal/controller"
 	"hostlier/internal/emailauth"
 	"hostlier/internal/fleet"
-	"hostlier/internal/migration"
 	"hostlier/internal/model"
 	edge "hostlier/internal/nginx"
 	"hostlier/internal/recovery"
@@ -39,9 +38,6 @@ func (s *session) runController() error {
 	var e error
 
 	stateDir := defaultValue(s.flags["state-dir"], "/var/lib/hostlier")
-	if err := migration.CheckStartup(stateDir); err != nil {
-		return err
-	}
 	configPath := defaultValue(s.flags["config"], "/etc/hostlier/config.yaml")
 	cfg, e := config.ReadServer(configPath)
 	// Stop when server configuration cannot be loaded and validated.
@@ -132,7 +128,10 @@ func (s *session) controllerSettings(stateDir string) (controllerSettings, error
 	if data, e := os.ReadFile(filepath.Join(stateDir, "installation.json")); e == nil {
 		json.Unmarshal(data, &installed)
 	}
-	runtime := defaultValue(s.flags["runtime"], defaultValue(installed.Runtime, "docker"))
+	runtime, err := s.selectedRuntime(installed.Runtime)
+	if err != nil {
+		return controllerSettings{}, err
+	}
 	hostname := defaultValue(s.flags["hostname"], defaultValue(s.flags["controller-hostname"], defaultValue(installed.ControllerHostname, installed.Hostname)))
 	host := defaultValue(s.flags["host"], "127.0.0.1")
 	// Only a fleet agent with an explicit valid peer pin may bind outside loopback.
@@ -165,6 +164,18 @@ func controllerPort(value string) (int, error) {
 		return 0, model.Err("PORT", "Invalid controller port")
 	}
 	return port, nil
+}
+
+// selectedRuntime requires k3s and rejects removed Docker configurations explicitly.
+func (s *session) selectedRuntime(installed string) (string, error) {
+	runtime := defaultValue(s.flags["runtime"], defaultValue(installed, "k3s"))
+	if runtime == "docker" {
+		return "", model.Err("UNSUPPORTED_RUNTIME", "Docker runtime was removed; migrate existing Docker servers to k3s on v0.1.17 before upgrading")
+	}
+	if runtime != "k3s" {
+		return "", model.Err("UNSUPPORTED_RUNTIME", "Supported runtime is k3s")
+	}
+	return runtime, nil
 }
 
 // selectedProxy preserves the installation selection unless an explicit reviewed proxy was requested.

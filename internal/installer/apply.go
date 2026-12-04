@@ -172,18 +172,10 @@ func (a *installationRunner) installPackages() error {
 	p := a.plan
 	run := a.run
 
-	packages := []string{}
-	// Install Docker only for a Docker plan that has no supported package yet.
-	if installDockerPackage(p) {
-		packages = append(packages, "docker.io="+dockerPackageVersion(p))
-	}
+	packages := []string{"iptables"}
 	// Reuse an existing supported Caddy package.
 	if p.Proxy == "caddy" && !p.Snapshot.Caddy.Installed {
 		packages = append(packages, "caddy="+caddyPackageVersion(p))
-	}
-	// The cluster firewall guard requires the iptables tools.
-	if p.Runtime == "k3s" {
-		packages = append(packages, "iptables")
 	}
 	// Avoid package-manager mutations when all required packages already exist.
 	if len(packages) > 0 {
@@ -238,7 +230,7 @@ func (a *installationRunner) configuration() error {
 // firewall adds only approved web rules and scoped cluster pod paths.
 func (a *installationRunner) firewall() error {
 	// Existing firewall policy is never mutated by coexistence, even on a resumed installation.
-	if a.plan.Proxy == "nginx-existing" || externalDocker(a.plan.Options) {
+	if a.plan.Proxy == "nginx-existing" {
 		return nil
 	}
 	p := a.plan
@@ -303,18 +295,9 @@ func (a *installationRunner) services() error {
 	return run("systemctl", "is-active", "hostlier.service", "caddy.service", p.Runtime+".service")
 }
 
-// installDockerPackage requires both a selected managed runtime and an absent package.
-func installDockerPackage(p Plan) bool {
-	return p.Runtime == "docker" && !externalDocker(p.Options) && !p.Snapshot.Docker.Installed
-}
-
-// runtimeService starts only Hostlier-owned infrastructure and merely checks external Docker.
+// runtimeService enables and starts the Hostlier-managed k3s service.
 func (a *installationRunner) runtimeService() error {
-	// Reuse never changes the external daemon's boot policy or running state.
-	if externalDocker(a.plan.Options) {
-		return a.run("systemctl", "is-active", "docker.service")
-	}
-	return a.run("systemctl", "enable", "--now", a.plan.Runtime+".service")
+	return a.run("systemctl", "enable", "--now", "k3s.service")
 }
 
 // controllerReadiness waits for the private Unix-socket health endpoint.
@@ -419,11 +402,6 @@ func copyExecutable(source, destination string) error {
 		return err
 	}
 	return os.Rename(out.Name(), destination)
-}
-
-// prepareConfigurationDirectories establishes the approved file ownership boundaries.
-func prepareConfigurationDirectories() error {
-	return prepareConfigurationDirectoriesFor("caddy")
 }
 
 // prepareConfigurationDirectoriesFor touches the Caddy drop-in only when installing that proxy.

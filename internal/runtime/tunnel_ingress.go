@@ -190,5 +190,4 @@ func (k *K3s) RemoveTunnelIngress(ctx context.Context, publicURL string) error {
 	return k.base.RemoveTunnelIngress(ctx, publicURL)
 }
 
-var _ model.TunnelIngressRuntime = (*Runtime)(nil)
 var _ model.TunnelIngressRuntime = (*K3s)(nil)

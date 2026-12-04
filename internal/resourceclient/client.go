@@ -26,9 +26,14 @@ func New(options Options) (*Manager, error) {
 	if err := model.ValidateRecoveryLocation(options.StateDir); err != nil {
 		return nil, err
 	}
-	// Preserve the daemon defaults without opening any runtime.
 	if options.Type == "" {
-		options.Type = "docker"
+		options.Type = "k3s"
+	}
+	if options.Type == "docker" {
+		return nil, model.Err("UNSUPPORTED_RESOURCES", "Docker runtime was removed; use k3s (migrate existing Docker servers on v0.1.17 before upgrading)")
+	}
+	if options.Type != "k3s" {
+		return nil, model.Err("UNSUPPORTED_RESOURCES", "Unsupported resource backend; only k3s is supported")
 	}
 	// Preserve the historical ownership root.
 	if options.StateDir == "" {

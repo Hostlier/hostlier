@@ -24,9 +24,7 @@ func TestLocalNamesFitRuntimeDNSLabels(t *testing.T) {
 	if name != localName(req) || len(name) != 27 {
 		t.Fatal("unstable or oversized resource identity")
 	}
-	for _, runtime := range []string{"docker", "k3s"} { // Both runtimes expose the same owner-scoped resource identity to applications.
-		checkRuntimeHostname(t, runtime, name)
-	}
+	checkRuntimeHostname(t, "k3s", name)
 }
 
 // checkRuntimeHostname obtains the production manager connection without starting an engine.

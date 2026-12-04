@@ -1,4 +1,4 @@
-// Package runtime implements the owned Docker workloads and private Caddy edge.
+// Package runtime implements the owned Kubernetes workloads and private edge.
 package runtime
 
 import (
@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,14 +29,12 @@ type Options struct {
 	// K3sSecurity is loaded from the protected node policy on managed installations.
 	K3sSecurity *K3sSecurityPolicy
 	// DockerLogin is the read-only server-account login source selected during installation.
-	DockerLogin *dockerlogin.Source
-	// CollectorTrustDirectory optionally relocates the local Docker registry trust root for embedding and tests.
-	CollectorTrustDirectory                                                                       string
-	KubeBinary, Kubeconfig                                                                        string
-	KubeRun                                                                                       func(context.Context, []string, []byte) ([]byte, error)
+	DockerLogin            *dockerlogin.Source
+	KubeBinary, Kubeconfig string
+	KubeRun                 func(context.Context, []string, []byte) ([]byte, error)
 	// WorkflowCommand injects private pod streaming and containerd commands for execution tests.
-	WorkflowCommand                                                                          func(context.Context, []string, io.Reader, io.Writer) error
-	Type, StateDir, SocketPath, CaddyAdmin, ControllerUpstream, Hostname, ProbeHost, UpstreamHost string
+	WorkflowCommand                                                                   func(context.Context, []string, io.Reader, io.Writer) error
+	Type, StateDir, CaddyAdmin, ControllerUpstream, Hostname, ProbeHost, UpstreamHost string
 	Proxy, NginxDirectory                                                                         string
 	SkipPublicHTTPSProbe                                                                          bool
 	HealthTimeout                                                                                 time.Duration
@@ -46,7 +43,7 @@ type Options struct {
 	PrivateDomains map[string]model.PrivateDomain
 }
 
-// Runtime owns private edge access, application state and the selected standalone transport.
+// Runtime owns private edge access, durable runtime metadata and shared state for K3s.
 type Runtime struct {
 	idle             *idleGateway
 	idleAuthMu       sync.Mutex
@@ -56,12 +53,10 @@ type Runtime struct {
 	// privateApplied is the private-certificate fingerprint last loaded into Caddy, guarded by edgeMu.
 	privateApplied string
 	// testEdgePort overrides the local HTTPS edge port in tests only.
-	testEdgePort string
-	usageMu       sync.Mutex
-	usageSamples  map[string]dockerUsageSample
+	testEdgePort  string
 	stateFilename string
 	options       Options
-	docker, web   *http.Client
+	web           *http.Client
 	mu            sync.Mutex
 	collectorMu   sync.Mutex
 	owner         string
@@ -72,9 +67,6 @@ type appRecord struct {
 	IdleSleeping      bool               `json:"idleSleeping,omitempty"`
 	EndpointUpstreams map[string]string  `json:"endpointUpstreams,omitempty"`
 	Autoscaling       *autoscalingRecord `json:"autoscaling,omitempty"`
-	PreviousGroup     *retiredGroup      `json:"previousGroup,omitempty"`
-	Anchor            string             `json:"anchor,omitempty"`
-	Members           map[string]string  `json:"members,omitempty"`
 	// PreviousRuntimeID durably identifies source capacity awaiting graceful drain after cutover.
 	PreviousRuntimeID  string   `json:"previousRuntimeId,omitempty"`
 	DependencyNetworks []string `json:"dependencyNetworks,omitempty"`
@@ -94,70 +86,30 @@ type state struct {
 	Retained map[string]appRecord `json:"retained"`
 }
 
-// dockerContainer decodes only runtime fields needed for ownership, readiness and private ports.
-type dockerContainer struct {
-	ID     string `json:"Id"`
-	Config struct{ Labels map[string]string }
-	State  struct {
-		Running   bool
-		OOMKilled bool
-		ExitCode  int
-		Health    struct{ Status string }
-	}
-	NetworkSettings struct {
-		Ports map[string][]struct {
-			HostIP   string `json:"HostIp"`
-			HostPort string
-		}
-	}
-}
-
 var digestPattern = regexp.MustCompile(`@sha256:[a-f0-9]{64}$`)
 
 // shortHash derives stable bounded names without exposing full server paths or operation IDs.
 func shortHash(v string) string { h := sha256.Sum256([]byte(v)); return hex.EncodeToString(h[:])[:16] }
 
-// New constructs the selected runtime and validates private administration settings.
+// New constructs the Kubernetes runtime and validates private administration settings.
 func New(o Options) (model.Runtime, error) {
 	// Validate all constructor ownership and edge preconditions together.
 	if err := validateRuntimeOptions(o); err != nil {
 		return nil, err
 	}
-
-	// Use Docker unless the caller explicitly selected another supported backend.
 	if o.Type == "" {
-		o.Type = "docker"
+		o.Type = "k3s"
 	}
-	// Construct the Kubernetes adapter through its own backend initialization.
-	if o.Type == "k3s" {
-		return newK3s(o)
+	if o.Type == "docker" {
+		return nil, model.Err("UNSUPPORTED_RUNTIME", "Docker runtime was removed; use k3s (migrate existing Docker servers on v0.1.17 before upgrading)")
 	}
-	// Reject unsupported runtime names before creating transports.
-	if o.Type != "docker" {
-		return nil, model.Err("UNSUPPORTED_RUNTIME", "Supported runtimes are Docker and k3s")
+	if o.Type != "k3s" {
+		return nil, model.Err("UNSUPPORTED_RUNTIME", "Supported runtime is k3s")
 	}
-	return newDocker(o)
+	return newK3s(o)
 }
 
-// newDocker configures the Docker backend's Unix socket transport.
-func newDocker(o Options) (*Runtime, error) {
-	// The Docker socket default belongs to this backend alone.
-	if o.SocketPath == "" {
-		o.SocketPath = "/var/run/docker.sock"
-	}
-	r, err := newRuntimeBase(o)
-	// Invalid edge settings must fail before publishing the Docker adapter.
-	if err != nil {
-		return nil, err
-	}
-	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", o.SocketPath)
-	}}
-	r.docker = &http.Client{Transport: transport, Timeout: 3 * time.Minute}
-	return r, nil
-}
-
-// newRuntimeBase initializes edge access and state ownership for Docker and K3s.
+// newRuntimeBase initializes edge access and state ownership for K3s.
 func newRuntimeBase(o Options) (*Runtime, error) {
 	o = runtimeDefaults(o)
 	o.CaddyAdmin = strings.TrimRight(o.CaddyAdmin, "/")
@@ -168,9 +120,6 @@ func newRuntimeBase(o Options) (*Runtime, error) {
 	}
 	return &Runtime{options: o, owner: shortHash(o.StateDir), web: &http.Client{Timeout: 15 * time.Second}}, nil
 }
-
-// Name reports the stable Docker backend identifier.
-func (r *Runtime) Name() string { return "docker" }
 
 // labels binds created objects to this server and application ownership scope.
 func (r *Runtime) labels(app string) map[string]string {
@@ -223,32 +172,6 @@ func request(ctx context.Context, client *http.Client, method, target string, bo
 		return nil, model.Err(fmt.Sprintf("HTTP_%d", res.StatusCode), fmt.Sprintf("Runtime request failed (%d)", res.StatusCode))
 	}
 	return data, nil
-}
-
-// api wraps Docker JSON or raw responses using the runtime's private transport.
-func (r *Runtime) api(ctx context.Context, method, path string, body any, out any, headers map[string]string) error {
-	// Refuse Docker API calls when no Docker transport is configured (e.g. K3s).
-	if r.docker == nil {
-		return model.Err("RUNTIME_CONNECTION", "Cannot connect to runtime endpoint")
-	}
-	data, e := request(ctx, r.docker, method, "http://docker"+path, body, headers)
-	// Do not decode failed transport or HTTP responses.
-	if e != nil {
-		return e
-	}
-	// Skip decoding for operations that expect no result body.
-	if out != nil {
-		// Raw byte outputs retain streamed Docker progress and log frames.
-		if raw, ok := out.(*[]byte); ok {
-			*raw = data
-		} else if len(data) > 0 { // Decode structured output only when a response body exists.
-			// Normalize malformed Docker JSON instead of returning parser detail.
-			if json.Unmarshal(data, out) != nil {
-				return model.Err("RUNTIME_RESPONSE", "Invalid Docker response")
-			}
-		}
-	}
-	return nil
 }
 
 // hasCode matches stable runtime error codes without string inspection.
@@ -325,207 +248,44 @@ func (r *Runtime) save(s state) error {
 	return atomicWrite(filepath.Join(r.options.StateDir, r.stateFile()), data)
 }
 
-// container inspects a workload and verifies ownership before any later mutation.
-func (r *Runtime) container(ctx context.Context, id, app string) (dockerContainer, error) {
-	var result dockerContainer
-	e := r.api(ctx, "GET", "/containers/"+url.PathEscape(id)+"/json", nil, &result, nil)
-	// Reject a successful lookup whose server or application ownership differs.
-	if e == nil && !r.owned(result.Config.Labels, app) {
-		e = model.Err("OWNERSHIP", "Refusing to modify an unowned container")
-	}
-	return result, e
-}
-
-// ensureNetwork creates or verifies a private server-owned application network.
-func (r *Runtime) ensureNetwork(ctx context.Context, app string) (string, error) {
-	name := "hostlier-" + r.owner + "-" + app
-	var network struct{ Labels map[string]string }
-	e := r.api(ctx, "GET", "/networks/"+name, nil, &network, nil)
-	// Never reuse a network owned by another server or application.
-	if e == nil && !r.owned(network.Labels, app) {
-		return "", model.Err("OWNERSHIP", "Network belongs to another owner")
-	}
-	// Create a network only when Docker reports it absent.
-	if hasCode(e, "HTTP_404") {
-		e = r.api(ctx, "POST", "/networks/create", map[string]any{"Name": name, "Driver": "bridge", "Labels": r.labels(app)}, nil, nil)
-	}
-	return name, e
-}
-
-// ensureVolume creates or verifies an application-scoped persistent volume.
-func (r *Runtime) ensureVolume(ctx context.Context, app, key string) (string, error) {
-	name := "hostlier-" + r.owner + "-" + app + "-" + key
-	var volume struct{ Labels map[string]string }
-	e := r.api(ctx, "GET", "/volumes/"+name, nil, &volume, nil)
-	// Never reuse a same-named volume without matching ownership labels.
-	if e == nil && !r.owned(volume.Labels, app) {
-		return "", model.Err("OWNERSHIP", "Volume belongs to another owner")
-	}
-	// Create a volume only when Docker reports it absent.
-	if hasCode(e, "HTTP_404") {
-		e = r.api(ctx, "POST", "/volumes/create", map[string]any{"Name": name, "Labels": r.labels(app)}, nil, nil)
-	}
-	return name, e
-}
-
 // ParseMemory retains the runtime API while sharing checked byte conversion with planning.
 func ParseMemory(v string) (int64, error) { return config.ParseMemory(v) }
 
 // pause waits without losing context cancellation.
 func pause(ctx context.Context, d time.Duration) error {
-	// Choose between the requested delay and cancellation.
 	select {
-	// Abort retries promptly when the caller cancels.
 	case <-ctx.Done():
 		return ctx.Err()
-	// Resume only after the requested backoff interval.
 	case <-time.After(d):
 		return nil
 	}
 }
 
-// healthy verifies the candidate keeps running and responds to its HTTP probe.
-func (r *Runtime) healthy(ctx context.Context, id, port, path string, timeout time.Duration) error {
-	// Use the default readiness window when no positive timeout was provided.
-	if timeout <= 0 {
-		timeout = r.options.HealthTimeout
-	}
-	deadline := time.Now().Add(timeout)
-	// Bound all candidate inspection and HTTP probes by the readiness deadline.
-	for time.Now().Before(deadline) {
-		c, e := r.container(ctx, id, "")
-		// Propagate candidate inspection failures before assuming it is healthy.
-		if e != nil {
-			return e
-		}
-		// A container that exits during readiness cannot receive traffic.
-		if !c.State.Running {
-			return containerExitError(c)
-		}
-		probeCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-		req, _ := http.NewRequestWithContext(probeCtx, "GET", "http://"+net.JoinHostPort(r.options.ProbeHost, port)+path, nil)
-		res, e := r.web.Do(req)
-		ok := e == nil && res.StatusCode >= 200 && res.StatusCode < 300
-		// Inspect HTTP status only for a completed private backend request.
-		if e == nil {
-			res.Body.Close()
-		}
-		cancel()
-		// A response below the server-error range establishes HTTP readiness.
-		if ok {
-			return nil
-		}
-		// Respect cancellation during the readiness retry delay.
-		if e = pause(ctx, 300*time.Millisecond); e != nil {
-			return e
-		}
-	}
-	return model.Err("HEALTH_TIMEOUT", "Application did not become HTTP ready")
-}
-
-// Deploy deploys one approved immutable workload with failure rollback.
-func (r *Runtime) Deploy(ctx context.Context, spec model.Project, dc model.DeployContext) (result model.Deployment, err error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	// Reject unsupported replica layouts before any Docker mutation.
-	if err = validateReplicas(spec, "docker"); err != nil {
-		return result, err
-	}
-	// Scale-to-zero retains the workload record and all data.
-	if model.DesiredReplicas(spec) == 0 {
-		return r.deployZero(ctx, spec, dc)
-	}
-	d := &dockerDeployment{runtime: r, ctx: ctx, spec: spec, dc: dc}
-	// Validate immutable inputs and ownership before installing rollback handlers or mutating runtime state.
-	if err = d.prepare(); err != nil {
-		return result, err
-	}
-	// Any later failure restores the previous writer and edge using a bounded cleanup context.
-	defer func() {
-		// Successful deployments retain their activated workload and durable state.
-		if err != nil {
-			d.rollback()
-		}
-	}()
-	// Execute preparation, candidate creation, readiness and activation in transactional order.
-	for _, stage := range []func() error{d.pull, d.prepareVolumes, d.prepareGroup, d.candidateContainer, d.startGroupMembers, d.start, d.readiness, d.activate, d.cleanup, d.completeTransition} {
-		// Stop at the first failing stage so the deferred rollback sees its error.
-		if err = stage(); err != nil {
-			return d.result, err
-		}
-	}
-	d.event("ready", "Application ready")
-	return d.result, nil
-}
-
-// Doctor reports reachability of the local Docker and private Caddy services.
-func (r *Runtime) Doctor(ctx context.Context) (any, error) {
-	checks := []map[string]any{}
-	e := r.api(ctx, "GET", "/_ping", nil, nil, nil)
-	checks = append(checks, map[string]any{"name": "docker", "ok": e == nil})
-	e = r.edgeHealth(ctx)
-	checks = append(checks, map[string]any{"name": defaultProxyName(r.options.Proxy), "ok": e == nil})
-	return map[string]any{"runtime": "docker", "checks": checks}, nil
-}
-
-// Docker may allocate a different ephemeral host port after a stop/start.
-func (r *Runtime) backendPort(ctx context.Context, id string, appPort int) (string, error) {
-	deadline := time.Now().Add(r.options.HealthTimeout)
-	// Wait briefly for Docker to publish the persisted private backend port.
-	for time.Now().Before(deadline) {
-		container, e := r.container(ctx, id, "")
-		// Ownership or inspection failures stop backend discovery.
-		if e != nil {
-			return "", e
-		}
-		ports := container.NetworkSettings.Ports[strconv.Itoa(appPort)+"/tcp"]
-		// Accept only an allocated loopback binding on a running container.
-		if container.State.Running && len(ports) > 0 && ports[0].HostIP == "127.0.0.1" && ports[0].HostPort != "" {
-			return ports[0].HostPort, nil
-		}
-		// Honor cancellation while Docker finishes exposing its private binding.
-		if e = pause(ctx, 100*time.Millisecond); e != nil {
-			return "", e
-		}
-	}
-	return "", model.Err("PRIVATE_PORT", "Docker did not allocate a private backend port")
-}
-
-// stateFile selects backend-specific metadata or the default Docker state path.
+// stateFile selects the durable Kubernetes runtime metadata file.
 func (r *Runtime) stateFile() string {
-	// An adapter may explicitly select a separate owned state filename.
 	if r.stateFilename != "" {
 		return r.stateFilename
 	}
-	return "runtime-docker.json"
+	return "runtime-k3s.json"
 }
-
-// SupportsDependencies reports Docker's support for controller-resolved private resource networks.
-func (r *Runtime) SupportsDependencies() bool { return true }
 
 // runtimeDefaults supplies shared state, private endpoints and readiness bounds.
 func runtimeDefaults(o Options) Options {
-	// Keep persistent runtime metadata under the standard protected controller directory.
 	if o.StateDir == "" {
 		o.StateDir = "/var/lib/hostlier"
 	}
-	// Default Caddy administration to private loopback HTTP.
 	if o.CaddyAdmin == "" {
 		o.CaddyAdmin = "http://127.0.0.1:2019"
 	}
-	// Keep the controller backend separate from public edge listeners.
 	if o.ControllerUpstream == "" {
 		o.ControllerUpstream = "127.0.0.1:7463"
 	}
-	// Probe application health through loopback by default.
 	if o.ProbeHost == "" {
 		o.ProbeHost = "127.0.0.1"
 	}
-	// Publish loopback upstream addresses into the private edge by default.
 	if o.UpstreamHost == "" {
 		o.UpstreamHost = "127.0.0.1"
 	}
-	// Bound application readiness to one minute unless explicitly configured.
 	if o.HealthTimeout == 0 {
 		o.HealthTimeout = 60 * time.Second
 	}

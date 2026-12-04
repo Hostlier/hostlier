@@ -9,9 +9,9 @@ import (
 	"testing"
 )
 
-// TestPlanDoesNotReachDocker verifies engine planning requires no runtime connection.
-func TestPlanDoesNotReachDocker(t *testing.T) {
-	r := resourceprotocol.Request{Version: 1, Operation: "plan", Backend: resourceprotocol.Backend{Type: "docker", StateDir: t.TempDir(), SocketPath: "/nonexistent/docker.sock"}, Spec: model.ResourceSpec{Name: "db", Type: "postgres", Storage: "1Gi", PackageDigest: "broker-metadata"}}
+// TestPlanDoesNotReachCluster verifies engine planning requires no runtime connection.
+func TestPlanDoesNotReachCluster(t *testing.T) {
+	r := resourceprotocol.Request{Version: 1, Operation: "plan", Backend: resourceprotocol.Backend{Type: "k3s", StateDir: t.TempDir(), Kubeconfig: "/nonexistent/k3s.yaml"}, Spec: model.ResourceSpec{Name: "db", Type: "postgres", Storage: "1Gi", PackageDigest: "broker-metadata"}}
 	v := roundtrip(t, "postgres", r)
 	// Planning normalizes the engine image without attempting Docker provisioning.
 	if v.Error != nil || v.Plan.Spec.Image == "" || v.Plan.Spec.PackageDigest != "" {

@@ -139,6 +139,7 @@ class Fleet:
         host = role + ".fleet.test"
         for bundle in bundles:
             self.shell(role, "tar", "-xzf", bundle.name)
+        self.shell(role, "sudo", "install", "-m755", "/tmp/hostlier", "/usr/local/bin/hostlier")
         options = ["--runtime", runtime] if runtime else []
         self.shell(role, "sudo", "./hostlier-controller", "init", "--yes", "--domain", host, "--controller-hostname", host,
                    *options, timeout=900)

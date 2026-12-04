@@ -36,26 +36,6 @@ func validateProxySelection(proxy string) error {
 	}
 }
 
-// defaultProxyName supplies the visible edge identity for diagnostics.
-func defaultProxyName(proxy string) string {
-	// Older installation records did not carry a proxy field.
-	if proxy == "" {
-		return "caddy"
-	}
-	return proxy
-}
-
-// edgeHealth checks the selected edge without mutating routes or issuing certificates.
-func (r *Runtime) edgeHealth(ctx context.Context) error {
-	// Coexistence inspection is read-only and checks the external include and route boundary.
-	if r.options.Proxy == "nginx-existing" {
-		_, err := edge.InspectShared(ctx, edge.SharedOptions{}, []string{r.options.Hostname})
-		return err
-	}
-	_, err := request(ctx, r.web, "GET", r.options.CaddyAdmin+"/config/", nil, nil)
-	return err
-}
-
 // validateRuntimeOptions centralizes recovery fencing and selected proxy validation.
 func validateRuntimeOptions(o Options) error {
 	// Restored metadata must use its original operational ownership path.

@@ -10,7 +10,7 @@ import (
 	"hostlier/internal/model"
 )
 
-const telemetryHelp = `Telemetry: telemetry render --runtime docker|k3s --url https://CONTROLLER --output NEW_DIRECTORY [--image IMAGE]
+const telemetryHelp = `Telemetry: telemetry render [--runtime k3s] --url https://CONTROLLER --output NEW_DIRECTORY [--image IMAGE]
            telemetry token --name COLLECTOR --socket /run/hostlier/controller.sock
            telemetry collectors --socket /run/hostlier/controller.sock
            telemetry revoke ID --socket /run/hostlier/controller.sock

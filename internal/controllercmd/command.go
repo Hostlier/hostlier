@@ -31,13 +31,9 @@ Usage: hostlier-controller run [options]
        hostlier-controller run --mode memory --memory-root EXISTING_DIRECTORY [--config FILE] (macOS or Linux)
        hostlier-controller connect HTTPS_MASTER [--name NAME] [--socket PATH]
        hostlier-controller approve CODE [--socket PATH]
-       hostlier-controller init --domain DOMAIN [--master-fingerprint SHA256 --master-url https://MASTER:7464] [--dry-run] [--yes] [--runtime auto|k3s|docker] [--proxy MODE] (docker for existing installations)
+       hostlier-controller init --domain DOMAIN [--master-fingerprint SHA256 --master-url https://MASTER:7464] [--dry-run] [--yes] [--runtime auto|k3s] [--proxy MODE]
        hostlier-controller init --domain DOMAIN [--dry-run] [--yes] [--tls-cert FILE --tls-key FILE] (macOS)
        hostlier-controller update [--dry-run] [--yes] [--state-dir DIR] [--config FILE]
-       hostlier-controller migrate plan|apply --to k3s --backup-dir NEW_DIRECTORY [--yes]
-       hostlier-controller migrate status|rollback [--state-dir DIR] [--yes]
-       hostlier-controller migrate prepare plan|apply --backup-dir NEW_DIRECTORY --disable-swap --quarantine-k3s [--fingerprint SHA256] [--yes]
-       hostlier-controller migrate prepare status|rollback --backup-dir DIRECTORY [--yes]
        hostlier-controller bootstrap --url HTTPS_ORIGIN --request ID [--socket PATH --name OWNER]
        hostlier-controller agent run --controller-fingerprint SHA256 [options]
        hostlier-controller backup --output FILE [--state-dir DIR --config FILE --socket PATH --sqlite-only]
@@ -101,8 +97,6 @@ func runLocalSetup(ctx context.Context, args []string, in io.Reader, out, errOut
 	// Only the root-owned detached unit invokes this fixed-purpose execution entry point.
 	case "maintenance-run":
 		return true, runControllerUpdate(ctx, args[1:], errOut)
-	case "migrate":
-		return true, runMigration(ctx, args[1:], in, out, errOut, migrationDependencies{})
 	default:
 		return false, nil
 	}

@@ -53,20 +53,11 @@ type idleWake struct {
 // StartIdleGateway restores retained sleep intent before the controller accepts
 // traffic. The listener is opened only when an application delegates idle scaling.
 func StartIdleGateway(ctx context.Context, adapter model.Runtime) (func(), error) {
-	var r *Runtime
-	var scale func(context.Context, appRecord, bool) (string, error)
-	// Both engines serialize idle changes with their ordinary runtime mutation lock.
-	switch a := adapter.(type) {
-	// Docker stops and restarts the retained container.
-	case *Runtime:
-		r, scale = a, a.idleCapacity
-	// Kubernetes scales the retained Deployment and preserves its Service.
-	case *K3s:
-		r, scale = a.base, a.idleCapacity
-	// Unknown adapters cannot safely own a cold start.
-	default:
+	a, ok := adapter.(*K3s)
+	if !ok {
 		return nil, errors.New("runtime does not support idle scaling")
 	}
+	r, scale := a.base, a.idleCapacity
 	ctx, cancel := context.WithCancel(ctx)
 	g := &idleGateway{runtime: r, scale: scale, ctx: ctx, routes: map[string][]*idleRoute{}}
 	r.mu.Lock()

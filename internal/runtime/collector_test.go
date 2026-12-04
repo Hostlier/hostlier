@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -148,41 +147,5 @@ func TestManagedCollectorK3sReadiness(t *testing.T) {
 	// Successful apply is not enough while one desired node remains unready.
 	if err == nil {
 		t.Fatal("unready DaemonSet reported ready")
-	}
-}
-
-// TestManagedCollectorDockerReuseAndCollision verifies unchanged processes are reused and foreign ones rejected.
-func TestManagedCollectorDockerReuseAndCollision(t *testing.T) {
-	spec := managedCollectorSpec(t, "docker")
-	p, err := prepareCollector(spec)
-	// Fingerprint construction must succeed before the matching daemon fixture is built.
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := &Runtime{owner: "fixture", options: Options{StateDir: t.TempDir()}}
-	writes := 0
-	labels := map[string]string{"io.hostlier.owner": r.owner, "io.hostlier.collector": "true", collectorHashLabel: p.revision}
-	r.docker = &http.Client{Transport: sidecarTransport(func(request *http.Request) (*http.Response, error) { // All mutations are counted independently from daemon inspection.
-		if request.Method != "GET" {
-			writes++
-		}
-		return sidecarResponse(map[string]any{"Id": "collector-id", "Config": map[string]any{"Image": spec.Image, "Labels": labels}, "State": map[string]bool{"Running": true}})
-	})}
-	// An already matching running process must need neither pull nor restart.
-	if err = r.EnsureCollector(context.Background(), spec); err != nil {
-		t.Fatal(err)
-	}
-	// Matching running collectors require no Docker mutations.
-	if writes != 0 {
-		t.Fatal("unchanged collector was mutated")
-	}
-	labels["io.hostlier.owner"] = "foreign"
-	// Foreign ownership at the deterministic name must fail closed.
-	if err = r.EnsureCollector(context.Background(), spec); err == nil {
-		t.Fatal("adopted foreign collector")
-	}
-	// A rejected foreign singleton must remain entirely untouched.
-	if writes != 0 {
-		t.Fatal("foreign collector was mutated")
 	}
 }

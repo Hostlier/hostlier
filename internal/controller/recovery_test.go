@@ -80,7 +80,7 @@ type recoveryRuntime struct {
 }
 
 // Name implements the isolated recovery test fixture contract.
-func (m *recoveryRuntime) Name() string { return "docker" }
+func (m *recoveryRuntime) Name() string { return "k3s" }
 
 // Plan implements the isolated recovery test fixture contract.
 func (m *recoveryRuntime) Plan(_ context.Context, s model.ResourceSpec) (model.ResourcePlan, error) {

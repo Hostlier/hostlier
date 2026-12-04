@@ -200,7 +200,7 @@ func upgradeK3s(installed, running string, install func(k3sRelease) error, resta
 func writeK3sAssets(p Plan) error {
 	// Every asset must be durable before any service is started.
 	for path, body := range k3sAssets() {
-		data, err := expectedMigrationAsset(p.StateDir, path, body)
+		data, err := expectedK3sAsset(p.StateDir, path, body)
 		// Invalid node policy cannot produce an unenforced service definition.
 		if err != nil {
 			return err
@@ -216,6 +216,37 @@ func writeK3sAssets(p Plan) error {
 		}
 	}
 	return nil
+}
+
+// expectedK3sAsset retains reviewed kubelet limits when publishing or checking the cluster unit.
+func expectedK3sAsset(stateDir, path, body string) (string, error) {
+	if path == "/etc/systemd/system/k3s.service" {
+		return k3sSecurityFlags(stateDir, body)
+	}
+	return body, nil
+}
+
+// pathExists reports whether a host path exists (including broken symlinks).
+func pathExists(path string) bool { _, err := os.Lstat(path); return !os.IsNotExist(err) }
+
+// k3sSecurityFlags preserves node confinement flags across init and update runs.
+func k3sSecurityFlags(stateDir, unit string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(stateDir, "k3s-security.json"))
+	if os.IsNotExist(err) {
+		return unit, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var policy struct {
+		Version      int
+		PodPidsLimit int64
+	}
+	if json.Unmarshal(raw, &policy) != nil || policy.Version != 1 || policy.PodPidsLimit < 16 || policy.PodPidsLimit > 4096 {
+		return "", model.Err("K3S_SECURITY", "Invalid managed Kubernetes node policy")
+	}
+	flags := fmt.Sprintf(" --kubelet-arg=pod-max-pids=%d --kubelet-arg=fail-swap-on=true --kubelet-arg=root-dir=/var/lib/kubelet", policy.PodPidsLimit)
+	return strings.Replace(unit, "--secrets-encryption", "--secrets-encryption"+flags, 1), nil
 }
 
 // downloadK3s fetches only the pinned binary and verifies its checksum before activation.

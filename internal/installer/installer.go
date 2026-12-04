@@ -15,18 +15,8 @@ import (
 	"hostlier/internal/fleet"
 )
 
-const DockerVersion = "29.1.3-0ubuntu3~24.04.2"
 const CaddyVersion = "2.6.2-6ubuntu0.24.04.3"
-const DockerVersion2604 = "29.1.3-0ubuntu4.1"
 const CaddyVersion2604 = "2.6.2-14"
-
-// dockerPackageVersion selects the reviewed Ubuntu archive pin for this host.
-func dockerPackageVersion(p Plan) string {
-	if p.Snapshot.UbuntuVersion == "26.04" {
-		return DockerVersion2604
-	}
-	return DockerVersion
-}
 
 // caddyPackageVersion selects the reviewed Ubuntu archive pin for this host.
 func caddyPackageVersion(p Plan) string {
@@ -86,7 +76,7 @@ func Inspect(ctx context.Context, o Options) (Plan, error) {
 		return Plan{}, e
 	}
 	p := Plan{Options: o, Changes: []string{}, Warnings: []string{"DNS and upstream firewall/NAT must permit public TCP 80 and 443; local setup cannot prove external reachability."}, Errors: []string{}, Snapshot: Snapshot{Rules: []int{}, Ports: []bool{}}}
-	p.Snapshot.DetectedDocker, p.Snapshot.DetectedNginx = detected.Docker, detected.Nginx
+	p.Snapshot.DetectedNginx = detected.Nginx
 	inspectPlatform(&p)
 	// Run Linux-specific probes only on the supported OS family.
 	if runtime.GOOS == "linux" {
@@ -165,7 +155,7 @@ func Apply(ctx context.Context, p Plan, o ApplyOptions) error {
 		return e
 	}
 	report("completed")
-	a := &installationRunner{ctx: ctx, plan: p, options: o, assets: assets, progress: Installation{MasterURL: p.MasterURL, MasterFingerprint: p.MasterFingerprint, DockerLogin: p.DockerLogin, DockerMode: p.DockerMode, Proxy: p.Proxy, Runtime: p.Runtime, Hostname: p.ControllerHostname, ControllerHostname: p.ControllerHostname, Completed: []string{}, FirewallRules: []int{}}}
+	a := &installationRunner{ctx: ctx, plan: p, options: o, assets: assets, progress: Installation{MasterURL: p.MasterURL, MasterFingerprint: p.MasterFingerprint, DockerLogin: p.DockerLogin, Proxy: p.Proxy, Runtime: p.Runtime, Hostname: p.ControllerHostname, ControllerHostname: p.ControllerHostname, Completed: []string{}, FirewallRules: []int{}}}
 	// Persist ownership and retry metadata before package services can start.
 	a.report("preparation", "started")
 	if err := a.prepare(); err != nil {

@@ -7,7 +7,6 @@ import (
 	"hostlier/internal/model"
 )
 
-var telemetryDockerID = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var telemetryKubeName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$`)
 
 // telemetryDenied gives no caller-controlled identity authority over a workload's attribution.
@@ -15,63 +14,11 @@ func telemetryDenied() error {
 	return model.Err("TELEMETRY_IDENTITY", "Telemetry does not identify a current owned workload")
 }
 
-// ResolveTelemetry verifies a full daemon identity against active retained application metadata.
-func (r *Runtime) ResolveTelemetry(ctx context.Context, attributes map[string]string) (model.TelemetryIdentity, error) {
-	id := attributes["container.id"]
-	// Names, prefixes, arbitrary hostlier labels, and host-only records are not container identities.
-	if !telemetryDockerID.MatchString(id) {
-		return model.TelemetryIdentity{}, telemetryDenied()
-	}
-	s, err := r.telemetryState()
-	// Runtime state must remain readable throughout the ownership decision.
-	if err != nil {
-		return model.TelemetryIdentity{}, err
-	}
-	identity, ok := dockerTelemetryIdentity(s, id)
-	// Namespace holders, previous revisions, and deleted containers are not application members.
-	if !ok {
-		return model.TelemetryIdentity{}, telemetryDenied()
-	}
-	container, err := r.container(ctx, id, identity.Application)
-	// Inspect must independently confirm both the full identity and the application owner.
-	if err != nil || container.ID != id {
-		return model.TelemetryIdentity{}, telemetryDenied()
-	}
-	current, err := r.telemetryState()
-	checked, ok := dockerTelemetryIdentity(current, id)
-	// A deployment completed during daemon inspection cannot attribute a retired instance.
-	if err != nil || !ok || checked != identity {
-		return model.TelemetryIdentity{}, telemetryDenied()
-	}
-	return identity, nil
-}
-
 // telemetryState snapshots durable ownership without holding the mutation lock during network I/O.
 func (r *Runtime) telemetryState() (state, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.read()
-}
-
-// dockerTelemetryIdentity selects only a primary or known sidecar recorded in the active group.
-func dockerTelemetryIdentity(s state, id string) (model.TelemetryIdentity, bool) {
-	// Durable state defines which runtime identities currently belong to a deployment.
-	for name, app := range s.Apps {
-		identity := model.TelemetryIdentity{Application: name, Revision: app.RuntimeID, Component: "app", Instance: id}
-		// The primary has a fixed component name across both runtime adapters.
-		if app.RuntimeID == id {
-			return identity, true
-		}
-		// Arbitrary sidecars require both a runtime record and an approved component declaration.
-		for member, container := range app.Members {
-			_, declared := app.Spec.Sidecars[member]
-			if declared && container == id { // An orphaned runtime map entry cannot grant ownership.
-				identity.Component = member
-				return identity, true
-			}
-		}
-	}
-	return model.TelemetryIdentity{}, false
 }
 
 // ResolveTelemetry verifies actual Pod identity and namespace ownership before attributing a record.

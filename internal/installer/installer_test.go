@@ -96,20 +96,14 @@ func TestUnsupportedHostPreview(t *testing.T) {
 func TestUbuntu2604PlatformBoundary(t *testing.T) {
 	resolute := "ID=ubuntu\nVERSION_ID=\"26.04\"\n"
 	noble := "ID=ubuntu\nVERSION_ID=\"24.04\"\n"
-	docker := Options{Runtime: "docker"}
-	if problem := platformProblem(resolute, "linux", "amd64", docker); problem != "" {
-		t.Fatal(problem)
-	}
-	if problem := platformProblem(resolute, "linux", "arm64", docker); problem != "" {
-		t.Fatal(problem)
-	}
-	if problem := platformProblem(resolute, "linux", "amd64", Options{Runtime: "k3s"}); problem != "" {
+	k3s := Options{Runtime: "k3s"}
+	if problem := platformProblem(resolute, "linux", "amd64", k3s); problem != "" {
 		t.Fatal("26.04 rejected k3s", problem)
 	}
-	if problem := platformProblem(resolute, "linux", "arm64", Options{Runtime: "k3s"}); problem != "" {
+	if problem := platformProblem(resolute, "linux", "arm64", k3s); problem != "" {
 		t.Fatal("26.04 arm64 rejected k3s", problem)
 	}
-	if problem := platformProblem(noble, "linux", "amd64", Options{Runtime: "k3s"}); problem != "" {
+	if problem := platformProblem(noble, "linux", "amd64", k3s); problem != "" {
 		t.Fatal(problem)
 	}
 	for _, tc := range []struct{ release, goos, goarch string }{
@@ -118,7 +112,7 @@ func TestUbuntu2604PlatformBoundary(t *testing.T) {
 		{resolute, "darwin", "amd64"},
 		{"ID=debian\nVERSION_ID=\"26.04\"\n", "linux", "amd64"},
 	} {
-		if problem := platformProblem(tc.release, tc.goos, tc.goarch, docker); problem == "" {
+		if problem := platformProblem(tc.release, tc.goos, tc.goarch, k3s); problem == "" {
 			t.Fatalf("unsupported platform accepted: %+v", tc)
 		}
 	}
@@ -126,8 +120,8 @@ func TestUbuntu2604PlatformBoundary(t *testing.T) {
 
 // TestUbuntu2604PackageSelection binds preview and install commands to Resolute pins.
 func TestUbuntu2604PackageSelection(t *testing.T) {
-	p := Plan{Options: Options{Runtime: "docker", DockerMode: "managed", Proxy: "caddy"}, Snapshot: Snapshot{UbuntuVersion: "26.04"}}
-	if dockerPackageVersion(p) != DockerVersion2604 || caddyPackageVersion(p) != CaddyVersion2604 {
+	p := Plan{Options: Options{Runtime: "k3s", Proxy: "caddy"}, Snapshot: Snapshot{UbuntuVersion: "26.04"}}
+	if caddyPackageVersion(p) != CaddyVersion2604 {
 		t.Fatal("26.04 selected a 24.04 package pin")
 	}
 	var commands []string
@@ -139,13 +133,11 @@ func TestUbuntu2604PackageSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(commands, "\n")
-	for _, want := range []string{"docker.io=" + DockerVersion2604, "caddy=" + CaddyVersion2604} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("missing %s from %s", want, joined)
-		}
+	if !strings.Contains(joined, "caddy="+CaddyVersion2604) {
+		t.Fatalf("missing caddy=%s from %s", CaddyVersion2604, joined)
 	}
-	if strings.Contains(joined, DockerVersion) || strings.Contains(joined, CaddyVersion) {
-		t.Fatal("24.04 package pin used on 26.04", joined)
+	if strings.Contains(joined, CaddyVersion) || strings.Contains(joined, "docker.io") {
+		t.Fatal("unexpected package pin used on 26.04", joined)
 	}
 }
 

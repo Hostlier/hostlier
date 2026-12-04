@@ -16,7 +16,7 @@ import (
 
 // hostDetection records presence separately from compatibility; incompatible infrastructure is never replaced.
 type hostDetection struct {
-	Docker, Nginx bool
+	Nginx bool
 }
 
 // detectInstallation resolves automatic choices before rendering any installation assets.
@@ -47,7 +47,6 @@ func detectInstallation(ctx context.Context, requested Options) (Options, hostDe
 	detected := hostDetection{}
 	// Local client machines do not supply evidence about the intended Linux installation target.
 	if runtime.GOOS == "linux" {
-		detected.Docker = detectComponent(ctx, "docker", []string{"docker", "dockerd"}, []string{"docker.io", "docker-ce"}, []string{"/var/run/docker.sock", "/etc/docker/daemon.json", "/var/lib/docker"})
 		detected.Nginx = detectComponent(ctx, "nginx", []string{"nginx"}, []string{"nginx", "nginx-core", "nginx-full"}, []string{"/etc/nginx/nginx.conf"})
 	}
 	resolved := resolveDetectedOptions(requested, installed, detected)
@@ -65,23 +64,28 @@ func detectInstallation(ctx context.Context, requested Options) (Options, hostDe
 	return resolved, detected, err
 }
 
-// validateInstallationRuntime admits K3s on fresh hosts and keeps existing installs on their recorded runtime.
+// validateInstallationRuntime admits only K3s and refuses removed Docker installations cleanly.
 func validateInstallationRuntime(o Options, installed *Installation) error {
-	// A prepared or running installation already owns its runtime choice.
 	if installed != nil {
-		// An incomplete or unsupported record requires recovery before any host changes.
-		if installed.Runtime != "docker" && installed.Runtime != "k3s" {
+		if installed.Runtime == "docker" {
+			return model.Err("INSTALL_RUNTIME", "Existing Hostlier installation uses the removed Docker runtime; migrate it to k3s on v0.1.17 before upgrading")
+		}
+		if installed.Runtime != "k3s" {
 			return model.Err("INSTALL_STATE", "Existing Hostlier installation has no supported recorded runtime; recover its installation record before continuing")
 		}
-		// Runtime changes go through the separately approved migration workflow.
-		if o.Runtime != installed.Runtime {
-			return model.Err("INSTALL_RUNTIME", "Existing Hostlier installation uses "+installed.Runtime+"; keep its recorded runtime or use hostlier-controller migrate")
+		if o.Runtime == "docker" {
+			return model.Err("INSTALL_RUNTIME", "Docker runtime was removed; Hostlier requires k3s")
+		}
+		if o.Runtime != "k3s" {
+			return model.Err("INSTALL_RUNTIME", "Existing Hostlier installation uses k3s; use --runtime k3s or omit --runtime")
 		}
 		return nil
 	}
-	// Fresh installations use the Hostlier-managed K3s cluster.
+	if o.Runtime == "docker" {
+		return model.Err("INSTALL_RUNTIME", "Docker runtime was removed; Hostlier requires k3s")
+	}
 	if o.Runtime != "k3s" {
-		return model.Err("INSTALL_RUNTIME", "New Hostlier installations require k3s; use --runtime k3s or omit --runtime")
+		return model.Err("INSTALL_RUNTIME", "Hostlier installations require k3s; use --runtime k3s or omit --runtime")
 	}
 	return nil
 }
@@ -140,10 +144,6 @@ func readInstallation(stateDir string) (*Installation, error) {
 	if json.Unmarshal(data, &installed) != nil || strings.TrimSpace(string(data)) == "null" {
 		return nil, model.Err("INSTALL_STATE", "Existing installation state is unreadable")
 	}
-	// Unknown ownership cannot be interpreted as permission to manage a daemon.
-	if installed.DockerMode != "" && installed.DockerMode != "existing" && installed.DockerMode != "managed" {
-		return nil, model.Err("INSTALL_STATE", "Unknown Docker ownership in installation state")
-	}
 	return &installed, nil
 }
 
@@ -201,11 +201,6 @@ func resolveDetectedOptions(requested Options, installed *Installation, detected
 	if automatic(requested.Proxy) {
 		o.Proxy = detectedProxy(installed, detected.Nginx)
 	}
-	o.DockerMode = ""
-	// Alternative runtimes leave Docker ownership with the operator.
-	if o.Runtime == "docker" {
-		o.DockerMode = detectedDockerMode(installed, detected.Docker)
-	}
 	return o
 }
 
@@ -226,52 +221,24 @@ func detectedProxy(installed *Installation, nginx bool) string {
 	return "caddy"
 }
 
-// detectedDockerMode records external daemon ownership independently of the edge choice.
-func detectedDockerMode(installed *Installation, docker bool) string {
-	// Persisted choices prevent retries from claiming the external daemon or reclassifying our own installation.
-	if installed != nil {
-		// New records store runtime ownership explicitly.
-		if installed.DockerMode != "" {
-			return installed.DockerMode
-		}
-		// The initial coexistence release always reused Docker.
-		if installed.Proxy == "nginx-existing" {
-			return "existing"
-		}
-		return "managed"
-	}
-	// Missing Docker is installed, while any existing evidence requires read-only compatibility checks.
-	if docker {
-		return "existing"
-	}
-	return "managed"
-}
-
-// externalDocker is the independent boundary for package, service and firewall mutation decisions.
-func externalDocker(o Options) bool { return o.Runtime == "docker" && o.DockerMode == "existing" }
-
 // inspectHostInfrastructure validates each selected component through its own ownership boundary.
 func inspectHostInfrastructure(ctx context.Context, p *Plan) {
 	inspectPackages(ctx, p)
 	inspectSystemd(ctx, p)
 	inspectInstallationRecord(ctx, p)
 	inspectUnownedAssets(ctx, p)
-	// Docker compatibility comes from the daemon rather than a distribution package pin when reusing it.
-	if externalDocker(p.Options) {
-		inspectDockerReuse(ctx, p)
-	}
 	inspectExternalPackages(ctx, p)
 	inspectPackageVersions(ctx, p)
 	inspectExternalK3s(ctx, p)
 	inspectK3sVersion(ctx, p)
-	// The proxy choice is independent of the runtime being reused or installed.
+	// The proxy choice is independent of the runtime being installed.
 	if p.Proxy == "nginx-existing" {
 		inspectSharedInfrastructure(ctx, p)
 	} else {
 		inspectEdgeOwnership(ctx, p)
 	}
 	// Existing installations retain operator-managed firewall policy.
-	if externalDocker(p.Options) || p.Proxy == "nginx-existing" {
+	if p.Proxy == "nginx-existing" {
 		p.Snapshot.Firewall = "external"
 		p.Warnings = append(p.Warnings, "Existing host firewall policy is unchanged; configure any required web access independently")
 	} else {
@@ -279,31 +246,7 @@ func inspectHostInfrastructure(ctx context.Context, p *Plan) {
 	}
 }
 
-// inspectDockerReuse validates the actual rootful daemon without changing its package or service.
-func inspectDockerReuse(ctx context.Context, p *Plan) {
-	value, ok := command(ctx, "systemctl", "is-active", "docker.service")
-	// A stopped existing daemon is reported for the operator to start, not enabled implicitly.
-	if !ok || value != "active" {
-		p.Errors = append(p.Errors, "Existing Docker requires an already running docker.service; Hostlier will not start or replace it")
-	}
-	version, id, err := inspectExistingDocker(ctx)
-	// Unsupported Docker does not fall back to installing a replacement package.
-	if err != nil {
-		p.Errors = append(p.Errors, err.Error())
-	}
-	p.Snapshot.Docker = Component{Installed: true, Version: version}
-	p.Snapshot.ExistingDockerID = id
-}
-
 // describeRuntimeChoice explains independent runtime ownership without implying changes to external services.
 func describeRuntimeChoice(p *Plan) string {
-	// External engines retain all package, service and existing workload ownership.
-	if externalDocker(p.Options) {
-		return "Reuse existing Docker at /var/run/docker.sock; preserve daemon configuration, service, containers, networks and volumes"
-	}
-	// Explicit k3s uses its own containerd and leaves any existing Docker daemon alone.
-	if p.Runtime == "k3s" {
-		return "Use Hostlier-managed k3s with bundled containerd; leave any existing Docker installation untouched"
-	}
-	return fmt.Sprintf("Install or retain Hostlier-managed Docker %s", dockerPackageVersion(*p))
+	return "Use Hostlier-managed k3s with bundled containerd; leave any existing Docker installation untouched"
 }

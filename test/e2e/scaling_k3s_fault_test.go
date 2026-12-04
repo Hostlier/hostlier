@@ -43,7 +43,7 @@ func newK3sFaultFixture(t *testing.T) k3sFaultFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cleanupAgentBackend(t, "k3s", owner)
+	cleanupAgentBackend(t, owner)
 	return k3sFaultFixture{ctx: ctx, options: options, runtime: adapter, namespace: "hostlier-" + owner + "-fault", get: agentHTTPSGetter(fixtureHTTPSGetter(t, port, pool))}
 }
 

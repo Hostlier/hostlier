@@ -33,7 +33,7 @@ func runInit(ctx context.Context, args []string, in io.Reader, out, errOut io.Wr
 	flags.StringVar(&options.MasterURL, "master-url", "", "master fleet gRPC HTTPS origin (usually port 7464)")
 	flags.StringVar(&options.MasterFingerprint, "master-fingerprint", "", "pin the master controller for outbound fleet gRPC")
 	flags.StringVar(&options.Domain, "domain", "", "server application domain")
-	flags.StringVar(&options.Runtime, "runtime", "", "auto or k3s for new installations; docker for existing Docker installations")
+	flags.StringVar(&options.Runtime, "runtime", "", "auto or k3s")
 	flags.StringVar(&options.Proxy, "proxy", "", "auto (reuse detected Nginx, otherwise Caddy; retain installed proxy), caddy or nginx-existing")
 	flags.StringVar(&options.ControllerHostname, "controller-hostname", "", "controller hostname")
 	flags.StringVar(&options.StateDir, "state-dir", "", "controller state directory")

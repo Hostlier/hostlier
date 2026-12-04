@@ -1,9 +1,6 @@
 package model
 
-import (
-	"context"
-	"encoding/json"
-)
+import "context"
 
 // ControllerUpdatePlan is the public, actor-bound review of one verified release.
 type ControllerUpdatePlan struct {
@@ -39,17 +36,10 @@ type ControllerUpdateJob struct {
 }
 
 // ControllerMaintenance supplies privileged local operations without coupling the
-// controller API to offline migration or release-installer implementation packages.
+// controller API to release-installer implementation packages.
 type ControllerMaintenance interface {
-	PreviewMigration(context.Context, string) (json.RawMessage, error)
 	PreviewUpdate(context.Context, string, int64) (ControllerUpdatePlan, error)
 	ReviewUpdate(context.Context, string, int64, ControllerUpdateRequest) (ControllerUpdatePlan, error)
 	StartUpdate(context.Context, string, int64, ControllerUpdateRequest) (ControllerUpdateJob, error)
 	UpdateStatus(context.Context, string, string) (ControllerUpdateJob, error)
-}
-
-// ControllerMigrationPreparation optionally exposes read-only prerequisite inspection.
-// Preparation apply/rollback remain local administrator operations, never remote commands.
-type ControllerMigrationPreparation interface {
-	PreviewPreparation(context.Context, string) (json.RawMessage, error)
 }

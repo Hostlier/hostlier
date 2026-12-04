@@ -32,7 +32,7 @@ func (a *installationRunner) caddyConfiguration() error {
 
 // selectedPackage selects compatibility pins only for packages the plan intends to use.
 func selectedPackage(o Options, name string) bool {
-	return name == "Docker" && o.Runtime == "docker" && !externalDocker(o) || name == "Caddy" && o.Proxy == "caddy"
+	return name == "Caddy" && o.Proxy == "caddy"
 }
 
 // inspectProxyMigration preserves the recorded edge identity across repeated initialization.

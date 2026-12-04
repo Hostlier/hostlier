@@ -6,30 +6,6 @@ import (
 	"hostlier/internal/model"
 )
 
-// dockerComponents exposes only typed health state for the primary and owned sidecars.
-func (r *Runtime) dockerComponents(ctx context.Context, app appRecord) []model.ComponentStatus {
-	ids := map[string]string{"app": app.RuntimeID}
-	// Every member is selected from the authoritative group journal.
-	for name, id := range app.Members {
-		ids[name] = id
-	}
-	out := []model.ComponentStatus{}
-	// Inspection never includes container configuration or healthcheck output.
-	for name, id := range ids {
-		item := model.ComponentStatus{Name: name}
-		c, err := r.container(ctx, id, app.Name)
-		// An unreadable or missing process stays explicitly unready.
-		if err == nil {
-			item.Running = c.State.Running
-			item.Ready = c.State.Running && c.State.Health.Status != "unhealthy"
-			item.ExitCode = c.State.ExitCode
-			item.OOMKilled = c.State.OOMKilled
-		}
-		out = append(out, item)
-	}
-	return out
-}
-
 // podState decodes only health fields so backend diagnostics cannot expose secret manifests.
 type podState struct {
 	Items []struct {

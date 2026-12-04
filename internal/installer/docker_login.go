@@ -48,7 +48,7 @@ func dockerLoginAssets(o Options, a Assets) (Assets, error) {
 }
 
 // loginRuntime reports whether a runtime reads the server account's Docker login for image pulls.
-func loginRuntime(runtime string) bool { return runtime == "docker" || runtime == "k3s" }
+func loginRuntime(runtime string) bool { return runtime == "k3s" }
 
 // DockerLoginSource supplies only persisted local metadata to the running Docker controller.
 func DockerLoginSource(stateDir string) (*dockerlogin.Source, error) {

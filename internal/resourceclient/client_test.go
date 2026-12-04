@@ -15,7 +15,7 @@ import (
 func TestMissingPackagesRemainLazy(t *testing.T) {
 	m, err := New(Options{StateDir: t.TempDir()})
 	// Construction must not inspect optional installed executables.
-	if err != nil || m.Name() != "docker" {
+	if err != nil || m.Name() != "k3s" {
 		t.Fatal(err)
 	}
 	_, err = m.Plan(context.Background(), model.ResourceSpec{Type: "postgres", Name: "db", Storage: "1Gi"})
@@ -91,7 +91,7 @@ func TestRestorePinsProvisionedExecutable(t *testing.T) {
 	}
 	metadata := []byte(`{"db":{"name":"db","type":"postgres"}}`)
 	// Native managers persist resource identities after authenticated provisioning.
-	if err = os.WriteFile(filepath.Join(m.options.StateDir, "resources-docker.json"), metadata, 0600); err != nil {
+	if err = os.WriteFile(filepath.Join(m.options.StateDir, "resources-k3s.json"), metadata, 0600); err != nil {
 		t.Fatal(err)
 	}
 	approved := model.ResourceContext{PackageDigest: plan.Spec.PackageDigest}

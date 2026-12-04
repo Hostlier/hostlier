@@ -118,7 +118,7 @@ func (s *session) controllerCommand() error {
 	// Select the requested controller administration read.
 	switch s.sub {
 	// Maintenance uses the same saved native gRPC connection as ordinary commands.
-	case "update", "update-status", "migrate":
+	case "update", "update-status":
 		return s.controllerMaintenanceCommand()
 	// Print controller health and operation inventory.
 	case "status":

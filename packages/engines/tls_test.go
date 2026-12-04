@@ -9,7 +9,7 @@ import (
 
 // TestProviderTrustBoundary requires valid private authorities and preserves strict certificate verification.
 func TestProviderTrustBoundary(t *testing.T) {
-	req := workflow.Request{Inputs: map[string]string{"caCertificatePEM": dockerCertificates(t).ca}}
+	req := workflow.Request{Inputs: map[string]string{"caCertificatePEM": testCertificates(t).ca}}
 	config, err := trustedTLS(&tls.Config{ServerName: "localhost"}, req)
 	// A supplied CA must become a trust root without weakening hostname validation.
 	if err != nil || config.RootCAs == nil || config.InsecureSkipVerify || config.ServerName != "localhost" {

@@ -23,6 +23,9 @@ type supervisedFixture struct {
 	failure  bool
 }
 
+// Name reports the supported k3s backend for managed collector rendering.
+func (*supervisedFixture) Name() string { return "k3s" }
+
 // TestCollectorRuntimeFailure only publishes diagnostics the runtime marked safe.
 func TestCollectorRuntimeFailure(t *testing.T) {
 	public := collectorRuntimeFailure(model.Err("COLLECTOR_NOT_READY", "Collector process is not ready"))

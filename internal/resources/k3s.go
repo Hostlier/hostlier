@@ -328,14 +328,68 @@ func (m *K3sManager) manifests(spec model.ResourceSpec, c model.ResourceCredenti
 	}
 	container["volumeMounts"] = mounts
 	container["readinessProbe"] = map[string]any{"tcpSocket": map[string]any{"port": port}, "periodSeconds": 2, "failureThreshold": 90}
-	engineLabels := m.labels(spec.Name)
-	engineLabels["io.hostlier.role"] = "engine"
+	engineLabels := m.engineLabels(spec.Name)
 	deployment := map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": m.meta(spec.Name, "engine"), "spec": map[string]any{"replicas": 1, "strategy": map[string]string{"type": "Recreate"}, "selector": map[string]any{"matchLabels": engineLabels}, "template": map[string]any{"metadata": map[string]any{"labels": engineLabels}, "spec": map[string]any{"automountServiceAccountToken": false, "securityContext": map[string]any{"fsGroup": 999}, "containers": []any{container}, "volumes": volumes}}}}
-	policy := map[string]any{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": m.meta(spec.Name, "resource-isolation"), "spec": map[string]any{"podSelector": map[string]any{}, "policyTypes": []string{"Ingress", "Egress"}, "ingress": []any{map[string]any{"from": []any{map[string]any{"namespaceSelector": map[string]any{"matchLabels": map[string]string{"io.hostlier.owner": m.owner, "io.hostlier.managed": "true"}, "matchExpressions": []any{map[string]any{"key": "io.hostlier.app", "operator": "Exists"}}}}}, "ports": []any{map[string]any{"port": port, "protocol": "TCP"}}}}, "egress": []any{map[string]any{"to": []any{map[string]any{"namespaceSelector": map[string]any{"matchLabels": map[string]string{"kubernetes.io/metadata.name": "kube-system"}}}}, "ports": []any{map[string]any{"port": 53, "protocol": "UDP"}, map[string]any{"port": 53, "protocol": "TCP"}}}}}}
+	policy := m.isolationPolicy(spec, false)
 	secret := map[string]any{"apiVersion": "v1", "kind": "Secret", "metadata": m.meta(spec.Name, "credentials"), "type": "Opaque", "stringData": data}
 	claim := map[string]any{"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": m.meta(spec.Name, "data"), "spec": map[string]any{"storageClassName": "local-path", "accessModes": []string{"ReadWriteOnce"}, "resources": map[string]any{"requests": map[string]string{"storage": spec.Storage}}}}
-	service := map[string]any{"apiVersion": "v1", "kind": "Service", "metadata": m.meta(spec.Name, "engine"), "spec": map[string]any{"type": "ClusterIP", "selector": engineLabels, "ports": []any{map[string]any{"port": port, "targetPort": port}}}}
+	service := m.engineService(spec)
 	return []map[string]any{ns, policy, secret, claim, deployment, service}
+}
+
+func enginePort(kind string) int {
+	switch kind {
+	case "redis":
+		return 6379
+	case "neo4j":
+		return 7687
+	default:
+		return 5432
+	}
+}
+
+func (m *K3sManager) engineLabels(name string) map[string]string {
+	labels := m.labels(name)
+	labels["io.hostlier.role"] = "engine"
+	return labels
+}
+
+func (m *K3sManager) isolationPolicy(spec model.ResourceSpec, fenced bool) map[string]any {
+	ingress := []any{}
+	if !fenced {
+		ingress = []any{map[string]any{
+			"from":  []any{map[string]any{"namespaceSelector": map[string]any{"matchLabels": map[string]string{"io.hostlier.owner": m.owner, "io.hostlier.managed": "true"}, "matchExpressions": []any{map[string]any{"key": "io.hostlier.app", "operator": "Exists"}}}}},
+			"ports": []any{map[string]any{"port": enginePort(spec.Type), "protocol": "TCP"}},
+		}}
+	}
+	return map[string]any{
+		"apiVersion": "networking.k8s.io/v1",
+		"kind":       "NetworkPolicy",
+		"metadata":   m.meta(spec.Name, "resource-isolation"),
+		"spec": map[string]any{
+			"podSelector": map[string]any{},
+			"policyTypes": []string{"Ingress", "Egress"},
+			"ingress":     ingress,
+			"egress": []any{map[string]any{
+				"to":    []any{map[string]any{"namespaceSelector": map[string]any{"matchLabels": map[string]string{"kubernetes.io/metadata.name": "kube-system"}}}},
+				"ports": []any{map[string]any{"port": 53, "protocol": "UDP"}, map[string]any{"port": 53, "protocol": "TCP"}},
+			}},
+		},
+	}
+}
+
+func (m *K3sManager) engineService(spec model.ResourceSpec) map[string]any {
+	port := enginePort(spec.Type)
+	return map[string]any{
+		"apiVersion": "v1",
+		"kind":       "Service",
+		"metadata":   m.meta(spec.Name, "engine"),
+		"spec": map[string]any{
+			"type":     "ClusterIP",
+			"selector": m.engineLabels(spec.Name),
+			"ports":    []any{map[string]any{"port": port, "targetPort": port}},
+		},
+	}
 }
 
 // protocol checks the native database protocol using credentials supplied through stdin.

@@ -334,7 +334,7 @@ func TestIdleGatewayHMACAuthAndBodyPreservation(t *testing.T) {
 	defer backend.Close()
 	r := &Runtime{options: Options{StateDir: t.TempDir()}}
 	// Test lazy secret resolution via SetIdleAuthResolver as used after controller restarts.
-	SetIdleAuthResolver(r, func(name string) (string, error) {
+	SetIdleAuthResolver(&K3s{base: r}, func(name string) (string, error) {
 		// Return the pinned webhook signing key for this function.
 		if name == "hook-fn" {
 			return "whsec-12345", nil

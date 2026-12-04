@@ -18,10 +18,6 @@ func TestK3sManifestIsolation(t *testing.T) {
 		t.Fatal(e)
 	}
 	k := adapter.(*K3s)
-	// The Kubernetes backend uses its own client and needs no standalone engine transport.
-	if k.base.docker != nil || k.base.options.SocketPath != "" {
-		t.Fatal("K3s initialized an unused standalone engine transport")
-	}
 	spec := model.Project{Name: "app", Image: "image@sha256:" + strings.Repeat("a", 64), Port: 3000, Route: "app.example.com", Resources: &model.Limits{CPU: "0.5", Memory: "512Mi"}, Volumes: map[string]model.Volume{"data": {Mount: "/data", Size: "5Gi"}}}
 	manifests, e := k.K3sManifests(spec, model.DeployContext{OperationID: "approved-op", Secrets: map[string]string{"API_KEY": "fixture-secret"}, DependencyNetworks: []string{"hostlier-" + k.base.owner + "-resource-db"}})
 	// Require manifest generation for an approved immutable application.

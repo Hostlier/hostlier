@@ -9,28 +9,6 @@ import (
 	"testing"
 )
 
-// TestDockerCPUUsageDerivesCores verifies actual counter deltas rather than desired CPU settings.
-func TestDockerCPUUsageDerivesCores(t *testing.T) {
-	var stats dockerStats
-	json.Unmarshal([]byte(`{"cpu_stats":{"cpu_usage":{"total_usage":150},"system_cpu_usage":1200,"online_cpus":4},"precpu_stats":{"cpu_usage":{"total_usage":100},"system_cpu_usage":1000}}`), &stats)
-	cores, ok := dockerCPUCores(stats)
-	// Fifty workload ticks across two hundred system ticks on four CPUs equals one core.
-	if !ok || cores != 1 {
-		t.Fatal(cores, ok)
-	}
-	stats.CPU.CPUUsage.Total = 100
-	cores, ok = dockerCPUCores(stats)
-	// A real idle sample remains valid measured zero.
-	if !ok || cores != 0 {
-		t.Fatal("idle measurement unavailable")
-	}
-	stats.CPU.System = 0
-	// Counter resets cannot fabricate measured zero.
-	if _, ok = dockerCPUCores(stats); ok {
-		t.Fatal("counter reset accepted")
-	}
-}
-
 // TestK3sUsageMetricsFiltersAndQuantities covers complete current samples, foreign versions and native units.
 func TestK3sUsageMetricsFiltersAndQuantities(t *testing.T) {
 	var metrics podMetricsList

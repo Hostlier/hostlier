@@ -22,13 +22,7 @@ const (
 
 // SetIdleAuthResolver registers an encrypted secret lookup used by idleGateway after restarts.
 func SetIdleAuthResolver(adapter model.Runtime, resolver func(string) (string, error)) {
-	// Attach the resolver to the underlying base runtime for both Docker and K3s adapters.
-	switch a := adapter.(type) {
-	// Docker owns the base Runtime directly.
-	case *Runtime:
-		a.setIdleAuthResolver(resolver)
-	// K3s delegates idle gateway state to its base Runtime.
-	case *K3s:
+	if a, ok := adapter.(*K3s); ok {
 		a.base.setIdleAuthResolver(resolver)
 	}
 }

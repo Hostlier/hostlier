@@ -284,11 +284,6 @@ func validateRouteOwnership(s state, proposed model.Project, route model.Route) 
 	return nil
 }
 
-// routesOverlap treats a root route and either path ancestry as exclusive ownership.
-func routesOverlap(a, b model.Route) bool {
-	return config.RouteScopesOverlap(a, b)
-}
-
 // runningApplications orders live routes from most to least specific.
 func runningApplications(s state) []appRecord {
 	apps := []appRecord{}

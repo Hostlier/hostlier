@@ -32,7 +32,7 @@ func TestTunnelIngressPublishesExactHostAndPreservesRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	adapter := r.(*Runtime)
+	adapter := r.(*K3s).base
 	url := "https://new.tunnels.example.com"
 	if err := adapter.EnsureTunnelIngress(context.Background(), url); err != nil {
 		t.Fatal(err)
@@ -62,7 +62,7 @@ func TestTunnelIngressRejectsOccupiedHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.(*Runtime).EnsureTunnelIngress(context.Background(), "https://taken.tunnels.example.com"); err == nil {
+	if err := r.(*K3s).base.EnsureTunnelIngress(context.Background(), "https://taken.tunnels.example.com"); err == nil {
 		t.Fatal("occupied hostname accepted")
 	}
 }

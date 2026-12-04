@@ -20,7 +20,7 @@ func nftInputFiltering(raw []byte, ownedCluster ...bool) (bool, error) {
 	if len(strings.TrimSpace(string(raw))) == 0 {
 		return false, nil
 	}
-	graph, err := parseNFTGraph(raw, trusted, len(ownedCluster) > 1 && ownedCluster[1])
+	graph, err := parseNFTGraph(raw, trusted)
 	// Malformed firewall data requires review rather than permissive adoption.
 	if err != nil {
 		return true, err

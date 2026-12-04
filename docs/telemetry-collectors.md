@@ -1,27 +1,26 @@
 # Shared runtime telemetry
 
-Hostlier can receive standard OTLP HTTP JSON metrics and logs from one shared collector per Docker host or Kubernetes node. Applications and arbitrary sidecar containers do not need a monitoring sidecar. This covers runtime CPU/memory/network/filesystem metrics and container stdout/stderr. Kubernetes Metrics API alone does not supply logs, request traces, or application metrics.
+Hostlier receives standard OTLP HTTP JSON metrics and logs from one shared collector per Kubernetes node. Applications and arbitrary sidecar containers do not need a monitoring sidecar. This covers runtime CPU/memory/network/filesystem metrics and container stdout/stderr. Kubernetes Metrics API alone does not supply logs, request traces, or application metrics.
 
 ## Automatic installation
 
-The minimal Hostlier OpenTelemetry distribution is the default. A standard installation provisions one `hostlier-collector` container per Docker host, or a DaemonSet with one collector per Linux k3s node. Applications and arbitrary sidecars share this infrastructure.
+The minimal Hostlier OpenTelemetry distribution is the default. A standard installation provisions a DaemonSet with one `hostlier-collector` per Linux k3s node. Applications and arbitrary sidecars share this infrastructure.
 
 Build controller bundles with `make release` and the matching Linux CLI with `./scripts/package-cli.sh linux arm64` (or `amd64`). Extract both archives into the same directory, keeping `hostlier`, `hostlier-controller` and `collector-image/` together:
 
 ```sh
-sudo ./hostlier-controller init --domain hostlier.example.com --runtime docker --yes
-# Alternatively, choose --runtime k3s.
+sudo ./hostlier-controller init --domain hostlier.example.com --yes
 ```
 
 The installer validates and stages the bundled image before changing services, then waits for managed collector readiness. The controller creates a scoped telemetry credential, provides authenticated image downloads at its HTTPS origin, and reconciles the singleton at startup and periodically. Healthy unchanged collectors are reused; missing collectors are recreated. Credentials rotate before expiry. Conflicting resources owned by another controller are refused and reported as degraded.
 
-Release bundles contain an immutable OCI image index for Linux ARM64 and AMD64. Docker and newly joined k3s nodes pull their platform's image from the controller; no public Hostlier registry or manual image import is required. The controller URL must be reachable and its certificate trusted by the runtime. With a private certificate authority, configure Docker/containerd registry trust as well as the collector's `HOSTLIER_CA_FILE`; these are separate trust paths.
+Release bundles contain an immutable OCI image index for Linux ARM64 and AMD64. Newly joined k3s nodes pull their platform's image from the controller; no public Hostlier registry or manual image import is required. The controller URL must be reachable and its certificate trusted by the runtime. With a private certificate authority, configure containerd registry trust as well as the collector's `HOSTLIER_CA_FILE`; these are separate trust paths.
 
 Fleet host agents automatically start a separate collector-only mTLS listener on the management port plus one. The management listener and its pinned identity remain unchanged. The collector listener accepts only image downloads and OTLP metrics/log uploads; every request requires a dedicated collector client certificate and a scoped token. Collector credentials cannot invoke management APIs.
 
 The advertised host defaults to the configured hostname, falling back to a concrete listener address. To choose an address reachable from containers and all k3s nodes, set `HOSTLIER_COLLECTOR_URL=https://NODE_ADDRESS:PORT` when starting the host agent. Permit that collector port between the nodes and the host. Wildcard addresses such as `0.0.0.0` cannot be advertised as endpoints.
 
-Hostlier generates and persists the collector CA and separate server/client identities. Server and client leaf certificates renew automatically before expiry; the ten-year issuing CA requires local renewal near its expiry. Docker receives an owned, origin-specific registry trust directory automatically. On k3s, a small digest-pinned BusyBox init container installs the registry CA and client identity into that node's containerd trust directory before the collector image is pulled. The collector's private key is mounted from a Kubernetes Secret. This also bootstraps newly joined Linux nodes. Existing trust owned by another installation is refused rather than overwritten.
+Hostlier generates and persists the collector CA and separate server/client identities. Server and client leaf certificates renew automatically before expiry; the ten-year issuing CA requires local renewal near its expiry. On k3s, a small digest-pinned BusyBox init container installs the registry CA and client identity into that node's containerd trust directory before the collector image is pulled. The collector's private key is mounted from a Kubernetes Secret. This also bootstraps newly joined Linux nodes. Existing trust owned by another installation is refused rather than overwritten.
 
 The bootstrap uses the default k3s containerd certificate directory. Its writable host mount is limited to registry trust installation; the collector itself retains its normal read-only filesystem and restricted capabilities.
 
@@ -33,29 +32,7 @@ Fleet administrators can read host history through `/v1/hosts/HOST/proxy/telemet
 
 ## Manual rendering
 
-`hostlier telemetry render` remains available for separately managed collectors. It writes configuration and manifests without installing them or embedding credentials. Its default is the local minimal image tag; use `--image` with an image available to your runtime when deploying manually. The following examples are for this manual path; standard installations manage these resources and credentials automatically.
-
-## Docker
-
-Run on the Linux Docker host with Hostlier installed:
-
-```sh
-hostlier telemetry render --runtime docker --url https://hostlier.example.com --output ./hostlier-observability
-cd hostlier-observability
-umask 077
-sudo hostlier telemetry token --name docker-host --socket /run/hostlier/controller.sock \
-  | jq -er '"HOSTLIER_TELEMETRY_TOKEN=" + .token' > collector.env
-chmod 600 collector.env
-docker compose -f deployment.yaml config --quiet
-docker compose -f deployment.yaml up -d
-docker compose -f deployment.yaml logs --tail=30 collector
-```
-
-The collector discovers running containers using Docker metadata, including background workers without exposed ports. It filters `io.hostlier.managed=true`, attaches the actual `container.id`, reads the standard Docker `json-file` logs under `/var/lib/docker/containers`, and collects Docker runtime statistics. Hostlier verifies the ID against its current owned runtime inventory when accepting records; labels alone do not grant ownership.
-
-This requires the standard Linux Docker data root and `json-file` log driver. Rootless Docker, alternative data roots, journald, remote logging drivers and Docker Desktop's VM file mounts need an adjusted deployment. Do not assume logs from those setups are automatically collected.
-
-The Docker socket is powerful daemon authority: mounting it `:ro` does **not** make Docker API operations read-only. Protect the collector and token as infrastructure credentials. A carefully configured API proxy can restrict methods/endpoints, but is not included in this bundle. The collector filesystem and log mount are read-only; no host ports are published.
+`hostlier telemetry render` remains available for separately managed collectors. It writes configuration and manifests without installing them or embedding credentials. Its default is the local minimal image tag; use `--image` with an image available to your cluster when deploying manually. The following example is for this manual path; standard installations manage these resources and credentials automatically.
 
 ## k3s / Kubernetes
 
@@ -90,7 +67,7 @@ tls:
   ca_file: /etc/otelcol/controller-ca.pem
 ```
 
-For Docker add the corresponding Compose bind mount. For Kubernetes add the CA to the ConfigMap mounted at `/etc/otelcol`, and update the embedded config. Do not disable verification. The renderer intentionally accepts an HTTPS origin, not credentials or a URL with query parameters.
+Add the CA to the ConfigMap mounted at `/etc/otelcol`, and update the embedded config. Do not disable verification. The renderer intentionally accepts an HTTPS origin, not credentials or a URL with query parameters.
 
 Telemetry-only tokens expire after 30 days and authorize uploads only. They cannot read history, deploy applications or call admin APIs. Rotate the token and restart the collector before expiry. List and revoke on the controller:
 
@@ -99,7 +76,7 @@ sudo hostlier telemetry collectors --socket /run/hostlier/controller.sock
 sudo hostlier telemetry revoke COLLECTOR_ID --socket /run/hostlier/controller.sock
 ```
 
-At most 64 active collector tokens may exist; expired/revoked entries are pruned on subsequent issuance. Keep environment files, token files and Kubernetes Secrets out of version control. Kubernetes Secret protection also depends on cluster RBAC and encryption-at-rest configuration.
+At most 64 active collector tokens may exist; expired/revoked entries are pruned on subsequent issuance. Keep token files and Kubernetes Secrets out of version control. Kubernetes Secret protection also depends on cluster RBAC and encryption-at-rest configuration.
 
 ## Reading data and operational limits
 
@@ -118,18 +95,6 @@ Collectors poll runtime metrics every 10 seconds, batch exports for up to 5 seco
 
 ## Footprint and validation
 
-The minimal upstream-component build was compared with full Contrib in three paired Docker runs, using the same Go 1.26.10 compiler, Linux ARM64 host, pipeline configuration, workload and resource limits:
+The minimal Linux ARM64 executable is 70.69 MiB (vs. 373.13 MiB for full Contrib) and measured 17.51 MiB working memory in the k3s smoke test. Generated deployments request 128 MiB / 20 millicores and limit 256 MiB / 500 millicores with a 96 MiB Go soft memory limit. Measure your workload cardinality and log volume before changing these bounds. See the [measurement report](../../benchmarks/collector-minimal/README.md).
 
-| Measurement | Full Contrib | Minimal build |
-| --- | ---: | ---: |
-| Executable | 373.13 MiB | 70.69 MiB |
-| Unpacked image regular files | 373.30 MiB | 70.86 MiB |
-| Median runtime working set | 45.24 MiB | 16.77 MiB |
-
-The executable is 81.1% smaller and median working memory is 62.9% lower in this fixture. These short runs do not establish production capacity; the existing 256 MiB limits remain unchanged. Startup exports were similar because scrape and batch intervals still apply. The same minimal image also passed k3s collection for Pod metrics and primary/sidecar logs; its single smoke-test memory sample was 17.51 MiB. See the [measurement method and raw results](../../benchmarks/collector-minimal/README.md).
-
-The minimal Linux ARM64 executable is 70.69 MiB; the paired Docker benchmark measured a median 16.77 MiB container working set, and the k3s smoke test measured 17.51 MiB. These short tests are not production sizing guarantees. See the [measurement report](../../benchmarks/collector-minimal/README.md). Generated deployments retain a 256 MiB memory limit and a 96 MiB Go soft limit/heap limiter to allow workload growth. Kubernetes requests 128 MiB/20 millicores and limits 256 MiB/500 millicores; Docker limits 256 MiB/0.5 CPU. Measure your workload cardinality and log volume before changing these bounds.
-
-Actual pinned collector runs were exercised against Linux Docker and k3s with a locally trusted HTTPS sink requiring bearer authentication and JSON payloads. Docker verified metrics and stdout from a generic worker without a port and exclusion of an unmanaged worker. Kubernetes verified Pod/container metrics and stdout from main/helper containers using the generated DaemonSet and RBAC. Sanitized real payloads are in `internal/collector/testdata`. These tests validate collection and wire shape; the controller's separate tests validate owned-resource association and storage.
-
-Upstream references: [Docker stats](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/v0.164.0/receiver/dockerstatsreceiver), [Docker observer](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/v0.164.0/extension/observer/dockerobserver), [receiver creator](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/v0.164.0/receiver/receivercreator), [kubelet stats](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/v0.164.0/receiver/kubeletstatsreceiver), [container log parser](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.164.0/pkg/stanza/docs/operators/container.md), and [Kubernetes RBAC risks](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#access-to-proxy-subresource-of-nodes).
+Upstream references: [kubelet stats](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/v0.164.0/receiver/kubeletstatsreceiver), [container log parser](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.164.0/pkg/stanza/docs/operators/container.md), and [Kubernetes RBAC risks](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#access-to-proxy-subresource-of-nodes).

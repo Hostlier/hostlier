@@ -3,11 +3,10 @@ package runtime
 import (
 	"context"
 	"encoding/json"
-	"github.com/google/go-containerregistry/pkg/name"
-
 	"net/url"
 	"regexp"
-	"runtime"
+
+	"github.com/google/go-containerregistry/pkg/name"
 
 	"hostlier/internal/artifact"
 	"hostlier/internal/dockerlogin"
@@ -49,18 +48,8 @@ func (r *Runtime) InspectImage(ctx context.Context, image string) (model.ImageIn
 // inspectRegistryImage resolves ordinary registry inputs independently of artifact storage.
 func (r *Runtime) inspectRegistryImage(ctx context.Context, image string) (model.ImageInfo, error) {
 	info := model.ImageInfo{Image: image, Warnings: []string{}}
-	ref, err := name.ParseReference(image)
-	// Reject malformed references before any local or remote lookup.
-	if err != nil {
+	if _, err := name.ParseReference(image); err != nil {
 		return info, model.Err("IMAGE_RESOLUTION", "Invalid registry image")
-	}
-	// Tags can move. Always resolve them through the registry so a local image
-	// cannot silently turn :latest into an older deployment.
-	if _, pinned := ref.(name.Digest); pinned {
-		// An immutable reference may use verified local platform metadata.
-		if cached, ok := r.cachedImage(ctx, image); ok {
-			return cached, nil
-		}
 	}
 	return r.resolveRegistryManifest(ctx, image, info)
 }
@@ -128,54 +117,6 @@ func (r *Runtime) fetchRegistryToken(ctx context.Context, tokenURL *url.URL, rep
 		return nil, model.Err("IMAGE_RESOLUTION", "Registry authentication failed")
 	}
 	return raw, nil
-}
-
-// cachedImage reports immutable local metadata and makes the freshness limitation explicit.
-func (r *Runtime) cachedImage(ctx context.Context, image string) (model.ImageInfo, bool) {
-	info := model.ImageInfo{Image: image}
-	digests, ok := r.localImageDigests(ctx, image)
-	// Skip local cache matching when no matching Linux/arch image is present on Docker.
-	if !ok {
-		return info, false
-	}
-	ref, err := name.ParseReference(image)
-	// Only compare canonical repository references.
-	if err != nil {
-		return info, false
-	}
-	// A local image can have digests belonging to several repositories.
-	for _, candidate := range digests {
-		d, err := name.NewDigest(candidate)
-		// Another repository cannot authorize this pull.
-		if err != nil || d.Context() != ref.Context() {
-			continue
-		}
-		// Pinned requests require the exact recorded digest.
-		if _, pinned := ref.(name.Digest); pinned && ref.Identifier() != d.Identifier() {
-			continue
-		}
-		info.Digest = candidate
-		info.Warnings = []string{"Using locally cached image verified for linux/" + runtime.GOARCH}
-		return info, true
-	}
-	return info, false
-}
-
-// localImageDigests reads verified local Docker digests for the host platform when Docker is configured.
-func (r *Runtime) localImageDigests(ctx context.Context, image string) ([]string, bool) {
-	// K3s embeds Runtime without a Docker socket transport, so local Docker cache lookup does not apply.
-	if r.docker == nil {
-		return nil, false
-	}
-	var local struct {
-		RepoDigests      []string
-		Os, Architecture string
-	}
-	// Only trust Docker's platform for a digest belonging to the requested repository.
-	if r.api(ctx, "GET", "/images/"+url.PathEscape(image)+"/json", nil, &local, nil) != nil || local.Os != "linux" || local.Architecture != runtime.GOARCH {
-		return nil, false
-	}
-	return local.RepoDigests, true
 }
 
 // approvedTokenOrigin restricts credential forwarding to same-host or explicitly reviewed services.

@@ -7,14 +7,14 @@ import (
 	"testing"
 )
 
-// TestMigrationNodeLimitsSurviveInit proves later installer runs retain the reviewed ceiling.
-func TestMigrationNodeLimitsSurviveInit(t *testing.T) {
+// TestK3sNodeLimitsSurviveInit proves later installer runs retain the reviewed ceiling.
+func TestK3sNodeLimitsSurviveInit(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "k3s-security.json")
 	if err := os.WriteFile(file, []byte(`{"version":1,"podPidsLimit":256}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	unit, err := k3sMigrationFlags(dir, k3sAssets()["/etc/systemd/system/k3s.service"])
+	unit, err := k3sSecurityFlags(dir, k3sAssets()["/etc/systemd/system/k3s.service"])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func TestMigrationNodeLimitsSurviveInit(t *testing.T) {
 	if err := os.WriteFile(file, []byte(`{"version":1,"podPidsLimit":0}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := k3sMigrationFlags(dir, unit); err == nil {
+	if _, err := k3sSecurityFlags(dir, unit); err == nil {
 		t.Fatal("invalid policy accepted")
 	}
 }

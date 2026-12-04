@@ -2,16 +2,13 @@ package runtime
 
 import (
 	"context"
-	"github.com/google/go-containerregistry/pkg/v1/tarball"
-	"hostlier/internal/artifact"
-	"hostlier/internal/model"
-	"io"
-	"net/http"
-	"net/url"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
+	"hostlier/internal/artifact"
+	"hostlier/internal/model"
 )
 
 // artifactStore locates content retained alongside controller deployment revisions.
@@ -44,60 +41,6 @@ func artifactPlatform(receipt artifact.Result) error {
 	return nil
 }
 
-// importArtifact streams a verified archive into Docker without invoking a build.
-func (r *Runtime) importArtifact(ctx context.Context, image string) error {
-	receipt, err := r.artifactStore().Inspect(image)
-	// Rehash the retained payload before crossing the daemon privilege boundary.
-	if err != nil {
-		return err
-	}
-	// Wrong-platform uploads cannot become runnable workloads.
-	if err = artifactPlatform(receipt); err != nil {
-		return err
-	}
-	f, err := os.Open(receipt.Path)
-	// Import only the protected retained archive.
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	req, err := http.NewRequestWithContext(ctx, "POST", "http://docker/images/load?quiet=1", f)
-	// Preserve request setup failures before accessing the daemon.
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/x-tar")
-	req.ContentLength = receipt.Size
-	response, err := r.docker.Do(req)
-	// No daemon response means no confirmed import.
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-	// Bound diagnostic output and never expose archive or daemon payloads.
-	if response.StatusCode != http.StatusOK {
-		return model.Err("ARTIFACT_IMPORT", "Docker image import failed")
-	}
-	_, err = io.Copy(io.Discard, io.LimitReader(response.Body, 1024*1024))
-	// Configuration inspection below confirms the runnable object after streamed load.
-	if err != nil {
-		return err
-	}
-	var installed struct {
-		ID string `json:"Id"`
-	}
-	err = r.api(ctx, "GET", "/images/"+url.PathEscape(artifact.RuntimeImage(image))+"/json", nil, &installed, nil)
-	// A preexisting or substituted tag cannot stand in for approved content.
-	if err != nil {
-		return model.Err("ARTIFACT_IMPORT", "Imported Docker image unavailable")
-	}
-	// Classic Docker exposes the config digest directly.
-	if installed.ID == receipt.ConfigDigest {
-		return nil
-	}
-	return r.verifyImportedExport(ctx, receipt)
-}
-
 // importGroupArtifacts loads precompiled images directly into k3s containerd.
 func (k *K3s) importGroupArtifacts(ctx context.Context, p model.Project) error {
 	images := []string{p.Image}
@@ -127,24 +70,4 @@ func (k *K3s) importGroupArtifacts(ctx context.Context, p model.Project) error {
 		}
 	}
 	return nil
-}
-
-// verifyImportedExport supports Docker containerd stores whose inspect ID identifies a manifest.
-func (r *Runtime) verifyImportedExport(ctx context.Context, receipt artifact.Result) error {
-	req, err := http.NewRequestWithContext(ctx, "GET", "http://docker/images/"+url.PathEscape(artifact.RuntimeImage(receipt.Image))+"/get", nil)
-	// Request construction must succeed before using the privileged daemon connection.
-	if err != nil {
-		return err
-	}
-	response, err := r.docker.Do(req)
-	// An unavailable export cannot confirm a tag's runnable identity.
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-	// Only a successful Docker export is a valid verification source.
-	if response.StatusCode != http.StatusOK {
-		return model.Err("ARTIFACT_IMPORT", "Cannot verify imported image")
-	}
-	return artifact.VerifyExport(response.Body, receipt)
 }

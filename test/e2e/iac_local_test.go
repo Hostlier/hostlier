@@ -15,6 +15,8 @@ import (
 	"hostlier/packages/iac"
 	"hostlier/pkg/packagekit/protected"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,6 +27,30 @@ import (
 	"time"
 )
 
+// localWorkflowAPI carries real CLI requests to the authenticated local controller handler.
+type localWorkflowAPI struct{ handler http.Handler }
+
+// Request exchanges actual controller JSON while avoiding unrelated public ingress setup.
+func (api localWorkflowAPI) Request(ctx context.Context, method, path string, input, output any) error {
+	raw, _ := json.Marshal(input)
+	request := httptest.NewRequest(method, path, bytes.NewReader(raw)).WithContext(ctx)
+	recorder := httptest.NewRecorder()
+	api.handler.ServeHTTP(recorder, request)
+	// Preserve controller failures instead of simulating accepted workflow plans.
+	if recorder.Code != http.StatusOK {
+		var envelope struct {
+			Error *model.Error `json:"error"`
+		}
+		json.Unmarshal(recorder.Body.Bytes(), &envelope)
+		return envelope.Error
+	}
+	// Bodyless CLI calls still perform the actual controller operation.
+	if output == nil {
+		return nil
+	}
+	return json.Unmarshal(recorder.Body.Bytes(), output)
+}
+
 // iacApplicationRuntime observes actual infrastructure bindings without requiring an application daemon.
 // Infrastructure commands and native state use the real installed Terraform package and CLI.
 type iacApplicationRuntime struct {
@@ -33,7 +59,7 @@ type iacApplicationRuntime struct {
 }
 
 // Name preserves stable host ownership across controller restarts.
-func (*iacApplicationRuntime) Name() string { return "docker" }
+func (*iacApplicationRuntime) Name() string { return "k3s" }
 
 // InspectImage supplies the immutable image for this application-boundary fixture.
 func (*iacApplicationRuntime) InspectImage(context.Context, string) (model.ImageInfo, error) {

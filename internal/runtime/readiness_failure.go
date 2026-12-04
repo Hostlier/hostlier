@@ -6,15 +6,6 @@ import (
 	"hostlier/internal/model"
 )
 
-// containerExitError distinguishes observed kernel memory termination from an ordinary process exit.
-func containerExitError(c dockerContainer) error {
-	// Report only the daemon's explicit memory-kill observation, never an inferred timeout.
-	if c.State.OOMKilled {
-		return model.Err("APPLICATION_OOM", "Application exceeded its memory limit before readiness")
-	}
-	return model.Err("APPLICATION_EXIT", "Application exited before readiness")
-}
-
 // rolloutFailure preserves the original error unless owned candidate pods prove a specific failure.
 func (k *K3s) rolloutFailure(ctx context.Context, namespace, version string, original error) error {
 	data, err := k.run(ctx, []string{"get", "pods", "-n", namespace, "-l", "io.hostlier.version=" + version, "-o", "json"}, nil)

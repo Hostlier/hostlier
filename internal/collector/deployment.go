@@ -6,13 +6,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// deployment renders the platform-specific supervision without secret material.
+// deployment renders the Kubernetes DaemonSet supervision without secret material.
 func deployment(o Options, config string) (string, error) {
-	// Docker uses one Compose service instead of Kubernetes objects.
-	if o.Runtime == "docker" {
-		raw, err := yaml.Marshal(compose(o))
-		return string(raw), err
-	}
 	var result strings.Builder
 	// Keep each Kubernetes object as its own YAML document.
 	for _, document := range kubernetes(o, config) {
@@ -25,11 +20,6 @@ func deployment(o Options, config string) (string, error) {
 		result.Write(raw)
 	}
 	return result.String(), nil
-}
-
-// compose requires an operator-provided token environment file and read-only log mount.
-func compose(o Options) object {
-	return object{"name": "hostlier-observability", "services": object{"collector": object{"image": o.Image, "container_name": "hostlier-collector", "restart": "unless-stopped", "user": "0:0", "command": []string{"--config=/etc/otelcol/collector.yaml"}, "env_file": []string{"./collector.env"}, "environment": object{"GOMEMLIMIT": "96MiB"}, "mem_limit": "256m", "cpus": 0.5, "read_only": true, "security_opt": []string{"no-new-privileges:true"}, "cap_drop": []string{"ALL"}, "volumes": []string{"./collector.yaml:/etc/otelcol/collector.yaml:ro", "/var/run/docker.sock:/var/run/docker.sock:ro", "/var/lib/docker/containers:/var/lib/docker/containers:ro"}, "logging": object{"driver": "json-file", "options": object{"max-size": "1m", "max-file": "2"}}}}}
 }
 
 // metadata gives every collector object an explicit system namespace and identity.

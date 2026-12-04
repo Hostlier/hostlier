@@ -10,6 +10,17 @@ import (
 	"hostlier/internal/model"
 )
 
+type countingWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
+}
+
 // BackupTo streams an engine-native Kubernetes snapshot directly to dst without the 64 MiB limit.
 func (m *K3sManager) BackupTo(ctx context.Context, name string, operation model.ResourceContext, dst io.Writer) (int64, error) {
 	m.mu.Lock()

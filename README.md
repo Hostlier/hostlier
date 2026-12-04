@@ -105,8 +105,7 @@ The CLI and Cloud SDKs communicate with the controller over gRPC (`HTTP/2`). Whe
 
 **Operations & fleet management**
 - [Server SSH and automatic unprivileged access](docs/guides/server-ssh.md)
-- [Controller updates and migration previews](docs/controller-maintenance.md)
-- [Docker to K3s migration, backups, and rollback](docs/runtime-migration.md)
+- [Controller updates](docs/controller-maintenance.md)
 - [Application grouping and swarm permissions (K3s)](docs/guides/swarms.md)
 - [Memory controllers and shared storage](docs/guides/memory.md)
 - [All guides](GUIDE.md)

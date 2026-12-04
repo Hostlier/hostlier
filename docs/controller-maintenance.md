@@ -1,30 +1,11 @@
 # Controller maintenance from the CLI
 
-Controller updates and Docker → k3s migration previews use the existing signed
-device login over native gRPC, through `Controller.Command`. They do not open an
-SSH connection. Select the saved controller profile with `--server`; otherwise
-the current profile is used. Maintenance acts on that controller, not a delegated
-fleet host. Use an owner login with all-access permissions. Application-scoped
-deployment credentials cannot inspect or update the host.
-
-## Preview migration blockers
-
-```sh
-hostlier server controller migrate plan --to k3s \
-  --backup-dir /var/backups/hostlier/docker-to-k3s-2026-11-10 \
-  --server default
-```
-
-The backup path is a **new directory on the server**, outside controller state.
-Preview checks the live Docker inventory, committed application definitions,
-primary and sidecar volumes, security mappings, host prerequisites and rollback
-requirements. It reports the complete plan and blockers without stopping the
-controller, installing k3s, creating backups or changing workload data. The plan
-can become stale; the local migration command rechecks it before applying.
-
-See [runtime migration](runtime-migration.md) for Margin security and data paths,
-verified cold backups, application downtime, rollback and interruption recovery.
-Remote migration execution is not exposed by these commands.
+Controller updates use the existing signed device login over native gRPC,
+through `Controller.Command`. They do not open an SSH connection. Select the
+saved controller profile with `--server`; otherwise the current profile is used.
+Maintenance acts on that controller, not a delegated fleet host. Use an owner
+login with all-access permissions. Application-scoped deployment credentials
+cannot inspect or update the host.
 
 ## Review and update the controller
 
@@ -57,9 +38,8 @@ private copy of the initiating controller outside the API service's cgroup. It
 stops `hostlier.service`, verifies the committed reservation and generation, and
 runs the staged release's installer with the exact approved fingerprint. It
 attempts to start the controller again with a fresh deadline even if installation
-fails. The installer preserves the selected runtime and public proxy mode;
-workload data is not migrated by a controller update. Follow the displayed
-installer changes for any dependency or proxy configuration work.
+fails. The installer preserves the k3s runtime and public proxy mode. Follow the
+displayed installer changes for any dependency or proxy configuration work.
 
 Active or interrupted operations and active or uncertain recovery jobs block
 updates. While an accepted update is running, new protected workload changes,
@@ -82,7 +62,7 @@ the old runner, staged release and `installer.log` remain under
 `STATE_DIR/controller-updates/JOB_ID/` for inspection. An administrator can repair
 an incomplete installation with the verified release bundle and the existing
 local installer. Controller updates do not promise automatic rollback of package
-or proxy changes. Runtime migration has its own backup and rollback workflow.
+or proxy changes.
 
 ## Older controllers need one initial upgrade
 
@@ -99,7 +79,6 @@ can use the saved CLI login without SSH.
 | Method | Route | Purpose |
 | --- | --- | --- |
 | GET | `/v1/controller/capabilities` | Discover installed maintenance support |
-| GET | `/v1/controller/migration/plan?to=k3s&backupDir=...` | Read-only migration inspection |
 | GET | `/v1/controller/update/plan` | Stage a verified release and retain its review |
 | POST | `/v1/controller/update/apply` | Apply an exact approved review (`id`, `fingerprint`, `requestId`) |
 | GET | `/v1/controller/update/jobs/ID` | Read the requesting login's durable job receipt |
@@ -112,13 +91,3 @@ Controller metadata backups retain update receipts for interruption diagnosis bu
 exclude staged executables, installer logs and collector payloads. Restoring a
 backup does not restore or replay a systemd update unit. Keep the original source
 stopped as required by controller recovery.
-
-### Prerequisite preparation preview
-
-`hostlier server controller migrate prepare --backup-dir NEW_PREPARATION_DIRECTORY
---server default` reads the reversible swap/k3s quarantine plan using the same
-owner-only signed gRPC login. It needs the `migrationPreparation` capability.
-The fixed logical GET route is `/v1/controller/migration/preparation?backupDir=...`;
-there is no remote preparation apply, rollback, uninstall or runtime-migration
-execution route. See [prerequisite preparation](runtime-migration.md#reversible-prerequisite-preparation)
-for the separate local administrator workflow and its retained backups.

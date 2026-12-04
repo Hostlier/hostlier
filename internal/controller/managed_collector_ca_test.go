@@ -17,6 +17,9 @@ type collectorCAProbe struct {
 	deployment model.CollectorDeployment
 }
 
+// Name reports the supported k3s backend for managed collector rendering.
+func (*collectorCAProbe) Name() string { return "k3s" }
+
 // EnsureCollector records the controller-provided CA separately from the renderer's public YAML contract.
 func (r *collectorCAProbe) EnsureCollector(_ context.Context, deployment model.CollectorDeployment) error {
 	r.deployment = deployment

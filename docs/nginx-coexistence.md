@@ -34,13 +34,12 @@ Do not edit the generated include manually. Hostlier detects changes to its reco
 ## Supported existing setup
 
 - Ubuntu 24.04 or 26.04 LTS, amd64 or arm64, with systemd. Missing packages use pins for the selected Ubuntu release.
-- Existing Hostlier Docker deployments configured to reuse the system daemon require a running rootful Linux Docker Engine **28.x or 29.x** at `/var/run/docker.sock`.
 - When reusing Nginx: a running host-installed `/usr/sbin/nginx` managed by `nginx.service`, using `/etc/nginx/nginx.conf` without a custom `-p` prefix. A unit may supply that same config path through `-c` or an expanded environment variable when the running master confirms it. Containerized Nginx is outside this first version.
 - An existing `include /etc/nginx/conf.d/*.conf;` directly inside the main `http` block. Hostlier never inserts it into the user's configuration.
 - An explicit `default_server` for existing wildcard IPv4 listeners on ports 80 and 443. This prevents a new include from changing the existing default site. Preflight reports incompatible layouts without changing them.
-- Certbot already installed at `/usr/bin/certbot`. Hostlier does not install or upgrade existing Nginx/Certbot packages; missing selected runtimes and their dependencies are installed separately.
+- Certbot already installed at `/usr/bin/certbot`. Hostlier does not install or upgrade existing Nginx/Certbot packages; missing k3s dependencies are installed separately.
 
-New Hostlier virtual hosts use IPv4 ports 80 and 443. DNS, public reachability, IPv6 routing, Nginx upgrades and host firewall policy remain operator responsibilities. Init does not change an already initialized proxy or runtime. Standalone Docker installations can use the separate [k3s migration workflow](runtime-migration.md) with backups and rollback.
+New Hostlier virtual hosts use IPv4 ports 80 and 443. DNS, public reachability, IPv6 routing, Nginx upgrades and host firewall policy remain operator responsibilities. Init does not change an already initialized proxy or runtime.
 
 ## Certificates
 

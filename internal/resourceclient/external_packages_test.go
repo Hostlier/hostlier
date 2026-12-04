@@ -24,7 +24,7 @@ func TestExternalPackageRepository(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := packageexec.Runner{Directory: filepath.Join(state, "packages")}
-	manager, err := New(Options{Type: "docker", StateDir: state})
+	manager, err := New(Options{Type: "k3s", StateDir: state})
 	// Read-only package plans must initialize without a running Docker daemon.
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +69,7 @@ func checkExternalWorkflowPackage(t *testing.T, runner packageexec.Runner, state
 	if err != nil || capability.Version != 1 || capability.Name != "postgres" {
 		t.Fatal(capability, err)
 	}
-	request := workflow.Request{Version: 1, Key: "external-repository-check", Step: workflow.Step{ID: "database", Package: "postgres", Config: map[string]any{"mode": "new-instance", "storage": "1Gi"}}, Host: &workflow.HostContext{Runtime: "docker", StateDir: state}}
+	request := workflow.Request{Version: 1, Key: "external-repository-check", Step: workflow.Step{ID: "database", Package: "postgres", Config: map[string]any{"mode": "new-instance", "storage": "1Gi"}}, Host: &workflow.HostContext{Runtime: "k3s", StateDir: state}}
 	plan, err := runner.Plan(context.Background(), request)
 	// Planning may prepare intent but must not need live infrastructure or execute it.
 	if err != nil || len(plan.Digest) != 64 || len(plan.Summary) == 0 {
