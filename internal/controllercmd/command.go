@@ -103,6 +103,8 @@ func runLocalSetup(ctx context.Context, args []string, in io.Reader, out, errOut
 		return true, runControllerUpdate(ctx, args[1:], errOut)
 	case "migrate":
 		return true, runMigration(ctx, args[1:], in, out, errOut, migrationDependencies{})
+	case "app-access":
+		return true, runAppAccess(ctx, args[1:], out, errOut)
 	default:
 		return false, nil
 	}

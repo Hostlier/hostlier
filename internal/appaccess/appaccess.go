@@ -57,9 +57,10 @@ type budget struct {
 
 // Service holds pending codes in memory; a restart only cancels unfinished sign-ins.
 type Service struct {
-	Store  Store
-	Sender emailauth.Sender
-	Now    func() time.Time
+	Store    Store
+	Sender   emailauth.Sender
+	Settings Settings
+	Now      func() time.Time
 
 	sessionKey []byte
 	codeKey    []byte
@@ -78,7 +79,7 @@ func New(st Store, sender emailauth.Sender, sessionKey []byte) *Service {
 	if _, err := rand.Read(codeKey); err != nil {
 		panic(err)
 	}
-	return &Service{Store: st, Sender: sender, Now: time.Now, sessionKey: append([]byte(nil), sessionKey...), codeKey: codeKey, challenges: map[string]*challenge{}, recipients: map[string]budget{}}
+	return &Service{Store: st, Sender: sender, Settings: DefaultSettings(), Now: time.Now, sessionKey: append([]byte(nil), sessionKey...), codeKey: codeKey, challenges: map[string]*challenge{}, recipients: map[string]budget{}}
 }
 
 // CookieName is per app so sessions for one invite-only app never unlock another on the same host.
@@ -165,7 +166,7 @@ func (s *Service) NewLink(app, email string) (string, time.Time, error) {
 		return "", time.Time{}, err
 	}
 	token := base64.RawURLEncoding.EncodeToString(raw)
-	expires := s.Now().Add(LinkTTL)
+	expires := s.Now().Add(s.Settings.LinkTTL)
 	return token, expires, s.Store.CreateAppAccessLink(HashToken(token), app, email, expires)
 }
 
@@ -239,9 +240,9 @@ func (s *Service) Begin(ctx context.Context, app, email, site, linkHash string) 
 		return "", err
 	}
 	code := fmt.Sprintf("%0*d", codeDigits, number.Int64())
-	s.challenges[id] = &challenge{app: app, email: address, linkHash: linkHash, digest: s.digest(id, app, address, code), expires: s.Now().Add(CodeTTL)}
+	s.challenges[id] = &challenge{app: app, email: address, linkHash: linkHash, digest: s.digest(id, app, address, code), expires: s.Now().Add(s.Settings.CodeTTL)}
 	s.mu.Unlock()
-	message := emailauth.Message{Email: address, Code: code, ExpiresInSeconds: int(CodeTTL / time.Second), Controller: site, DeviceName: "Sign in to " + app, Purpose: emailauth.PurposeAppAccess, App: app}
+	message := emailauth.Message{Email: address, Code: code, ExpiresInSeconds: int(s.Settings.CodeTTL / time.Second), Controller: site, DeviceName: "Sign in to " + s.displayName(app), Purpose: emailauth.PurposeAppAccess, App: app}
 	if err := s.Sender.Send(ctx, message); err != nil {
 		s.mu.Lock()
 		delete(s.challenges, id)
@@ -285,9 +286,9 @@ func (s *Service) Verify(app, id, code string) (string, error) {
 		return "", invalid
 	}
 	entry.attempts++
-	expired := !s.Now().Before(entry.expires) || entry.attempts > MaxCodeAttempts
+	expired := !s.Now().Before(entry.expires) || entry.attempts > s.Settings.CodeAttempts
 	valid := !expired && hmac.Equal(entry.digest, s.digest(id, app, entry.email, strings.TrimSpace(code)))
-	if valid || expired || entry.attempts >= MaxCodeAttempts {
+	if valid || expired || entry.attempts >= s.Settings.CodeAttempts {
 		delete(s.challenges, id)
 	}
 	s.mu.Unlock()
@@ -305,4 +306,21 @@ func (s *Service) Verify(app, id, code string) (string, error) {
 		return "", invalid
 	}
 	return entry.email, nil
+}
+
+// Configure applies controller-wide settings; a nil sender keeps the current one.
+func (s *Service) Configure(settings Settings) {
+	if settings.Sender != nil {
+		s.Sender = settings.Sender
+	}
+	settings.Sender = nil
+	s.Settings = settings
+}
+
+// displayName shows the operator's product name alongside the app when branding is configured.
+func (s *Service) displayName(app string) string {
+	if s.Settings.ProductName == "" {
+		return app
+	}
+	return app + " (" + s.Settings.ProductName + ")"
 }

@@ -3,12 +3,43 @@
 Lock an app so only people you invite can open it. Visitors sign in with a code
 sent to their email; there are no passwords and no public paths.
 
-## Prerequisite
+## Prerequisite: app access email
 
-The controller sends sign-in codes through the same email delivery used for
-email enrollment (SMTP or Fused). If it is not configured, deploying an
-invite-only app fails with `ACCESS_EMAIL_UNAVAILABLE`; the app is never
-published openly.
+Invite-only apps send sign-in codes by email. Configure this once per controller in
+`/etc/hostlier/app-access.yaml` (owner-only, `chmod 600`). It is separate from CLI
+email enrollment and has no allowlist: each app's invite list decides who can sign in.
+
+```yaml
+email:
+  provider: smtp                 # or fused
+  from: "Acme Access <access@acme.dev>"
+  smtp:
+    host: smtp.acme.dev
+    port: "465"
+    mode: tls                    # or starttls
+    username: access@acme.dev
+    passwordFile: smtp-password  # or passwordEnv; relative to this file
+# fused: {engineURL, appFamilyID, tokenEnv | tokenFile}
+defaults:                        # all optional
+  sessionTTL: 168h               # 5m–720h; an app's access.sessionTTL wins
+  codeTTL: 10m                   # 1m–1h
+  codeAttempts: 5                # 1–10
+  inviteLinkTTL: 168h            # 1h–720h
+branding:
+  productName: Acme              # shown on the sign-in page and in emails
+```
+
+Check delivery before deploying:
+
+```sh
+sudo hostlier-controller app-access test-email --to you@example.com
+```
+
+The controller reads the file at startup (`--app-access-config` or
+`HOSTLIER_APP_ACCESS_CONFIG` override the path). If it is missing, the controller
+temporarily falls back to the email enrollment sender and logs a warning; that
+fallback will be removed. With neither configured, deploying an invite-only app
+fails with `ACCESS_EMAIL_UNAVAILABLE`.
 
 ## Configure
 
@@ -40,7 +71,7 @@ unused links stop working at once.
 
 1. An unauthenticated request is redirected to `/.hostlier/access/` under the
    app's route.
-2. The visitor enters their email and receives a 6-digit code (valid 10
+2. The visitor enters their email and receives a 6-digit code (by default valid 10
    minutes, 5 attempts). Uninvited addresses see the same page but get no email.
 3. A correct code sets an HttpOnly, Secure, SameSite=Lax cookie scoped to that
    app and route, valid for `sessionTTL`.

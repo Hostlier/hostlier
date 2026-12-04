@@ -21,7 +21,7 @@ import (
 
 const macControllerLabel = "com.hostlier.controller"
 
-var macDaemonFlags = []string{"config", "controller-hostname", "host", "port", "fleet-address", "socket", "tls-cert", "tls-key", "auth-config"}
+var macDaemonFlags = []string{"config", "controller-hostname", "host", "port", "fleet-address", "socket", "tls-cert", "tls-key", "auth-config", "app-access-config"}
 
 type macInitSystem struct {
 	home, executable string
@@ -196,7 +196,7 @@ func (p *macInitPlan) resolveConfiguration(domain string) error {
 	options := p.DaemonOptions
 	options["config"] = defaultValue(options["config"], filepath.Join(p.StateDir, "config.yaml"))
 	options["socket"] = defaultValue(options["socket"], filepath.Join(p.StateDir, "controller.sock"))
-	for _, name := range []string{"config", "socket", "tls-cert", "tls-key", "auth-config"} {
+	for _, name := range []string{"config", "socket", "tls-cert", "tls-key", "auth-config", "app-access-config"} {
 		if options[name] != "" {
 			path, err := filepath.Abs(options[name])
 			if err != nil {
