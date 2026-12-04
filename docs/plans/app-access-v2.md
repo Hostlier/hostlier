@@ -1,6 +1,6 @@
 # App access v2: own email/auth config, and access in front of every workload kind
 
-Status: Part A done except A4 (Fused email app, outside this repo); Part B not started. Builds on invite-only access (`docs/guides/invite-access.md`, branch `integrate/invite-on-trim`).
+Status: Part A done except A4 (Fused email app, outside this repo); Part B implemented on `feat/app-access-tokens` except the B9 live checks. Builds on invite-only access (`docs/guides/invite-access.md`, branch `integrate/invite-on-trim`).
 
 ## Goals
 
@@ -79,15 +79,15 @@ access:
 Webhooks: providers can't do email sign-in. Keep using function `auth: hmac` for those and don't put `access` on webhook functions (validation error if both `access` and `auth: hmac` are set, since HMAC already authenticates the sender).
 
 Tasks
-- [ ] B1 Store: `app_access_tokens` table (hash, app, email, name, expiry, last used); revoke-by-email cascades.
-- [ ] B2 `appaccess`: token issue/verify; check endpoint accepts cookie or bearer; constant-time compare on hashes.
-- [ ] B3 CLI: `hostlier invites token|tokens|revoke-token`; sign-in page section to create a personal token.
-- [ ] B4 Config: allow `access` on gRPC, traffic-policy, function and workflow kinds; add `clients`; the conflict rules above.
-- [ ] B5 nginx-existing renderer: gRPC locations (`grpc_pass`) and traffic-policy locations get the access check with kind-appropriate error responses.
-- [ ] B6 Caddy renderer: same for `buildTrafficPolicyRoute` and gRPC routes.
-- [ ] B7 Functions/workflow API path in the controller: run the access check before `FunctionAuth`.
-- [ ] B8 Tests: per-kind render tests; check endpoint with cookie/token/neither; gRPC client test asserting `UNAUTHENTICATED`; byte-identical output for apps without `access`.
-- [ ] B9 Live checks on nginx-existing: POST body passes through; gRPC streaming survives `auth_request`; revocation is immediate for tokens.
+- [x] B1 Store: `app_access_tokens` table (hash, app, email, name, expiry, last used); revoke-by-email cascades.
+- [x] B2 `appaccess`: token issue/verify; check endpoint accepts cookie or bearer; constant-time compare on hashes.
+- [x] B3 CLI: `hostlier invites token|tokens|revoke-token|grant-tokens|revoke-tokens`; self-service token page for invitees with token permission; dashboard App access panel.
+- [x] B4 Config: allow `access` on gRPC, traffic-policy, function and workflow kinds; add `clients`; the conflict rules above.
+- [x] B5 nginx-existing renderer: gRPC locations (`grpc_pass`) and traffic-policy locations get the access check with kind-appropriate error responses.
+- [x] B6 Caddy renderer: same for `buildTrafficPolicyRoute` and gRPC routes.
+- [x] B7 Functions/workflow API path in the controller: run the access check before `FunctionAuth`.
+- [x] B8 Tests: per-kind render tests; check endpoint with cookie/token/neither; gRPC `UNAUTHENTICATED` mapping asserted at render level (real client in B9); byte-identical output for apps without `access`.
+- [ ] B9 Live checks on nginx-existing and Caddy: POST body passes through the check; gRPC unary and streaming calls survive `auth_request`/forward-auth; a real gRPC client sees `UNAUTHENTICATED` (status 16) without a token; token revocation is immediate; a scheduled function behind access still fires; workflow API with access + bearer.
 
 ## Order
 
@@ -98,6 +98,6 @@ Tasks
 ## Decisions needed
 
 - Fallback to the enrollment sender when `app-access.yaml` is missing: implemented as a logged fallback; decide when to remove it.
-- Should invitees mint their own tokens from the sign-in page, or only operators via CLI?
-- Default token lifetime (proposal: 30 days, max 365) and whether non-expiring service tokens are allowed.
+- Decided: operators always issue tokens; invitees mint their own only with a per-invite token permission.
+- Decided: default token lifetime 30 days, max 365 days, `never` allowed; all tokens die with the invite or the permission.
 - Behavior when access is removed from an app: keep invites (today) or wipe.
