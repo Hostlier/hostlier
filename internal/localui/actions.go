@@ -128,6 +128,9 @@ func (s *Server) actionAPI(r *http.Request) (any, error) {
 	if r.Method == "POST" && len(parts) == 5 && parts[0] == "api" && parts[1] == "swarms" && parts[3] == "members" && validPathSegment(parts[2]) && validPathSegment(parts[4]) {
 		return s.submitApproval(r, map[string]any{"method": "POST", "path": "/v1/swarms/" + url.PathEscape(parts[2]) + "/members/" + url.PathEscape(parts[4]), "body": map[string]any{}})
 	}
+	if result, handled, err := s.appAccessActionAPI(r, parts); handled {
+		return result, err
+	}
 	if r.Method == "POST" && len(parts) == 5 && parts[0] == "api" && parts[1] == "access" && parts[4] == "revoke" {
 		if parts[2] == "clients" && validPathSegment(parts[3]) {
 			return s.submitApproval(r, map[string]any{"method": "POST", "path": "/v1/clients/" + url.PathEscape(parts[3]) + "/revoke", "body": map[string]any{}})

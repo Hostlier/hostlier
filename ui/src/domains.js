@@ -4,6 +4,7 @@ import {formatBytes,formatCpu,formatDuration,formatPercent,hashBadge,imageNode,U
 import {extractNodeSummary} from './metrics.js';
 import {renderWorkflowsInventory,renderWorkflowDetail,renderFunctionsInventory} from './workloads.js';
 import {submitProposal as runProposal} from './proposals.js';
+import {buildAppAccessPanel} from './app-access.js';
 import {buildWorkflowRegisterPanel,buildWorkflowRunPanel,buildWorkflowRunActionsPanel,buildFunctionRegisterPanel} from './workload-forms.js';
 import {renderSwarmsIndex,renderSwarmDetail,renderSecretsPage,renderSecretsTable} from './swarms.js';
 
@@ -36,7 +37,7 @@ export class DomainView {
   if(this.page==='resources')return this.identity?{resource:'/api/resources/'+encodeURIComponent(this.identity),logs:'/api/resources/'+encodeURIComponent(this.identity)+'/logs'}:{resources:'/api/resources'};
   if(this.page==='hosts')return this.identity?{hosts:'/api/hosts',host:'/api/hosts/'+encodeURIComponent(this.identity)}:{hosts:'/api/hosts',metrics:'/api/observability?signal=metrics&limit=200',capabilities:'/api/controller/capabilities'};
   if(this.page==='recovery')return this.identity?{job:'/api/recovery/'+encodeURIComponent(this.identity)}:{policies:'/api/recovery/policies',backups:'/api/recovery/backups',jobs:'/api/recovery/jobs',destinations:'/api/recovery/destinations'};
-  if(this.page==='access')return {clients:'/api/access/clients',grants:'/api/access/authorizations',approval:'/api/access/approval',presets:'/api/access/presets'};
+  if(this.page==='access')return {clients:'/api/access/clients',grants:'/api/access/authorizations',approval:'/api/access/approval',presets:'/api/access/presets',appAccess:'/api/app-access'};
   return {domains:'/api/settings/domains',secrets:'/api/settings/secrets',doctor:'/api/settings/doctor',fused:'/api/fused'};
  }
  async refresh(){
@@ -421,6 +422,7 @@ export class DomainView {
    {id:'grants',label:'Authorization windows',count:grantRows.length,panel:grantsHost},
    {id:'generate',label:'Generate credential',panel:this.buildTokenGeneratorPanel()},
    {id:'approval',label:'Human approval',panel:approvalHost},
+   ...(this.results.appAccess?.status==='fulfilled'?[{id:'app-access',label:'App access',panel:buildAppAccessPanel(this.proposalContext(),{apps:this.results.appAccess.value?.apps||[]})}]:[]),
   ],{active:this.activeTab,onChange:tab=>this.setTab(tab),ariaLabel:'Access sections'});
   this.root.append(tabs.node);
  }

@@ -38,6 +38,9 @@ func pageReadRoute(r *http.Request) (string, error) {
 		return telemetryReadPath(r)
 	}
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if path, ok := appAccessReadPath(parts); ok {
+		return path, nil
+	}
 	// Cron read routes allow bounded nested job/run/log selectors under one deployment identity.
 	if len(parts) >= 4 && parts[0] == "api" && parts[1] == "deployments" && parts[3] == "cron" && validReadIdentity(parts[2]) {
 		return deploymentCronReadPath(parts)

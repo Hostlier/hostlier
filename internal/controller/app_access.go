@@ -90,7 +90,7 @@ func appAccessRoutes(spec model.Project) ([]store.AccessRoute, error) {
 		}
 		if !seen[parsed.Key] {
 			seen[parsed.Key] = true
-			routes = append(routes, store.AccessRoute{Host: parsed.Hostname, Base: parsed.Path})
+			routes = append(routes, store.AccessRoute{Host: parsed.Hostname, Base: parsed.Path, Clients: model.AccessClients(spec, project)})
 		}
 	}
 	sort.SliceStable(routes, func(i, j int) bool {
@@ -105,6 +105,16 @@ func appAccessRoutes(spec model.Project) ([]store.AccessRoute, error) {
 
 // apiAppAccess manages invites live: GET lists, POST invites (optionally with a link), DELETE revokes.
 func (c *Controller) apiAppAccess(r *http.Request, p []string, actor string) (any, error) {
+	if r.Method == "GET" && len(p) == 2 {
+		apps, err := c.store.AppAccessApps()
+		return map[string]any{"apps": apps}, err
+	}
+	if len(p) >= 4 && p[3] == "tokens" {
+		return c.apiAppAccessTokens(r, p, actor)
+	}
+	if len(p) == 6 && p[3] == "invites" && p[5] == "tokens" && (r.Method == "PUT" || r.Method == "DELETE") {
+		return c.apiAppAccessTokenPermission(r, p)
+	}
 	if len(p) < 4 || p[3] != "invites" {
 		return endpointNotFound()
 	}
@@ -122,8 +132,9 @@ func (c *Controller) apiAppAccess(r *http.Request, p []string, actor string) (an
 		return map[string]any{"app": app, "invites": invites}, err
 	case matches(r, p, "POST", 4, "invites"):
 		var body struct {
-			Email string `json:"email"`
-			Link  bool   `json:"link"`
+			Email  string `json:"email"`
+			Link   bool   `json:"link"`
+			Tokens bool   `json:"tokens"`
 		}
 		if err := decode(r, &body); err != nil {
 			return nil, err
@@ -135,8 +146,13 @@ func (c *Controller) apiAppAccess(r *http.Request, p []string, actor string) (an
 		if err := c.store.InviteAppAccess(app, email, c.opts.Now()); err != nil {
 			return nil, err
 		}
+		if body.Tokens {
+			if _, err := c.store.SetAppAccessTokenPermission(app, email, true); err != nil {
+				return nil, err
+			}
+		}
 		c.log("Invited "+email+" to "+app, app, "info")
-		result := map[string]any{"app": app, "email": email, "invited": true}
+		result := map[string]any{"app": app, "email": email, "invited": true, "tokens": body.Tokens}
 		if body.Link {
 			token, expires, err := c.appAccess.NewLink(app, email)
 			if err != nil {

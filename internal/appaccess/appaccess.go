@@ -12,12 +12,14 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"hostlier/internal/emailauth"
+	"hostlier/internal/model"
 	"hostlier/internal/store"
 )
 
@@ -123,9 +125,29 @@ func (s *Service) ParseSession(app, value string) (string, bool) {
 	return parts[1], true
 }
 
-// Allowed is the per-request decision. Any storage error denies.
+// Allowed is the per-request decision for a browser session cookie. Any storage error denies.
 func (s *Service) Allowed(app, host, base, cookie string) bool {
-	if app == "" || cookie == "" || !s.routeKnown(app, host, base) {
+	return s.Decide(app, host, base, cookie, "")
+}
+
+// Decide admits a request carrying a session cookie or an access token, each only where the
+// route's clients accept it. A controller-issued internal credential is accepted on every route.
+func (s *Service) Decide(app, host, base, cookie, token string) bool {
+	route, ok := s.route(app, host, base)
+	if app == "" || !ok {
+		return false
+	}
+	if token != "" {
+		if s.verifyInternal(app, token) {
+			return true
+		}
+		if routeAccepts(route, model.AccessClientToken) {
+			if _, ok := s.VerifyToken(app, token); ok {
+				return true
+			}
+		}
+	}
+	if cookie == "" || !routeAccepts(route, model.AccessClientBrowser) {
 		return false
 	}
 	email, ok := s.ParseSession(app, cookie)
@@ -136,18 +158,31 @@ func (s *Service) Allowed(app, host, base, cookie string) bool {
 	return err == nil && invited
 }
 
+// routeAccepts treats routes recorded before clients existed as browser-only, matching their old behavior.
+func routeAccepts(route store.AccessRoute, client string) bool {
+	if len(route.Clients) == 0 {
+		return client == model.AccessClientBrowser
+	}
+	return slices.Contains(route.Clients, client)
+}
+
 // routeKnown binds edge-supplied identity to a route the controller deployed for that app.
 func (s *Service) routeKnown(app, host, base string) bool {
+	_, ok := s.route(app, host, base)
+	return ok
+}
+
+func (s *Service) route(app, host, base string) (store.AccessRoute, bool) {
 	settings, ok, err := s.Store.AppAccess(app)
 	if err != nil || !ok {
-		return false
+		return store.AccessRoute{}, false
 	}
 	for _, route := range settings.Routes {
 		if route.Host == host && route.Base == base {
-			return true
+			return route, true
 		}
 	}
-	return false
+	return store.AccessRoute{}, false
 }
 
 // SessionTTL returns the configured lifetime for an app.

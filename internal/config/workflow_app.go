@@ -159,5 +159,5 @@ func finalizeWorkflowAppProject(p model.Project) (model.Project, error) {
 	if p.Source.Workflow, err = normalizeCronWorkflow(p.Source.Workflow); err != nil {
 		return p, err
 	}
-	return runProjectValidators(p, validateProjectIdentity, validateProjectResources, validateProjectLimits, validateProjectSecrets)
+	return runProjectValidators(p, validateProjectIdentity, validateProjectResources, validateProjectLimits, validateProjectSecrets, validateProjectAccess)
 }
