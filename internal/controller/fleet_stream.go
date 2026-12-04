@@ -146,14 +146,22 @@ func (c *Controller) fleetTransport(host HostRecord) (http.RoundTripper, error) 
 	return nil, model.Err("HOST_UNAVAILABLE", "Controller has no active outbound connection to this master; inspect its operations before retrying a mutation")
 }
 
-// connectMaster reconnects transport with bounded backoff, without replaying commands.
-func (c *Controller) connectMaster(peer *masterPeer, identity fleet.Identity, endpoint string) {
-	defer c.wg.Done()
+// runPeerLoop executes step repeatedly with bounded exponential backoff until ctx ends.
+func runPeerLoop(ctx context.Context, stagger time.Duration, step func()) {
+	if stagger > 0 {
+		timer := time.NewTimer(stagger)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
 	delay := time.Second
-	for peer.ctx.Err() == nil {
+	for ctx.Err() == nil {
 		started := time.Now()
-		c.runMasterStream(peer, identity, endpoint)
-		if peer.ctx.Err() != nil {
+		step()
+		if ctx.Err() != nil {
 			return
 		}
 		if time.Since(started) > time.Minute {
@@ -161,13 +169,19 @@ func (c *Controller) connectMaster(peer *masterPeer, identity fleet.Identity, en
 		}
 		timer := time.NewTimer(delay)
 		select {
-		case <-peer.ctx.Done():
+		case <-ctx.Done():
 			timer.Stop()
 			return
 		case <-timer.C:
 		}
 		delay = min(delay*2, 30*time.Second)
 	}
+}
+
+// connectMaster reconnects transport with bounded backoff, without replaying commands.
+func (c *Controller) connectMaster(peer *masterPeer, identity fleet.Identity, endpoint string) {
+	defer c.wg.Done()
+	runPeerLoop(peer.ctx, 0, func() { c.runMasterStream(peer, identity, endpoint) })
 }
 
 // runMasterStream serves delegated requests on a controller-initiated connection.

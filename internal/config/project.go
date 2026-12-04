@@ -96,6 +96,41 @@ func normalizeProjectRoute(p model.Project) (model.Project, error) {
 	return p, nil
 }
 
+// validateProjectIngress normalizes ingress.mode and rejects unsupported workload kinds.
+func validateProjectIngress(p model.Project) (model.Project, error) {
+	if p.Ingress == nil {
+		return p, nil
+	}
+	switch strings.ToLower(strings.TrimSpace(p.Ingress.Mode)) {
+	case "", model.IngressModeDirect:
+		p.Ingress = &model.Ingress{Mode: model.IngressModeDirect}
+		return p, nil
+	case model.IngressModeRelay:
+		if p.Kind != "" && p.Kind != model.FunctionKind && p.Kind != model.WorkflowKind {
+			return p, invalid("ingress.mode relay is not supported on kind: " + p.Kind)
+		}
+		p.Ingress = &model.Ingress{Mode: model.IngressModeRelay}
+		return p, nil
+	default:
+		return p, invalid("ingress.mode must be direct or relay")
+	}
+}
+
+// validateProjectIngressRoute ensures relayed ingress always targets at least one routed public endpoint.
+func validateProjectIngressRoute(p model.Project) (model.Project, error) {
+	if !model.Relayed(p) {
+		return p, nil
+	}
+	if model.Public(p) {
+		for _, ep := range model.EndpointProjects(p) {
+			if strings.TrimSpace(ep.Route) != "" {
+				return p, nil
+			}
+		}
+	}
+	return p, invalid("ingress.mode relay requires a public route")
+}
+
 // validateProjectHealth bounds optional HTTP probe paths and readiness timeouts.
 func validateProjectHealth(p model.Project) (model.Project, error) {
 	// Validate health settings only when the optional probe is declared.

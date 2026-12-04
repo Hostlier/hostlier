@@ -89,6 +89,12 @@ func (r *Runtime) publicEndpointsReady(ctx context.Context, p model.Project) err
 		}
 		// Every HTTP route must present a valid certificate before the deployment is committed.
 		target, health := publicReadinessTarget(p, project)
+		if model.Relayed(p) {
+			if err := r.relayLoopbackProbeReady(ctx, target, health); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := r.publicProbeReady(ctx, target, health); err != nil {
 			return err
 		}

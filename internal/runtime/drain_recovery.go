@@ -19,7 +19,13 @@ func (r *Runtime) finishPendingDrain(ctx context.Context, s state, name string, 
 	// Running capacity must still serve its verified route before the old source stops.
 	if app.Status == "running" && model.DesiredReplicas(app.Spec) > 0 {
 		// Certificate or route failure preserves source capacity and its recovery marker.
-		if err := r.publicReady(ctx, app.URL); err != nil {
+		var err error
+		if model.Relayed(app.Spec) {
+			err = r.relayLoopbackProbeReady(ctx, app.URL, false)
+		} else {
+			err = r.publicReady(ctx, app.URL)
+		}
+		if err != nil {
 			return err
 		}
 	}

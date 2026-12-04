@@ -63,3 +63,22 @@ type Runtime interface {
 type TunnelIngressRuntime interface {
 	EnsureTunnelIngress(context.Context, string) error
 }
+
+// RelayEdgeEndpoint captures path and protocol hints so master Caddy/Nginx can preserve gRPC and HTTP/WS routing.
+type RelayEdgeEndpoint struct {
+	Path     string `json:"path"`
+	Protocol string `json:"protocol,omitempty"`
+}
+
+// RelayEdgeRoute describes one master-leased public hostname to publish at the master edge.
+type RelayEdgeRoute struct {
+	Hostname  string              `json:"hostname"`
+	Endpoints []RelayEdgeEndpoint `json:"endpoints,omitempty"`
+}
+
+// RelayIngressRuntime reconciles master-owned relayed hostname routes on Caddy or nginx-existing.
+type RelayIngressRuntime interface {
+	SyncRelayIngress(context.Context, []RelayEdgeRoute) error
+	InspectRelayHost(context.Context, string) error
+	ProbeRelayTLS(context.Context, string) error
+}

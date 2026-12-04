@@ -370,6 +370,8 @@ func (c *Controller) actionLocalReadRoute(r *http.Request, g *Authorization, p [
 	switch p[1] {
 	case "status":
 		return r.Method == "GET" && containsName(g.Actions, model.AppsRead) && actionGrantUnscoped(g)
+	case "relays":
+		return r.Method == "GET" && len(p) == 2 && (containsName(g.Actions, model.AppsRead) || containsName(g.Actions, model.ServersAdd) || containsName(g.Actions, model.ServersRemove)) && actionGrantUnscoped(g)
 	case "logs":
 		return r.Method == "GET" && len(p) == 2 && (containsName(g.Actions, model.AppsRead) || containsName(g.Actions, model.LogsRead)) && actionGrantUnscoped(g)
 	case "telemetry":

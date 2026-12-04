@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"net"
 	"net/url"
 	"sort"
 	"strings"
@@ -43,9 +42,13 @@ func tunnelOrigin(u *url.URL) bool {
 func (c *Controller) validateTunnelNamespace() error {
 	// Inspect every active or accepted deployment before reserving a wildcard.
 	for _, spec := range c.reservedProjects() {
+		specDomains := c.state.Domains
+		if model.Relayed(spec) {
+			specDomains = nil
+		}
 		// Named endpoints reserve hostnames independently of the primary endpoint.
 		for _, endpoint := range model.EndpointProjects(spec) {
-			route, err := config.ParseRoute(endpoint.Route, c.state.Domains, c.state.Hostname)
+			route, err := config.ParseRoute(endpoint.Route, specDomains, c.state.Hostname)
 			if err != nil {
 				return err
 			}
@@ -53,6 +56,11 @@ func (c *Controller) validateTunnelNamespace() error {
 			if c.tunnelHost(route.Hostname) {
 				return model.Err("ROUTE_CONFLICT", "Tunnel domain overlaps a reserved application")
 			}
+		}
+	}
+	for hostname, lease := range c.state.RelayLeases {
+		if lease.Status == relayLeaseActive && c.tunnelHost(hostname) {
+			return model.Err("ROUTE_CONFLICT", "Tunnel domain overlaps an active relayed application")
 		}
 	}
 	return nil
@@ -116,11 +124,7 @@ func (c *Controller) tunnelHost(host string) bool {
 	if c.opts.TunnelDomain == "" {
 		return false
 	}
-	// Normalize an explicit authority port before hostname comparison.
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	host = canonicalHost(host)
 	return host == c.opts.TunnelDomain || strings.HasSuffix(host, "."+c.opts.TunnelDomain)
 }
 

@@ -52,7 +52,10 @@ func (c *Controller) serveHostAgent(w http.ResponseWriter, r *http.Request, pin 
 		http.Error(w, "Host delegation denied", http.StatusForbidden)
 		return
 	}
-	authority := hostAuthority{Actor: "controller:" + actor}
+	authority := hostAuthority{
+		Actor:           "controller:" + actor,
+		RelayAuthorized: r.Header.Get(relayAuthorizedHeader) == "1",
+	}
 	authority.Peer, _ = r.Context().Value(masterPeerKey{}).(*masterPeer)
 	if !agentWatch(r.URL.Path) && (model.RequiresHumanApproval(r.Method, r.URL.Path) || r.Header.Get("X-Hostlier-Generation") != "") {
 		generation, err := strconv.ParseInt(r.Header.Get("X-Hostlier-Generation"), 10, 64)

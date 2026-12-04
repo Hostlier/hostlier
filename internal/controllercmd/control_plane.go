@@ -11,6 +11,7 @@ import (
 	"hostlier/internal/controller"
 	"hostlier/internal/fleet"
 	"hostlier/internal/model"
+	runtimes "hostlier/internal/runtime"
 )
 
 // runControlPlane starts the native daemon with the same TLS fleet and approval APIs as compute hosts.
@@ -44,9 +45,23 @@ func (s *session) runControlPlane() error {
 	if listeners.TLSConfig != nil && listeners.Port != 443 {
 		origin = "https://" + net.JoinHostPort(hostname, strconv.Itoa(listeners.Port))
 	}
+	var relayEdge model.RelayIngressRuntime
+	if proxy := s.flags["proxy"]; proxy != "" {
+		relayEdge, err = runtimes.NewRelayEdgePublisher(runtimes.Options{
+			Proxy:              proxy,
+			StateDir:           stateDir,
+			Hostname:           hostname,
+			ControllerUpstream: net.JoinHostPort(listeners.Host, strconv.Itoa(listeners.Port)),
+			PrivateDomains:     cfg.Private,
+		})
+		if err != nil {
+			return err
+		}
+	}
 	server, err := controller.NewControlPlane(controller.Options{
 		StateDir: stateDir, Config: cfg, ConfigPath: configPath, Hostname: hostname,
 		LogPath: defaultValue(s.flags["log-path"], filepath.Join(stateDir, "controller.log")), EmailEnrollment: enrollment, PublicOrigin: origin,
+		RelayIngress: relayEdge,
 	})
 	if err != nil {
 		return err
@@ -62,7 +77,7 @@ func (s *session) runControlPlane() error {
 
 // controlPlaneListeners validates transport settings before writing controller state.
 func (s *session) controlPlaneListeners() (controller.ListenOptions, error) {
-	for _, name := range []string{"runtime", "proxy", "memory-root", "master-url", "master-fingerprint", "controller-fingerprint", "tunnel-domain", "tunnel-url", "data-config"} {
+	for _, name := range []string{"runtime", "memory-root", "master-url", "master-fingerprint", "controller-fingerprint", "tunnel-domain", "tunnel-url", "data-config"} {
 		if s.flags[name] != "" {
 			return controller.ListenOptions{}, model.Err("CONTROLLER_MODE", "Control-plane mode does not support --"+name)
 		}

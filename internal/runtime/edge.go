@@ -80,30 +80,44 @@ func (r *Runtime) caddy(ctx context.Context, s state) error {
 	return r.checkIdlePublication(r.publishCaddy(ctx, s, r.inviteAccessEdgeRoute))
 }
 
+// readCaddyConfig fetches and decodes the current Caddy JSON configuration.
+func (r *Runtime) readCaddyConfig(ctx context.Context) (map[string]any, error) {
+	data, err := request(ctx, r.web, "GET", r.options.CaddyAdmin+"/config/", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	configuration := map[string]any{}
+	if string(data) != "null" && json.Unmarshal(data, &configuration) != nil {
+		return nil, model.Err("CADDY_CONFIG", "Cannot read Caddy configuration")
+	}
+	return configuration, nil
+}
+
+// ensureHostlierCaddyServer returns or initializes the owned :443 server block after checking conflicts.
+func ensureHostlierCaddyServer(configuration map[string]any) (map[string]any, map[string]any, error) {
+	servers := object(object(object(configuration, "apps"), "http"), "servers")
+	server, ok := servers["hostlier"].(map[string]any)
+	if !ok {
+		if err := rejectForeignHTTPS(servers); err != nil {
+			return nil, nil, err
+		}
+		server = map[string]any{"listen": []string{":443"}}
+		servers["hostlier"] = server
+	}
+	return servers, server, nil
+}
+
 // publishCaddy atomically updates owned routes using the selected direct or gateway application renderer.
 func (r *Runtime) publishCaddy(ctx context.Context, s state, build func(appRecord) (map[string]any, error)) error {
 	r.edgeMu.Lock()
 	defer r.edgeMu.Unlock()
-	data, e := request(ctx, r.web, "GET", r.options.CaddyAdmin+"/config/", nil, nil)
-	// Do not rewrite an edge whose current configuration cannot be read.
+	configuration, e := r.readCaddyConfig(ctx)
 	if e != nil {
 		return e
 	}
-	configuration := map[string]any{}
-	// Require valid JSON unless Caddy explicitly reports an empty configuration.
-	if string(data) != "null" && json.Unmarshal(data, &configuration) != nil {
-		return model.Err("CADDY_CONFIG", "Cannot read Caddy configuration")
-	}
-	servers := object(object(object(configuration, "apps"), "http"), "servers")
-	server, ok := servers["hostlier"].(map[string]any)
-	// Create the owned HTTPS server only when its block does not already exist.
-	if !ok {
-		// Refuse adoption if another server already owns public HTTPS.
-		if err := rejectForeignHTTPS(servers); err != nil {
-			return err
-		}
-		server = map[string]any{"listen": []string{":443"}}
-		servers["hostlier"] = server
+	servers, server, e := ensureHostlierCaddyServer(configuration)
+	if e != nil {
+		return e
 	}
 	routes := externalRoutes(server)
 	// Keep the reserved controller route active when a controller hostname is configured.
@@ -113,8 +127,15 @@ func (r *Runtime) publishCaddy(ctx context.Context, s state, build func(appRecor
 		routes = append(routes, ctrlRoute)
 	}
 	apps := expandedApplications(s)
-	// Render active application routes in specificity order.
+	directApps := make([]appRecord, 0, len(apps))
+	relayedApps := make([]appRecord, 0)
+	// Render active application routes in specificity order, isolating relayed apps onto loopback.
 	for _, a := range apps {
+		if model.Relayed(a.Spec) {
+			relayedApps = append(relayedApps, a)
+			continue
+		}
+		directApps = append(directApps, a)
 		route, e := build(a)
 		// Stop before loading any configuration if one owned route is invalid.
 		if e != nil {
@@ -124,9 +145,34 @@ func (r *Runtime) publishCaddy(ctx context.Context, s state, build func(appRecor
 		r.gatePrivateRoute(a, route)
 		routes = append(routes, route)
 	}
+	// Render master-leased relay hostnames alongside local apps so reloads never clobber leases.
+	for _, lease := range r.relayRoutes {
+		relayRoute := buildMasterRelayCaddyRoute(lease, r.options.ControllerUpstream)
+		r.gatePrivateHost(lease.Hostname, relayRoute)
+		routes = append(routes, relayRoute)
+	}
 	server["routes"] = routes
 	server["protocols"] = edgeHTTPVersions(s)
-	private, e := r.renderPrivateEdge(r.edgeHosts(apps))
+	if len(relayedApps) > 0 {
+		relayWorkerRoutes := make([]any, 0, len(relayedApps))
+		for _, a := range relayedApps {
+			route, e := build(a)
+			if e != nil {
+				return e
+			}
+			relayWorkerRoutes = append(relayWorkerRoutes, route)
+		}
+		servers["hostlier_relay"] = map[string]any{
+			"listen":          []string{r.options.RelayLoopback},
+			"automatic_https": map[string]any{"disable": true},
+			"protocols":       []string{"h1", "h2c"},
+			"trusted_proxies": map[string]any{"source": "static", "ranges": []string{"127.0.0.1/32", "::1/128"}},
+			"routes":          relayWorkerRoutes,
+		}
+	} else {
+		delete(servers, "hostlier_relay")
+	}
+	private, e := r.renderPrivateEdge(r.edgeHosts(directApps))
 	// Unreadable private certificate material stops publication instead of dropping the domain.
 	if e != nil {
 		return e
@@ -158,10 +204,29 @@ func (r *Runtime) publicProbeReady(ctx context.Context, target string, health bo
 	}
 	ctx, stop := context.WithTimeout(ctx, r.options.HealthTimeout)
 	defer stop()
+	client := r.freshProbeClient()
+	defer closeProbeClient(client)
+	// Private routes are verified through the local edge against the domain's own trust roots.
+	privateClient, private, err := r.privateProbeClient(ctx, target, client)
+	if err != nil {
+		return err
+	}
+	if private {
+		client = privateClient
+	}
+	if r.probeHTTPTarget(ctx, client, target, "", health) {
+		return nil
+	}
+	// Private routes never depend on public DNS or inbound internet reachability.
+	if private {
+		return model.Err("HTTPS_NOT_READY", "Private HTTPS not ready; verify the private domain certificate settings and that the edge trusts its root")
+	}
+	return model.Err("HTTPS_NOT_READY", "HTTPS not ready; verify DNS, certificate validation and external TCP 80/443")
+}
+
+func (r *Runtime) freshProbeClient() *http.Client {
 	client := *r.web
-	// A redirect to a login page or another host does not prove this route is healthy.
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	// Reusing a connection can keep probing a retiring proxy worker after a reload.
 	transport := client.Transport
 	if transport == nil {
 		transport = http.DefaultTransport
@@ -170,55 +235,52 @@ func (r *Runtime) publicProbeReady(ctx context.Context, target string, health bo
 		fresh := base.Clone()
 		fresh.DisableKeepAlives = true
 		client.Transport = fresh
-		defer fresh.CloseIdleConnections()
 	}
-	// Private routes are verified through the local edge against the domain's own trust roots.
-	privateClient, private, err := r.privateProbeClient(ctx, target, &client)
-	if err != nil {
-		return err
+	return &client
+}
+
+func closeProbeClient(client *http.Client) {
+	if base, ok := client.Transport.(*http.Transport); ok {
+		base.CloseIdleConnections()
 	}
-	if private {
-		client = *privateClient
-	}
+}
+
+// probeHTTPTarget requires three consecutive passing responses on fresh connections.
+func (r *Runtime) probeHTTPTarget(ctx context.Context, client *http.Client, targetURL, hostOverride string, health bool) bool {
 	consecutive := 0
-	// Retry certificate issuance and public routing within the configured readiness window.
 	for ctx.Err() == nil {
 		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
-		req, err := http.NewRequestWithContext(probe, "GET", target, nil)
+		req, err := http.NewRequestWithContext(probe, http.MethodGet, targetURL, nil)
 		if err != nil {
 			cancel()
-			return err
+			return false
+		}
+		if hostOverride != "" {
+			req.Host = hostOverride
 		}
 		req.Close = true
-		res, e := client.Do(req)
-		ok := e == nil && res.StatusCode < 500
+		res, doErr := client.Do(req)
+		ok := doErr == nil && res.StatusCode < 500
 		if ok && health {
 			ok = res.StatusCode >= 200 && res.StatusCode < 300
 		}
-		// Inspect HTTPS status only when TLS and the HTTP request completed.
-		if e == nil {
+		if doErr == nil {
 			res.Body.Close()
 		}
 		cancel()
-		// One successful request can race a retiring Pod or asynchronous edge reload.
 		if ok {
 			consecutive++
 			if consecutive == 3 {
-				return nil
+				return true
 			}
 		} else {
 			consecutive = 0
 		}
-		// Honor cancellation while waiting for certificate or public-route readiness.
-		if e = pause(ctx, 500*time.Millisecond); e != nil {
+		if pause(ctx, 500*time.Millisecond) != nil {
 			break
 		}
 	}
-	// Private routes never depend on public DNS or inbound internet reachability.
-	if private {
-		return model.Err("HTTPS_NOT_READY", "Private HTTPS not ready; verify the private domain certificate settings and that the edge trusts its root")
-	}
-	return model.Err("HTTPS_NOT_READY", "HTTPS not ready; verify DNS, certificate validation and external TCP 80/443")
+	return false
 }
 
 // rejectForeignHTTPS refuses automatic adoption of an existing HTTPS listener.
@@ -252,7 +314,7 @@ func externalRoutes(server map[string]any) []any {
 			m, _ := route.(map[string]any)
 			id, _ := m["@id"].(string)
 			// Preserve unrelated route definitions in their original order.
-			if !strings.HasPrefix(id, "hostlier-app-") && id != "hostlier-controller" {
+			if !strings.HasPrefix(id, "hostlier-app-") && !strings.HasPrefix(id, "hostlier-relay-") && id != "hostlier-controller" {
 				routes = append(routes, route)
 			}
 		}

@@ -90,7 +90,7 @@ func validateFunctionProject(p model.Project) (model.Project, error) {
 	}
 	return runProjectValidators(p,
 		normalizeFusedConnection, validateManagedConfigs, validateContainerSecurity,
-		validateProjectIdentity, normalizeProjectRoute, validateProjectHealth,
+		validateProjectIdentity, normalizeProjectRoute, validateProjectIngressRoute, validateProjectHealth,
 		validateProjectResources, validateIdlePolicy, validateProjectLimits,
 		validateProjectEnvironment, validateProjectSecrets,
 		validateProjectDependencies, validateProjectBindings, validateProjectAccess,

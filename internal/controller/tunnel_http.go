@@ -2,7 +2,6 @@ package controller
 
 import (
 	"crypto/subtle"
-	"net"
 	"net/http"
 	"strings"
 
@@ -65,11 +64,7 @@ func (c *Controller) authenticateTunnel(r *http.Request, name string) (*tunnel.B
 
 // serveTunnelApp selects an exact live hostname and releases management locks before streaming.
 func (c *Controller) serveTunnelApp(w http.ResponseWriter, r *http.Request) {
-	host := strings.TrimSuffix(strings.ToLower(r.Host), ".")
-	// Normalize an explicit authority port before hostname comparison.
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
+	host := canonicalHost(r.Host)
 	name := strings.TrimSuffix(host, "."+c.opts.TunnelDomain)
 	c.mu.Lock()
 	lease, exists := c.state.Tunnels[name]

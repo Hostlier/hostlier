@@ -26,6 +26,7 @@ func TestHostlierJSONSchemaAndJSONManifestDecoding(t *testing.T) {
 			"swarm": "core",
 			"source": {"image": "ghcr.io/acme/analytics:1.0"},
 			"endpoint": {"exposure": "public", "port": 3000, "route": "https://analytics.apps.example.com", "protocol": "http", "websocket": true, "streaming": true},
+			"ingress": {"mode": "relay"},
 			"resources": {"cpu": "0.5", "memory": "256Mi"},
 			"access": {"mode": "invite", "invites": ["ada@example.com"], "sessionTTL": "168h", "clients": ["browser", "token"]},
 			"dependencies": {

@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"net"
 	"net/url"
 	"time"
@@ -23,22 +22,13 @@ func (r *Runtime) EnsureTunnelIngress(ctx context.Context, publicURL string) err
 	}
 	r.edgeMu.Lock()
 	defer r.edgeMu.Unlock()
-	data, err := request(ctx, r.web, "GET", r.options.CaddyAdmin+"/config/", nil, nil)
+	configuration, err := r.readCaddyConfig(ctx)
 	if err != nil {
 		return err
 	}
-	configuration := map[string]any{}
-	if string(data) != "null" && json.Unmarshal(data, &configuration) != nil {
-		return model.Err("CADDY_CONFIG", "Cannot read Caddy configuration")
-	}
-	servers := object(object(object(configuration, "apps"), "http"), "servers")
-	server, ok := servers["hostlier"].(map[string]any)
-	if !ok {
-		if err := rejectForeignHTTPS(servers); err != nil {
-			return err
-		}
-		server = map[string]any{"listen": []string{":443"}}
-		servers["hostlier"] = server
+	_, server, err := ensureHostlierCaddyServer(configuration)
+	if err != nil {
+		return err
 	}
 	host := u.Hostname()
 	routes, _ := server["routes"].([]any)
@@ -78,18 +68,14 @@ func (r *Runtime) RemoveTunnelIngress(ctx context.Context, publicURL string) err
 	}
 	r.edgeMu.Lock()
 	defer r.edgeMu.Unlock()
-	data, err := request(ctx, r.web, "GET", r.options.CaddyAdmin+"/config/", nil, nil)
+	configuration, err := r.readCaddyConfig(ctx)
 	if err != nil {
+		if hasCode(err, "CADDY_CONFIG") {
+			return nil
+		}
 		return err
 	}
-	configuration := map[string]any{}
-	if string(data) != "null" && json.Unmarshal(data, &configuration) != nil {
-		return nil
-	}
-	apps, _ := configuration["apps"].(map[string]any)
-	httpApp, _ := apps["http"].(map[string]any)
-	servers, _ := httpApp["servers"].(map[string]any)
-	server, _ := servers["hostlier"].(map[string]any)
+	server, _ := object(object(object(configuration, "apps"), "http"), "servers")["hostlier"].(map[string]any)
 	if server == nil {
 		return nil
 	}

@@ -14,15 +14,16 @@ import (
 
 // PlanningJob retains actor-bound preparation independently of an HTTP connection.
 type PlanningJob struct {
-	ID         string       `json:"id"`
-	Status     string       `json:"status"`
-	PlanID     string       `json:"planId,omitempty"`
-	Error      *model.Error `json:"error,omitempty"`
-	Actor      string       `json:"actor,omitempty"`
-	RequestID  string       `json:"requestId,omitempty"`
-	IntentHash string       `json:"intentHash,omitempty"`
-	Intent     string       `json:"intent,omitempty"`
-	Generation int64        `json:"generation"`
+	ID              string       `json:"id"`
+	Status          string       `json:"status"`
+	PlanID          string       `json:"planId,omitempty"`
+	Error           *model.Error `json:"error,omitempty"`
+	Actor           string       `json:"actor,omitempty"`
+	RequestID       string       `json:"requestId,omitempty"`
+	IntentHash      string       `json:"intentHash,omitempty"`
+	Intent          string       `json:"intent,omitempty"`
+	Generation      int64        `json:"generation"`
+	RelayAuthorized bool         `json:"relayAuthorized,omitempty"`
 }
 
 // planningRequest provides an idempotency identity for an encrypted deployment intent.
@@ -83,11 +84,12 @@ func (c *Controller) acceptPlanning(r *http.Request, actor string) (any, error) 
 	if len(c.state.PlanningJobs) >= 1000 {
 		return nil, model.Err("RATE_LIMITED", "Planning job capacity reached")
 	}
-	return c.startPlanning(request, actor, hash)
+	auth, _ := r.Context().Value(fleetContext{}).(hostAuthority)
+	return c.startPlanning(request, actor, hash, auth.RelayAuthorized)
 }
 
 // startPlanning encrypts accepted intent and schedules work only after durable persistence.
-func (c *Controller) startPlanning(request planningRequest, actor, hash string) (any, error) {
+func (c *Controller) startPlanning(request planningRequest, actor, hash string, relayAuthorized bool) (any, error) {
 	// Shutdown cannot accept work that has no live background lifetime.
 	if c.closed {
 		return nil, model.Err("REQUEST_FAILED", "Controller is shutting down")
@@ -100,7 +102,7 @@ func (c *Controller) startPlanning(request planningRequest, actor, hash string) 
 	if err != nil {
 		return nil, err
 	}
-	job := &PlanningJob{ID: random(), Status: "queued", Actor: actor, RequestID: request.RequestID, IntentHash: hash, Intent: sealed, Generation: c.state.Generation}
+	job := &PlanningJob{ID: random(), Status: "queued", Actor: actor, RequestID: request.RequestID, IntentHash: hash, Intent: sealed, Generation: c.state.Generation, RelayAuthorized: relayAuthorized}
 	c.state.PlanningJobs[job.ID] = job
 	// The accepted job survives a lost POST response or an immediate controller restart.
 	if err := c.store.Save(c.state); err != nil {
@@ -167,6 +169,9 @@ func (c *Controller) executePlanning(ctx context.Context, job *PlanningJob) (*Pl
 	raw, err := c.store.Decrypt(job.Intent)
 	if err != nil {
 		return nil, err
+	}
+	if job.RelayAuthorized {
+		ctx = context.WithValue(ctx, fleetContext{}, hostAuthority{Actor: job.Actor, RelayAuthorized: true})
 	}
 	request, err := http.NewRequestWithContext(ctx, "POST", "/v1/plans", bytes.NewBufferString(raw))
 	if err != nil {

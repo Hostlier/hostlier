@@ -16,6 +16,8 @@ import (
 	"hostlier/internal/tunnel"
 	"hostlier/internal/workflowrun"
 	"hostlier/pkg/workflow"
+
+	"golang.org/x/net/http2"
 )
 
 // Options configures runtime dependencies, persistence and bounded controller deadlines.
@@ -53,6 +55,10 @@ type Options struct {
 	CronHTTPClient *http.Client
 	// PackageHTTPClient optionally overrides the SSRF-guarded package pull HTTP client for tests.
 	PackageHTTPClient *http.Client
+	// RelayLoopback overrides the worker's local loopback edge address (defaults to 127.0.0.1:20180).
+	RelayLoopback string
+	// RelayIngress optionally overrides the edge publisher used to sync master relay routes.
+	RelayIngress model.RelayIngressRuntime
 }
 
 // ListenOptions selects protected local and TLS remote API listeners.
@@ -75,6 +81,10 @@ type Controller struct {
 	workflowCronWake       chan struct{}
 	fleetAddress           string
 	fleetSessions          map[string]*fleetSession
+	relayPools             map[string]*ingressPool
+	relayTransportOnce     sync.Once
+	relayHTTPTransport     *http.Transport
+	relayH2CTransport      *http2.Transport
 	master                 masterListener
 	agentOnly              bool
 	tunnelBrokers          map[string]*tunnel.Broker

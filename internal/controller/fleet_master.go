@@ -117,6 +117,7 @@ func (c *Controller) switchMaster(pin, endpoint string) error {
 	if peer != nil && endpoint != "" {
 		c.wg.Add(1)
 		go c.connectMaster(peer, identity, endpoint)
+		c.startMasterIngress(peer, identity, endpoint)
 	}
 	return nil
 }

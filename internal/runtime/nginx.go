@@ -17,8 +17,15 @@ func (r *Runtime) nginx(ctx context.Context, s state) error {
 	routes := []edge.Route{}
 	// Runtime service endpoints retain balancing responsibility on Kubernetes.
 	for _, app := range expandedApplications(s) {
+		if model.Relayed(app.Spec) {
+			continue
+		}
 		routes = append(routes, edge.Route{Project: app.Spec, Upstreams: []string{app.Upstream}, Unavailable: model.DesiredReplicas(app.Spec) == 0})
 	}
+	r.edgeMu.Lock()
+	relays := append([]model.RelayEdgeRoute(nil), r.relayRoutes...)
+	r.edgeMu.Unlock()
+	routes = append(routes, relayNginxRoutes(relays, r.options.ControllerUpstream)...)
 	return edge.ApplyShared(ctx, edge.SharedOptions{}, r.options.Hostname, r.options.ControllerUpstream, routes)
 }
 

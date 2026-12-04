@@ -27,9 +27,10 @@ type fleetContext struct{}
 
 // hostAuthority carries the proposing actor and optional expected host generation across verified mTLS.
 type hostAuthority struct {
-	Peer       *masterPeer
-	Actor      string
-	Generation *int64
+	Peer            *masterPeer
+	Actor           string
+	Generation      *int64
+	RelayAuthorized bool
 }
 
 // initializeFleet keeps transport private keys encrypted alongside other controller secrets.
@@ -90,7 +91,9 @@ func (c *Controller) apiHosts(r *http.Request, p []string, actor string) (any, e
 				session.cancel()
 				delete(c.fleetSessions, pin)
 			}
+			c.closeRelayPool(pin)
 		}
+		removedRelays := c.removeRelayLeasesForHostLocked(p[2])
 		// Evaluate each retained grant without expanding its signed scope.
 		for _, grant := range c.state.Authorizations {
 			if grant.Host == p[2] {
@@ -99,6 +102,9 @@ func (c *Controller) apiHosts(r *http.Request, p []string, actor string) (any, e
 		}
 		c.state.Generation++
 		c.log("Host enrollment revoked: "+p[2], "", "warn")
+		if removedRelays {
+			_ = c.syncMasterRelayLocked(r.Context(), nil)
+		}
 		return map[string]bool{"revoked": true}, nil
 	}
 	return endpointNotFound()
@@ -148,9 +154,16 @@ func (c *Controller) proxyHost(r *http.Request, id, inner, actor string) (any, e
 	if err != nil || len(body) > maxRequestBytes {
 		return nil, model.Err("INVALID_REQUEST", "Host request exceeds its bounded limit")
 	}
-	result, err := c.fleetRequest(r.Context(), host, r.Method, fleetForwardPath(r, inner), body, actor, binding)
-	if err == nil {
-		err = c.trackRemoteBackupPolicy(r, host, inner, result)
+	prep, err := c.prepareFleetRelay(r, id, inner, actor, host, body)
+	if err != nil {
+		return nil, err
+	}
+	result, err := c.fleetRequestWithRelay(r.Context(), host, r.Method, fleetForwardPath(r, inner), body, actor, binding, prep.authorized)
+	if err = c.finalizeFleetRelay(r.Context(), id, r.Method, inner, host, body, result, err, prep); err != nil {
+		return nil, err
+	}
+	if err = c.trackRemoteBackupPolicy(r, host, inner, result); err != nil {
+		return nil, err
 	}
 	if err == nil && r.Method == "GET" {
 		if device := c.state.Clients[actor]; device != nil {
@@ -167,6 +180,10 @@ func (c *Controller) proxyHost(r *http.Request, id, inner, actor string) (any, e
 
 // fleetRequest pins both peers, preserves actor identity and never retries an ambiguous mutation.
 func (c *Controller) fleetRequest(ctx context.Context, host HostRecord, method, path string, body []byte, actor string, binding *fleetBinding) (any, error) {
+	return c.fleetRequestWithRelay(ctx, host, method, path, body, actor, binding, false)
+}
+
+func (c *Controller) fleetRequestWithRelay(ctx context.Context, host HostRecord, method, path string, body []byte, actor string, binding *fleetBinding, relayAuthorized bool) (any, error) {
 	transport, err := c.fleetTransport(host)
 	if err != nil {
 		return nil, err
@@ -177,6 +194,9 @@ func (c *Controller) fleetRequest(ctx context.Context, host HostRecord, method, 
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-Hostlier-Actor", strings.TrimPrefix(c.store.Authenticate("fleet-actor|"+actor), "hmac:"))
+	if relayAuthorized {
+		request.Header.Set(relayAuthorizedHeader, "1")
+	}
 	if binding != nil {
 		data, _ := json.Marshal(binding.Generation)
 		request.Header.Set("X-Hostlier-Generation", string(data))
@@ -246,6 +266,11 @@ func (c *Controller) reviewHostIntent(request humanRequest, actor string, review
 			return nil, model.Err("STALE_PLAN", "Host plan changed or expired; prepare a new plan")
 		}
 		review["plan"] = result
+		if plan, decoded := decodePlanObject(result); decoded {
+			if summaries := relayLeaseSummaries(id, plan.Spec); len(summaries) > 0 {
+				review["relayLeases"] = summaries
+			}
+		}
 	}
 	if len(parts) >= 3 && parts[1] == "apps" {
 		result, err := c.fleetRequest(c.ctx, host, "GET", "/v1/apps/"+parts[2], nil, actor, request.Target)

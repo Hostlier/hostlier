@@ -90,6 +90,9 @@ func verifyPeer(raw [][]byte, pin string, usage x509.ExtKeyUsage) error {
 	return errors.New("fleet peer certificate has the wrong role")
 }
 
+// IngressALPN identifies dedicated reverse HTTP/2 connections carrying public app traffic.
+const IngressALPN = "hostlier-ingress"
+
 // TLS configures strict pin verification independently of public certificate authorities.
 func TLS(identity Identity, peerPin string, server bool) (*tls.Config, error) {
 	if !ValidPin(peerPin) {
@@ -112,6 +115,16 @@ func TLS(identity Identity, peerPin string, server bool) (*tls.Config, error) {
 	return cfg, nil
 }
 
+// IngressClientTLS configures a worker-initiated pinned mTLS connection for app ingress traffic.
+func IngressClientTLS(identity Identity, peerPin string) (*tls.Config, error) {
+	cfg, err := TLS(identity, peerPin, false)
+	if err != nil {
+		return nil, err
+	}
+	cfg.NextProtos = []string{IngressALPN}
+	return cfg, nil
+}
+
 // ServerTLS admits only currently enrolled identities. The callback is also
 // checked when a session registers, closing the handshake/revocation race.
 func ServerTLS(identity Identity, enrolled func(string) bool) (*tls.Config, error) {
@@ -119,7 +132,7 @@ func ServerTLS(identity Identity, enrolled func(string) bool) (*tls.Config, erro
 	if err != nil {
 		return nil, err
 	}
-	return &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, NextProtos: []string{"h2"}, ClientAuth: tls.RequireAnyClientCert,
+	return &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, NextProtos: []string{"h2", IngressALPN}, ClientAuth: tls.RequireAnyClientCert,
 		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
 			if len(raw) == 0 {
 				return errors.New("fleet peer certificate required")

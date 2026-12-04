@@ -47,7 +47,7 @@ func (c *Controller) makePlan(r *http.Request, actor string) (any, error) {
 	if c.busy(spec.Name) {
 		return nil, model.Err("APP_BUSY", "Application has active operation")
 	}
-	route, err := c.routeFree(spec)
+	route, err := c.routeFreeForContext(r.Context(), spec)
 	// Stop planning when immutable runtime inputs cannot be resolved.
 	if err != nil {
 		return nil, err
@@ -158,7 +158,7 @@ func (c *Controller) applyPlan(r *http.Request, id, actor string) (any, error) {
 	// Recheck public route reservations only for application deployments.
 	if !resourcePlanKind(plan.Kind) && plan.Spec.Kind != "memory" {
 		// Preserve route reservations held by other active or accepted applications.
-		if _, err := c.routeFree(plan.Spec); err != nil {
+		if _, err := c.routeFreeForContext(r.Context(), plan.Spec); err != nil {
 			return nil, err
 		}
 	}

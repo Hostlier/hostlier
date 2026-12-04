@@ -14,8 +14,9 @@ import (
 func (c *Controller) validateDomains(domains []string) error {
 	// Include every retained application when enforcing the shared state invariant.
 	for _, app := range c.state.Applications {
-		// Keep the routes of active applications authorized after domain changes.
-		if app.Status != "deleted" && model.Public(app.Spec) {
+		// Keep the routes of active direct applications authorized after domain changes;
+		// relayed applications have their domains authorized on the master controller.
+		if app.Status != "deleted" && model.Public(app.Spec) && !model.Relayed(app.Spec) {
 			// Reject this path: Configured domains no longer authorize an active application.
 			if err := validateProjectDomains(app.Spec, domains, c.state.Hostname); err != nil {
 				return model.Err("DOMAIN_IN_USE", "Configured domains no longer authorize an active application")
@@ -23,13 +24,16 @@ func (c *Controller) validateDomains(domains []string) error {
 		}
 	}
 	for _, op := range c.state.Operations {
-		// Keep domains reserved by accepted or recoverable deployments.
-		if reservedPublicOperation(op) {
+		// Keep domains reserved by accepted or recoverable direct deployments.
+		if reservedPublicOperation(op) && !model.Relayed(op.Spec) {
 			// Reject this path: Configured domains no longer authorize an accepted deployment.
 			if err := validateProjectDomains(op.Spec, domains, c.state.Hostname); err != nil {
 				return model.Err("DOMAIN_IN_USE", "Configured domains no longer authorize an accepted deployment")
 			}
 		}
+	}
+	if err := c.validateRelayDomainsLocked(domains); err != nil {
+		return err
 	}
 	return nil
 }

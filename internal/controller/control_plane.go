@@ -55,7 +55,7 @@ func (c *Controller) checkControlPlaneRoute(resource string) error {
 	}
 	switch resource {
 	case "access", "approvals", "authorizations", "clients", "doctor", "domains", "email",
-		"fleet-joins", "hosts", "human", "logs", "pairing", "status", "swarms":
+		"fleet-joins", "hosts", "human", "logs", "pairing", "relays", "status", "swarms":
 		return nil
 	default:
 		return controlPlaneWorkloadError()

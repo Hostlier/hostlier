@@ -31,14 +31,14 @@ type Options struct {
 	// DockerLogin is the read-only server-account login source selected during installation.
 	DockerLogin            *dockerlogin.Source
 	KubeBinary, Kubeconfig string
-	KubeRun                 func(context.Context, []string, []byte) ([]byte, error)
+	KubeRun                func(context.Context, []string, []byte) ([]byte, error)
 	// WorkflowCommand injects private pod streaming and containerd commands for execution tests.
 	WorkflowCommand                                                                   func(context.Context, []string, io.Reader, io.Writer) error
 	Type, StateDir, CaddyAdmin, ControllerUpstream, Hostname, ProbeHost, UpstreamHost string
-	Proxy, NginxDirectory                                                                         string
-	SkipPublicHTTPSProbe                                                                          bool
-	HealthTimeout                                                                                 time.Duration
-	RegistryCredentials                                                                           map[string]RegistryCredential
+	Proxy, NginxDirectory, RelayLoopback                                              string
+	SkipPublicHTTPSProbe                                                              bool
+	HealthTimeout                                                                     time.Duration
+	RegistryCredentials                                                               map[string]RegistryCredential
 	// PrivateDomains restricts routes under these domains to operator networks with operator-selected certificates.
 	PrivateDomains map[string]model.PrivateDomain
 }
@@ -52,6 +52,8 @@ type Runtime struct {
 	edgeMu           sync.Mutex
 	// privateApplied is the private-certificate fingerprint last loaded into Caddy, guarded by edgeMu.
 	privateApplied string
+	// relayRoutes holds master-leased hostnames reconciled alongside local apps, guarded by edgeMu.
+	relayRoutes []model.RelayEdgeRoute
 	// testEdgePort overrides the local HTTPS edge port in tests only.
 	testEdgePort  string
 	stateFilename string
@@ -288,6 +290,9 @@ func runtimeDefaults(o Options) Options {
 	}
 	if o.HealthTimeout == 0 {
 		o.HealthTimeout = 60 * time.Second
+	}
+	if o.RelayLoopback == "" {
+		o.RelayLoopback = model.DefaultRelayLoopback
 	}
 	return o
 }

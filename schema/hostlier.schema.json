@@ -97,6 +97,19 @@
         ]
       }
     },
+    "ingress": {
+      "title": "Ingress Routing Mode",
+      "description": "Controls whether public DNS and TLS terminate directly on the workload host (direct, default) or on the master controller over reverse HTTP/2 (relay).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["direct", "relay"],
+          "default": "direct"
+        }
+      }
+    },
     "access": {
       "title": "Visitor Access",
       "description": "Lock every routed endpoint to invited email addresses and/or personal access tokens. Absent or mode: public means unrestricted.",
@@ -732,6 +745,7 @@
         "route": { "type": "string", "maxLength": 2048 },
         "proxy": { "type": "object", "additionalProperties": false, "properties": { "stripPrefix": { "type": "boolean" } } },
         "auth": { "$ref": "#/$defs/functionAuth" },
+        "ingress": { "$ref": "#/$defs/ingress" },
         "access": { "$ref": "#/$defs/access" },
         "idleTimeout": { "type": "string", "default": "5m", "description": "Scale-to-zero idle window Go duration between 1s and 720h (defaults to 5m)." },
         "sleepAfter": { "type": "string", "description": "Alias for idleTimeout; if both are set they must match." },
@@ -786,6 +800,7 @@
         "schedule": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Optional recurring cron expression." },
         "timeZone": { "type": "string", "maxLength": 128, "default": "Etc/UTC", "description": "IANA time zone (only valid when schedule is set)." },
         "api": { "$ref": "#/$defs/workflowAPI" },
+        "ingress": { "$ref": "#/$defs/ingress" },
         "access": { "$ref": "#/$defs/access", "description": "Optional invite/token access gating (requires api.route; incompatible with api.auth.mode: hmac)." },
         "secrets": { "$ref": "#/$defs/secretsMap" },
         "resources": { "$ref": "#/$defs/limits" },
@@ -974,6 +989,7 @@
           "additionalProperties": { "$ref": "#/$defs/dependency" }
         },
         "bindings": { "$ref": "#/$defs/bindingsMap" },
+        "ingress": { "$ref": "#/$defs/ingress" },
         "access": { "$ref": "#/$defs/access" },
         "workflow": { "$ref": "#/$defs/deploymentWorkflow" },
         "fused": { "$ref": "#/$defs/fusedConnection" },
@@ -1042,6 +1058,7 @@
           "additionalProperties": { "$ref": "#/$defs/dependency" }
         },
         "bindings": { "$ref": "#/$defs/bindingsMap" },
+        "ingress": { "$ref": "#/$defs/ingress" },
         "access": { "$ref": "#/$defs/access" },
         "workflow": { "$ref": "#/$defs/deploymentWorkflow" },
         "fused": { "$ref": "#/$defs/fusedConnection" },

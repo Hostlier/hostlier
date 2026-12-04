@@ -102,6 +102,10 @@ func (c *Controller) initializeServices() error {
 	if err := c.initializeFleet(); err != nil {
 		return err
 	}
+	// Restore master-owned relayed hostname leases onto the edge before accepting traffic.
+	if err := c.initializeRelays(); err != nil {
+		return err
+	}
 	// Existing client credentials never acquire human authority during migration.
 	if err := c.initializeHuman(); err != nil {
 		return err
@@ -251,7 +255,7 @@ func (c *Controller) Listen(o ListenOptions) error {
 			return err
 		}
 		c.fleetAddress = l.Addr().String()
-		listeners = append(listeners, tls.NewListener(l, cfg))
+		listeners = append(listeners, newFleetMuxListener(c.ctx, l, cfg, c.acceptIngressConn))
 		handlers = append(handlers, c.fleetStreamHandler())
 	}
 	// Collector credentials never share the fleet management listener or its pinned leaf.
@@ -275,6 +279,7 @@ func (c *Controller) Listen(o ListenOptions) error {
 		}
 		c.wg.Add(1)
 		go c.connectMaster(peer, identity, endpoint)
+		c.startMasterIngress(peer, identity, endpoint)
 	}
 	return nil
 }
@@ -294,6 +299,8 @@ func (c *Controller) Close(ctx context.Context) error {
 	}
 	servers := append([]*http.Server{}, c.servers...)
 	c.mu.Unlock()
+	c.closeAllRelayPools()
+	c.closeRelayTransports()
 	// Apply listener lifecycle handling to every prepared endpoint.
 	for _, s := range servers {
 		s.Shutdown(ctx)
@@ -461,23 +468,37 @@ func checkSecretAccess(name string, secret *Secret, appName, swarmID string) err
 
 // routeFree rejects routes that overlap active or accepted applications.
 func (c *Controller) routeFree(spec model.Project) (model.Route, error) {
+	return c.routeFreeForContext(context.Background(), spec)
+}
+
+// routeFreeForContext enforces master delegation for relayed ingress while checking local overlaps.
+func (c *Controller) routeFreeForContext(ctx context.Context, spec model.Project) (model.Route, error) {
 	// Private-only declarations do not allocate edge authority.
 	if !model.Public(spec) {
 		return model.Route{}, nil
+	}
+	domains := c.state.Domains
+	if model.Relayed(spec) {
+		authority, ok := ctx.Value(fleetContext{}).(hostAuthority)
+		if !ok || !authority.RelayAuthorized {
+			return model.Route{}, model.Err("RELAY_REQUIRES_MASTER", "Relayed ingress must be planned and applied through the master controller")
+		}
+		// Master owns public domain authorization for relayed hostnames.
+		domains = nil
 	}
 	primaryRoute := spec.Route
 	// Fall back to api.route for kind: workflow specs whose mirrored Route field is unset.
 	if primaryRoute == "" && model.HasWorkflowAPI(spec) {
 		primaryRoute = spec.API.Route
 	}
-	primary, err := config.ParseRoute(primaryRoute, c.state.Domains, c.state.Hostname)
+	primary, err := config.ParseRoute(primaryRoute, domains, c.state.Hostname)
 	// The primary still supplies the backward-compatible deployment URL.
 	if err != nil {
 		return primary, err
 	}
 	// Every named public route independently reserves its host and path boundary.
 	for _, project := range model.EndpointProjects(spec) {
-		route, err := config.ParseRoute(project.Route, c.state.Domains, c.state.Hostname)
+		route, err := config.ParseRoute(project.Route, domains, c.state.Hostname)
 		// Secondary routes cannot bypass domain ownership or controller-host reservations.
 		if err != nil {
 			return primary, err
@@ -500,6 +521,10 @@ func (c *Controller) checkRouteReservation(spec model.Project, route model.Route
 	if c.tunnelHost(route.Hostname) {
 		return model.Err("ROUTE_CONFLICT", "Hostname belongs to the tunnel namespace")
 	}
+	// Master-leased relay hostnames cannot be claimed by a local application.
+	if c.relayHostClaimedLocked(route.Hostname) {
+		return model.Err("ROUTE_CONFLICT", "Hostname is already leased to a relayed worker application")
+	}
 	// Same-app replacements preserve the established ownership exception.
 	for _, other := range c.reservedProjects() {
 		// Private providers do not compete for public DNS.
@@ -507,8 +532,12 @@ func (c *Controller) checkRouteReservation(spec model.Project, route model.Route
 			continue
 		}
 		// Secondary endpoints are as authoritative as the legacy primary route.
+		otherDomains := c.state.Domains
+		if model.Relayed(other) {
+			otherDomains = nil
+		}
 		for endpoint, project := range model.EndpointProjects(other) {
-			r, err := config.ParseRoute(project.Route, c.state.Domains, c.state.Hostname)
+			r, err := config.ParseRoute(project.Route, otherDomains, c.state.Hostname)
 			// Invalid retained route state must not be silently overwritten.
 			if err != nil {
 				return err

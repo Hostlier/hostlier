@@ -304,7 +304,7 @@ func (c *Controller) routeAPIAction(r *http.Request, p []string, actor string) (
 	if p[1] == "hosts" {
 		return c.apiHosts(r, p, actor)
 	}
-	handlers := map[string]func(*http.Request, []string, string) (any, error){"functions": c.apiFunctions, "workflow-runs": c.apiWorkflowRuns, "tunnels": c.apiTunnels, "fused": c.apiFused, "access": c.apiAccess, "app-access": c.apiAppAccess, "packages": c.apiPackages, "package-uploads": c.apiPackageUploads, "backup-ticks": c.apiRecovery, "recovery-review": c.apiRecovery, "backup-destinations": c.apiRecovery, "backup-policies": c.apiRecovery, "recovery-jobs": c.apiRecovery, "upgrades": c.apiRecovery, "backup-imports": c.apiRecovery, "human": c.apiHuman, "approvals": c.apiApprovals, "planning": c.apiPlanning, "provisioning": c.apiProvisioning, "workflows": c.apiWorkflows, "artifacts": c.apiArtifacts, "pairing": c.apiPairing, "clients": c.apiClients, "secrets": c.apiSecrets, "backups": c.apiBackups, "resource-plans": c.apiResourcePlans, "resources": c.apiResources, "plans": c.apiPlans, "apps": c.apiApps, "status": c.apiStatus, "operations": c.apiOperations, "doctor": c.apiDoctor, "logs": c.apiLogs, "domains": c.apiDomains}
+	handlers := map[string]func(*http.Request, []string, string) (any, error){"functions": c.apiFunctions, "workflow-runs": c.apiWorkflowRuns, "tunnels": c.apiTunnels, "relays": c.apiRelays, "fused": c.apiFused, "access": c.apiAccess, "app-access": c.apiAppAccess, "packages": c.apiPackages, "package-uploads": c.apiPackageUploads, "backup-ticks": c.apiRecovery, "recovery-review": c.apiRecovery, "backup-destinations": c.apiRecovery, "backup-policies": c.apiRecovery, "recovery-jobs": c.apiRecovery, "upgrades": c.apiRecovery, "backup-imports": c.apiRecovery, "human": c.apiHuman, "approvals": c.apiApprovals, "planning": c.apiPlanning, "provisioning": c.apiProvisioning, "workflows": c.apiWorkflows, "artifacts": c.apiArtifacts, "pairing": c.apiPairing, "clients": c.apiClients, "secrets": c.apiSecrets, "backups": c.apiBackups, "resource-plans": c.apiResourcePlans, "resources": c.apiResources, "plans": c.apiPlans, "apps": c.apiApps, "status": c.apiStatus, "operations": c.apiOperations, "doctor": c.apiDoctor, "logs": c.apiLogs, "domains": c.apiDomains}
 	// Dispatch only recognized API resource names.
 	if handler := handlers[p[1]]; handler != nil {
 		return handler(r, p, actor)
@@ -439,7 +439,7 @@ func (c *Controller) authorizeDispatch(r *http.Request, p []string, public, loca
 
 // servePublicSurface separates static and narrowly authenticated registry traffic from management APIs.
 func (c *Controller) servePublicSurface(w http.ResponseWriter, r *http.Request, local bool) bool {
-	return c.serveMemory(w, r) || c.serveAppAccess(w, r) || c.serveTunnel(w, r, local) || c.serveFusedCallback(w, r) || c.serveOAuthPublic(w, r) || c.serveAccessPage(w, r) || c.serveCollectorRegistry(w, r)
+	return c.serveMemory(w, r) || c.serveRelay(w, r, local) || c.serveAppAccess(w, r) || c.serveTunnel(w, r, local) || c.serveFusedCallback(w, r) || c.serveOAuthPublic(w, r) || c.serveAccessPage(w, r) || c.serveCollectorRegistry(w, r)
 }
 
 // verifyClientAccess binds a signed request to both its device identity and deployment scope.

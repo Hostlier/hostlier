@@ -151,6 +151,11 @@ func ValidateProject(p model.Project) (model.Project, error) {
 	if p.Access != nil && p.Kind != "" && p.Kind != model.FunctionKind && p.Kind != model.WorkflowKind {
 		return p, invalid("access is not supported on kind: " + p.Kind)
 	}
+	var err error
+	p, err = validateProjectIngress(p)
+	if err != nil {
+		return p, err
+	}
 	if p.Kind == model.CronKind {
 		return validateCronProject(p)
 	}
@@ -183,14 +188,13 @@ func ValidateProject(p model.Project) (model.Project, error) {
 	if p.Kind != "" || len(p.Exports) != 0 {
 		return p, invalid("Exports require kind: memory")
 	}
-	var err error
 	p, err = normalizeWorkload(p)
 	// Reject invalid v2 topology before running shared value validators.
 	if err != nil {
 		return p, err
 	}
 	// Run the focused validators in their original order to preserve error precedence.
-	for _, validate := range []func(model.Project) (model.Project, error){normalizeFusedConnection, validateManagedConfigs, validateContainerSecurity, validateProjectIdentity, normalizeProjectRoute, validateProjectHealth, validateProjectResources, validateIdlePolicy, validateProjectAutoscaling, validateProjectLimits, validateProjectEnvironment, validateProjectSecrets, validateProjectVolumes, validateProjectDependencies, validateProjectBindings, validateProjectAccess} {
+	for _, validate := range []func(model.Project) (model.Project, error){normalizeFusedConnection, validateManagedConfigs, validateContainerSecurity, validateProjectIdentity, normalizeProjectRoute, validateProjectIngressRoute, validateProjectHealth, validateProjectResources, validateIdlePolicy, validateProjectAutoscaling, validateProjectLimits, validateProjectEnvironment, validateProjectSecrets, validateProjectVolumes, validateProjectDependencies, validateProjectBindings, validateProjectAccess} {
 		p, err = validate(p)
 		// Return the partially normalized project with its first validation failure.
 		if err != nil {

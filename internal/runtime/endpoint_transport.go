@@ -93,6 +93,10 @@ func endpointRequiresH3(e *model.Endpoint) bool {
 
 // validateEdgeFeatures rejects unsupported Nginx transports before a candidate can disturb live routes.
 func (r *Runtime) validateEdgeFeatures(ctx context.Context, p model.Project) error {
+	// Relayed worker apps use Caddy's internal loopback listener; Nginx workers are out of scope in v1.
+	if model.Relayed(p) && usesNginx(r.options.Proxy) {
+		return model.Err("RELAY_WORKER_EDGE_UNSUPPORTED", "Relayed ingress on workers requires the Caddy edge")
+	}
 	// Caddy's HTTP transport supports HTTP/1, HTTP/2, gRPC and HTTP/3 ingress.
 	if !usesNginx(r.options.Proxy) {
 		return r.validateExtendedWebSocket(ctx, p)

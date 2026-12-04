@@ -76,6 +76,26 @@ type Proxy struct {
 	StripPrefix bool `json:"stripPrefix" yaml:"stripPrefix"`
 }
 
+// Ingress controls where public TLS and DNS terminate for a deployment.
+type Ingress struct {
+	// Mode is "" or "direct" (default) or "relay" (master terminates TLS and relays over reverse HTTP/2).
+	Mode string `json:"mode,omitempty" yaml:"mode,omitempty"`
+}
+
+// IngressModeDirect routes traffic directly to the workload host's own edge.
+const IngressModeDirect = "direct"
+
+// IngressModeRelay routes public traffic through the master controller over reverse HTTP/2.
+const IngressModeRelay = "relay"
+
+// DefaultRelayLoopback is the worker's internal loopback Caddy listener for relayed apps.
+const DefaultRelayLoopback = "127.0.0.1:20180"
+
+// Relayed reports whether this project requests master-relayed public ingress.
+func Relayed(p Project) bool {
+	return p.Ingress != nil && p.Ingress.Mode == IngressModeRelay
+}
+
 // DependencyBackup declares automatic isolated backups for a service-owned database or volume.
 type DependencyBackup struct {
 	Every       string `json:"every" yaml:"every"`
@@ -142,6 +162,7 @@ type Project struct {
 	Secrets      map[string]string     `json:"secrets,omitempty" yaml:"secrets,omitempty"`
 	Volumes      map[string]Volume     `json:"volumes,omitempty" yaml:"volumes,omitempty"`
 	Proxy        *Proxy                `json:"proxy,omitempty" yaml:"proxy,omitempty"`
+	Ingress      *Ingress              `json:"ingress,omitempty" yaml:"ingress,omitempty"`
 	Dependencies map[string]Dependency `json:"dependencies,omitempty" yaml:"dependencies,omitempty"`
 	Bindings     map[string]string     `json:"bindings,omitempty" yaml:"bindings,omitempty"`
 	Access       *AccessPolicy         `json:"access,omitempty" yaml:"access,omitempty"`

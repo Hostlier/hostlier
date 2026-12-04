@@ -16,6 +16,7 @@ type State struct {
 	TunnelGatewayDomain   string                           `json:"tunnelGatewayDomain,omitempty"`
 	TunnelGatewayURL      string                           `json:"tunnelGatewayUrl,omitempty"`
 	Tunnels               map[string]TunnelLease           `json:"tunnels,omitempty"`
+	RelayLeases           map[string]RelayLease            `json:"relayLeases,omitempty"`
 	FusedEngineURL        string                           `json:"fusedEngineUrl,omitempty"`
 	FusedConnections      map[string]*FusedOAuthConnection `json:"fusedConnections,omitempty"`
 	RemoteBackupSchedules map[string]RemoteBackupSchedule  `json:"remoteBackupSchedules,omitempty"`
