@@ -117,10 +117,15 @@ func assertArtifactScopeBounds(t *testing.T, c *Controller, api *client.Client, 
 		}
 	}
 	// Preparation does not reserve an execution approval.
-	if c.state.Authorizations[grantID].Uses != 0 {
+	c.mu.Lock()
+	uses := c.state.Authorizations[grantID].Uses
+	c.mu.Unlock()
+	if uses != 0 {
 		t.Fatal("staging consumed deployment allowance")
 	}
+	c.mu.Lock()
 	c.state.Authorizations[grantID].Revoked = true
+	c.mu.Unlock()
 	// Revocation prevents further chunk writes even for an already committed digest.
 	if err := api.Request(ctx, "POST", path, artifactChunkRequest{Data: data}, &result); err == nil {
 		t.Fatal("revoked client uploaded")
@@ -129,8 +134,10 @@ func assertArtifactScopeBounds(t *testing.T, c *Controller, api *client.Client, 
 	if err := api.Request(ctx, "POST", "/v1/artifacts/commit", receipt, &result); err == nil {
 		t.Fatal("revoked client committed")
 	}
+	c.mu.Lock()
 	c.state.Authorizations[grantID].Revoked = false
 	c.state.Authorizations[grantID].ExpiresAt = time.Now().Add(-time.Second).UnixMilli()
+	c.mu.Unlock()
 	// Expiry independently prevents writes even if the credential has not been revoked.
 	if err := api.Request(ctx, "POST", path, artifactChunkRequest{Data: data}, &result); err == nil {
 		t.Fatal("expired client uploaded")

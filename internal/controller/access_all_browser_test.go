@@ -34,12 +34,15 @@ func TestBrowserEmptyScopeRequiresOwner(t *testing.T) {
 	if status != 200 || issued["access"] != "all" || issued["expiresAt"] != float64(0) {
 		t.Fatal("all-access issuance failed", status)
 	}
+	f.c.mu.Lock()
 	g := f.c.state.Authorizations[issued["authorizationId"].(string)]
 	key := f.c.state.Human.Passkeys[g.KeyFingerprint]
 	key.Revoked = true
 	f.c.state.Human.Passkeys[g.KeyFingerprint] = key
+	live := f.c.authorizationLive(g)
+	f.c.mu.Unlock()
 	// Revoking the actual passkey invalidates all grants issued through it.
-	if f.c.authorizationLive(g) {
+	if live {
 		t.Fatal("revoked passkey retained authority")
 	}
 }

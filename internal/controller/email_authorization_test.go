@@ -208,6 +208,7 @@ func TestAuthorizationExpiryRevocationAndKeyLoss(t *testing.T) {
 				t.Fatal(a)
 			}
 			// Keep distinct protocol outcomes on explicit execution paths.
+			f.c.mu.Lock()
 			switch reason {
 			case "expired":
 				grant.ExpiresAt = 1
@@ -218,6 +219,7 @@ func TestAuthorizationExpiryRevocationAndKeyLoss(t *testing.T) {
 				key.Revoked = true
 				f.c.state.Human.Keys[grant.KeyFingerprint] = key
 			}
+			f.c.mu.Unlock()
 			var result any
 			err := api.Request(context.Background(), "POST", "/v1/approvals/"+a["id"].(string)+"/execute", map[string]any{}, &result)
 			// Fail if the fixture violates this invariant: invalid authorization reached execution.

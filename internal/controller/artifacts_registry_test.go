@@ -130,10 +130,15 @@ func TestScopedControllerRegistryPreparation(t *testing.T) {
 	if err := api.Request(ctx, "POST", "/v1/artifacts/pull", request, &result); err != nil { // Inert staging uses the existing authenticated artifact boundary.
 		t.Fatal(err)
 	}
-	if c.state.Authorizations[grantID].Uses != 0 { // Image preparation never consumes deployment approval or activates code.
+	c.mu.Lock()
+	uses := c.state.Authorizations[grantID].Uses
+	c.mu.Unlock()
+	if uses != 0 { // Image preparation never consumes deployment approval or activates code.
 		t.Fatal("preparation consumed a deployment allowance")
 	}
+	c.mu.Lock()
 	c.state.Authorizations[grantID].Revoked = true
+	c.mu.Unlock()
 	if err := api.Request(ctx, "POST", "/v1/artifacts/pull", request, &result); err == nil { // A revoked device cannot use the controller's registry connection.
 		t.Fatal("revoked grant could prepare an image")
 	}

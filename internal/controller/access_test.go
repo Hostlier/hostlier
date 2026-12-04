@@ -73,7 +73,9 @@ func TestScopedPairingWithoutHardware(t *testing.T) {
 	if approved["status"] != "approved" {
 		t.Fatal(approved)
 	}
+	c.mu.Lock()
 	c.state.Authorizations[grantID].Revoked = true
+	c.mu.Unlock()
 	if err := api.Request(context.Background(), "POST", "/v1/approvals/"+approved["id"].(string)+"/execute", map[string]any{}, &result); err == nil {
 		t.Fatal("revoked grant executed")
 	}
