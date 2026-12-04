@@ -236,7 +236,11 @@ func (c *Controller) performCronHTTP(ctx context.Context, schedule workflowrun.S
 		}
 		req.Header.Set(k, expanded)
 	}
-	resp, err := c.cronHTTPClient(timeout).Do(req)
+	client := c.cronHTTPClient(timeout)
+	if c.attachInternalAccess(req, schedule.App) {
+		client = withoutInternalAccessOnRedirect(client)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
