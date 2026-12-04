@@ -20,6 +20,7 @@ const (
 // workflowRegisterIntent captures browser input for registering or updating a kind: workflow deployment.
 type workflowRegisterIntent struct {
 	Name            string `json:"name"`
+	Swarm           string `json:"swarm,omitempty"`
 	Package         string `json:"package"`
 	Digest          string `json:"digest,omitempty"`
 	TimeoutSeconds  int    `json:"timeoutSeconds,omitempty"`
@@ -55,6 +56,7 @@ type workflowSignalIntent struct {
 // functionRegisterIntent captures browser input for registering or updating a container-backed kind: function.
 type functionRegisterIntent struct {
 	Name           string            `json:"name"`
+	Swarm          string            `json:"swarm,omitempty"`
 	Route          string            `json:"route"`
 	Image          string            `json:"image"`
 	Port           int               `json:"port,omitempty"`
@@ -226,6 +228,7 @@ func buildWorkflowProject(intent workflowRegisterIntent) model.Project {
 		Version:  2,
 		Kind:     model.WorkflowKind,
 		Name:     strings.TrimSpace(intent.Name),
+		Swarm:    strings.TrimSpace(intent.Swarm),
 		Schedule: strings.TrimSpace(intent.Schedule),
 		TimeZone: strings.TrimSpace(intent.TimeZone),
 		Source: &model.Source{
@@ -270,6 +273,7 @@ func buildFunctionProject(intent functionRegisterIntent) model.Project {
 		Version:        2,
 		Kind:           model.FunctionKind,
 		Name:           strings.TrimSpace(intent.Name),
+		Swarm:          strings.TrimSpace(intent.Swarm),
 		Route:          strings.TrimSpace(intent.Route),
 		Port:           intent.Port,
 		IdleTimeout:    strings.TrimSpace(intent.IdleTimeout),

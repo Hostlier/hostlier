@@ -1,10 +1,11 @@
 import {Button,EmptyState,Icon,StatusBadge,text} from './components.js';
-import {element,routeLink,Panel,Facts,CommandCard,LinkList,InventoryTable,humanTime,values} from './primitives.js';
+import {element,routeLink,Panel,Facts,CommandCard,LinkList,InventoryTable,Tabs,humanTime,values} from './primitives.js';
 import {formatBytes,formatCpu,formatDuration,formatPercent,hashBadge,imageNode,UsageBar} from './format.js';
 import {extractNodeSummary} from './metrics.js';
 import {renderWorkflowsInventory,renderWorkflowDetail,renderFunctionsInventory} from './workloads.js';
 import {submitProposal as runProposal} from './proposals.js';
 import {buildWorkflowRegisterPanel,buildWorkflowRunPanel,buildWorkflowRunActionsPanel,buildFunctionRegisterPanel} from './workload-forms.js';
+import {renderSwarmsIndex,renderSwarmDetail,renderSecretsPage,renderSecretsTable} from './swarms.js';
 
 const state=value=>{const badge=StatusBadge();badge.update(value||'Unknown',['failed','interrupted','revoked','expired','unavailable'].includes(value)?'attention':['running','ready','succeeded','active','verified'].includes(value)?'active':'default');return badge.node;};
 const resourceLink=name=>name?routeLink(name,'/resources/'+encodeURIComponent(name)):'—';
@@ -12,9 +13,24 @@ const duration=seconds=>seconds>=86400?`${seconds/86400} days`:seconds>=3600?`${
 
 // Domain views read independent sections so an unavailable feature never looks like an empty inventory.
 export class DomainView {
- constructor(root,page,identity,context){this.root=root;this.page=page;this.identity=identity;this.context=context;this.nextRead=0;this.results={};this.signature=null;this.approvalTimers=new Set();this.workflowFilter={kind:'all',status:'all'};root.append(EmptyState('Loading '+(page==='recovery'?'recovery':page),'Reading the controller’s inventory.'));}
+ constructor(root,page,identity,context){this.root=root;this.page=page;this.identity=identity;this.context=context;this.nextRead=0;this.results={};this.signature=null;this.approvalTimers=new Set();this.workflowFilter={kind:'all',status:'all'};const q=new URLSearchParams(location.search);this.activeTab=q.get('tab')||'';this.secretSwarmFilter=q.get('swarm')||'all';this.swarmFilter=q.get('swarm')||'all';root.append(EmptyState('Loading '+(page==='recovery'?'recovery':page),'Reading the controller’s inventory.'));}
+ setTab(tab){
+  this.activeTab=tab;
+  const q=new URLSearchParams(location.search);
+  if(tab)q.set('tab',tab);else q.delete('tab');
+  history.replaceState(null,'',location.pathname+(q.size?'?'+q:''));
+  if(this.page==='swarms'&&this.identity)this.context.selectSwarmTab?.(tab);
+ }
  get definitions(){
   if(this.page==='overview')return {resources:'/api/resources',hosts:'/api/hosts',jobs:'/api/recovery/jobs'};
+  if(this.page==='swarms'){
+   if(this.identity){
+    const enc=encodeURIComponent(this.identity);
+    return {swarm:'/api/swarms/'+enc,swarmApps:'/api/swarms/'+enc+'/apps',swarms:'/api/swarms',apps:'/api/deployments',runs:'/api/workflows',functions:'/api/functions',resources:'/api/resources',secrets:'/api/settings/secrets'};
+   }
+   return {swarms:'/api/swarms',apps:'/api/deployments',functions:'/api/functions',resources:'/api/resources',secrets:'/api/settings/secrets'};
+  }
+  if(this.page==='secrets')return {secrets:'/api/settings/secrets',swarms:'/api/swarms'};
   if(this.page==='workflows')return this.identity?{run:'/api/workflows/'+encodeURIComponent(this.identity),history:'/api/workflows/'+encodeURIComponent(this.identity)+'/history'}:{runs:'/api/workflows',packages:'/api/packages',secrets:'/api/settings/secrets'};
   if(this.page==='functions')return {functions:'/api/functions',secrets:'/api/settings/secrets'};
   if(this.page==='resources')return this.identity?{resource:'/api/resources/'+encodeURIComponent(this.identity),logs:'/api/resources/'+encodeURIComponent(this.identity)+'/logs'}:{resources:'/api/resources'};
@@ -64,6 +80,8 @@ export class DomainView {
   this.approvalTimers.clear();
   this.root.replaceChildren();const page=this.page;
   if(page==='overview')this.overview();
+  else if(page==='swarms')this.swarms();
+  else if(page==='secrets')this.secrets();
   else if(page==='workflows')this.workflows();
   else if(page==='functions')this.functions();
   else if(page==='resources')this.identity?this.resource():this.resources();
@@ -71,6 +89,51 @@ export class DomainView {
   else if(page==='recovery')this.identity?this.job():this.recovery();
   else if(page==='access')this.access();else this.settings();
   this.root.append(element('p','inventory-freshness',`Synced ${new Date().toLocaleTimeString()} · Live controller stream`));
+ }
+ swarms(){
+  const swarms=this.results.swarms?.status==='fulfilled'?(this.results.swarms.value?.swarms||[]):[];
+  if(swarms.length)this.context.recordSwarms?.(swarms);
+  const apps=this.results.apps?.status==='fulfilled'?(this.results.apps.value?.applications||[]):[];
+  const fns=this.results.functions?.status==='fulfilled'?(this.results.functions.value?.functions||this.results.functions.value||[]):[];
+  const resources=this.results.resources?.status==='fulfilled'?(this.results.resources.value?.resources||[]):[];
+  const secrets=this.results.secrets?.status==='fulfilled'?(this.results.secrets.value?.secrets||[]):[];
+  const submit=opts=>this.submitProposal(opts);
+  const command=args=>this.context.command(args);
+  if(this.identity){
+   if(this.results.swarm?.status==='rejected'&&this.results.swarmApps?.status==='rejected'){
+    this.root.append(EmptyState('Swarm unavailable',this.results.swarm?.reason?.message||'Could not read swarm details.'));
+    return;
+   }
+   const swarm=this.results.swarm?.status==='fulfilled'?this.results.swarm.value:(this.results.swarmApps?.value?.swarm||{id:this.identity,name:this.identity});
+   const swarmApps=this.results.swarmApps?.status==='fulfilled'?(this.results.swarmApps.value?.applications||[]):apps.filter(a=>(a.swarmId||'default')===(swarm.id||swarm.name));
+   const runs=this.results.runs?.status==='fulfilled'?(Array.isArray(this.results.runs.value)?this.results.runs.value:[]):[];
+   renderSwarmDetail(this.root,{swarm,swarms,apps:swarmApps,allApps:apps,runs,functions:fns,resources,secrets,activeTab:this.activeTab,onTabChange:tab=>this.setTab(tab),onDeleted:()=>this.context.navigateTo?.('/swarms'),submitProposal:submit,command});
+   return;
+  }
+  if(this.results.swarms?.status==='rejected'){
+   this.root.append(element('p','notice',this.results.swarms.reason?.message||'Swarms inventory unavailable on this controller.'));
+  }
+  renderSwarmsIndex(this.root,{swarms,apps,functions:fns,resources,secrets,submitProposal:submit,command});
+ }
+ secrets(){
+  if(this.results.secrets?.status==='rejected'){
+   this.root.append(EmptyState('Unavailable',this.results.secrets.reason?.message||'Secret references could not be read from the controller.'));
+   return;
+  }
+  const secrets=this.results.secrets?.value?.secrets||[];
+  const swarms=this.results.swarms?.status==='fulfilled'?(this.results.swarms.value?.swarms||[]):[];
+  if(swarms.length)this.context.recordSwarms?.(swarms);
+  renderSecretsPage(this.root,{
+   secrets,swarms,filter:this.secretSwarmFilter,
+   onFilter:next=>{
+    this.secretSwarmFilter=next;
+    const q=new URLSearchParams(location.search);
+    if(next&&next!=='all')q.set('swarm',next);else q.delete('swarm');
+    history.replaceState(null,'',location.pathname+(q.size?'?'+q:''));
+    this.render();
+   },
+   command:args=>this.context.command(args),
+  });
  }
  workflows(){
   const pCtx=this.proposalContext();
@@ -82,6 +145,9 @@ export class DomainView {
      history:this.results.history?.status==='fulfilled'?this.results.history.value:[],
      command:args=>this.context.command(args),
      actionsPanel:run.kind==='application'&&!['succeeded','failed','blocked','cancelled','canceled'].includes(run.status)?buildWorkflowRunActionsPanel(pCtx,run):null,
+     api:this.context.api,
+     activeTab:this.activeTab,
+     onTabChange:tab=>this.setTab(tab),
     });
    }else{
     this.root.append(EmptyState('Workflow run unavailable',this.results.run?.reason?.message||'Could not read workflow run details.'));
@@ -94,8 +160,14 @@ export class DomainView {
   if(this.results.runs?.status==='rejected'){
    this.root.append(element('p','notice',this.results.runs.reason?.message||'Workflow runs unavailable on this controller.'));
   }
-  renderWorkflowsInventory(this.root,{runs,packages,filter:this.workflowFilter,onFilter:next=>{this.workflowFilter=next;this.render();}});
-  this.root.append(buildWorkflowRunPanel(pCtx,{packages}),buildWorkflowRegisterPanel(pCtx,{packages,secrets}));
+  renderWorkflowsInventory(this.root,{
+   runs,packages,filter:this.workflowFilter,
+   onFilter:next=>{this.workflowFilter=next;this.render();},
+   runPanel:buildWorkflowRunPanel(pCtx,{packages}),
+   registerPanel:buildWorkflowRegisterPanel(pCtx,{packages,secrets}),
+   activeTab:this.activeTab,
+   onTabChange:tab=>this.setTab(tab),
+  });
  }
  functions(){
   const pCtx=this.proposalContext();
@@ -104,8 +176,12 @@ export class DomainView {
   if(this.results.functions?.status==='rejected'){
    this.root.append(element('p','notice',this.results.functions.reason?.message||'Functions inventory unavailable on this controller.'));
   }
-  renderFunctionsInventory(this.root,{functions:fns,ctx:pCtx});
-  this.root.append(buildFunctionRegisterPanel(pCtx,{secrets,command:args=>this.context.command(args)}));
+  renderFunctionsInventory(this.root,{
+   functions:fns,ctx:pCtx,
+   registerPanel:buildFunctionRegisterPanel(pCtx,{secrets,command:args=>this.context.command(args)}),
+   activeTab:this.activeTab,
+   onTabChange:tab=>this.setTab(tab),
+  });
  }
  overview(){
   const grid=element('div','summary-grid');
@@ -119,7 +195,11 @@ export class DomainView {
  }
  resources(){
   this.section('resources','Private resources','Last recorded state and application dependencies. Open a resource for a fresh runtime inspection.',(body,data)=>body.append(InventoryTable([
-   ['Resource',row=>resourceLink(row.name)],['Engine',row=>row.type],['Recorded state',row=>state(row.status)],['Allocation',row=>[row.spec?.cpu&&`${row.spec.cpu} CPU`,row.spec?.memory,row.spec?.storage&&`${row.spec.storage} storage`].filter(Boolean).join(' · ')||'Default'],['Used by',row=>LinkList((row.dependents||[]).map(name=>({label:name,path:'/deployments/'+encodeURIComponent(name)})))],
+   ['Resource',row=>resourceLink(row.name)],
+   ['Engine',row=>row.type],
+   ['Recorded state',row=>state(row.status)],
+   ['Allocation',row=>[row.spec?.cpu&&`${row.spec.cpu} CPU`,row.spec?.memory,row.spec?.storage&&`${row.spec.storage} storage`].filter(Boolean).join(' · ')||'Default'],
+   ['Used by',row=>LinkList((row.dependents||[]).map(name=>({label:name,path:'/deployments/'+encodeURIComponent(name)})))],
   ],data.resources||[],{emptyTitle:'No private resources',emptyDescription:'Create a database or cache from the CLI and it will appear here.'})));
   this.root.append(this.command('Create a resource',['resource','create','TYPE','RESOURCE','--storage','SIZE'],'Choose the engine, name and storage size in your terminal; review the resource plan before approval.'));
  }
@@ -228,18 +308,32 @@ export class DomainView {
  recovery(){
   const resource=new URLSearchParams(location.search).get('resource');
   if(resource)this.root.append(element('p','notice',`Showing backup and job records for ${resource}.`));
+  const policiesHost=element('div'),jobsHost=element('div'),backupsHost=element('div'),destsHost=element('div');
+  const policyRows=this.results.policies?.status==='fulfilled'?values(this.results.policies.value?.policies).filter(row=>!resource||row.resource===resource):[];
+  const jobRows=this.results.jobs?.status==='fulfilled'?values(this.results.jobs.value?.jobs).filter(row=>!resource||row.source===resource):[];
+  const backupRows=this.results.backups?.status==='fulfilled'?values(this.results.backups.value?.backups).filter(row=>!resource||row.name===resource):[];
+  const destRows=this.results.destinations?.status==='fulfilled'?(this.results.destinations.value?.destinations||[]):[];
+
   this.section('policies','Backup policies','Schedule, retention and the next run for each configured resource.',(body,data)=>{
    const policies=values(data.policies).filter(row=>!resource||row.resource===resource);
    body.append(InventoryTable([['Policy',row=>row.name],['Resource',row=>resourceLink(row.resource)],['State',row=>state(row.enabled?'enabled':'disabled')],['Interval',row=>duration(row.everySeconds)],['Retention',row=>`${row.retain} copies`],['Next run',row=>row.enabled?humanTime(row.nextRun):'Disabled']],policies,{emptyTitle:'No matching backup policies',emptyDescription:'Schedules are configured and approved through the CLI.'}));
    const points=values(data.points).filter(row=>!resource||row.source===resource);
    body.append(element('h3','subheading','Verified offsite recovery points'),InventoryTable([['Source',row=>resourceLink(row.source)],['Destination',row=>row.destination],['Verification',row=>state(row.verified?'verified':'unverified')],['Created',row=>humanTime(row.createdAt)]],points,{emptyTitle:'No verified recovery points',emptyDescription:'Verified points appear after a backup and native restore test complete.'}));
-  });
+   body.append(this.command('Configure recurring backups',['backup','policy','POLICY_NAME','--resource',resource||'RESOURCE','--destination','DESTINATION','--every','24h','--retain','7']),this.command('Inspect backup policies',['backup','list']));
+  },policiesHost);
   this.section('jobs','Recovery and upgrade jobs','Inspect retained phases and failures before retrying any mutation.',(body,data)=>body.append(InventoryTable([
    ['Job',row=>routeLink(row.id,'/recovery/'+encodeURIComponent(row.id))],['Kind',row=>row.kind],['Source',row=>resourceLink(row.source)],['Target',row=>row.target?.name||'—'],['Status',row=>state(row.status)],['Phase',row=>row.phase],
-  ],values(data.jobs).filter(row=>!resource||row.source===resource),{emptyTitle:'No matching recovery jobs',emptyDescription:'Backup runs, imports and upgrades appear here once requested.'})));
-  this.section('backups','Native backup receipts','Metadata only; backup downloads and restores require explicit CLI approval.',(body,data)=>body.append(InventoryTable([['Backup ID',row=>hashBadge(row.id)],['Resource',row=>resourceLink(row.name)],['Engine',row=>row.type],['Created',row=>humanTime(row.createdAt)]],values(data.backups).filter(row=>!resource||row.name===resource),{emptyTitle:'No matching backup receipts',emptyDescription:'Completed native resource backups appear here.'})));
-  this.section('destinations','Backup destinations','Configured storage identities; credential values are never displayed.',(body,data)=>body.append(InventoryTable([['Destination',row=>row.id],['Bucket',row=>row.bucket],['Region',row=>row.region],['Endpoint',row=>row.endpoint]],data.destinations||[],{emptyTitle:'No backup destination configured',emptyDescription:'Configure recovery storage on the controller before creating a policy.'})));
-  this.root.append(this.command('Configure recurring backups',['backup','policy','POLICY_NAME','--resource',resource||'RESOURCE','--destination','DESTINATION','--every','24h','--retain','7']),this.command('Inspect backup policies',['backup','list']));
+  ],values(data.jobs).filter(row=>!resource||row.source===resource),{emptyTitle:'No matching recovery jobs',emptyDescription:'Backup runs, imports and upgrades appear here once requested.'})),jobsHost);
+  this.section('backups','Native backup receipts','Metadata only; backup downloads and restores require explicit CLI approval.',(body,data)=>body.append(InventoryTable([['Backup ID',row=>hashBadge(row.id)],['Resource',row=>resourceLink(row.name)],['Engine',row=>row.type],['Created',row=>humanTime(row.createdAt)]],values(data.backups).filter(row=>!resource||row.name===resource),{emptyTitle:'No matching backup receipts',emptyDescription:'Completed native resource backups appear here.'})),backupsHost);
+  this.section('destinations','Backup destinations','Configured storage identities; credential values are never displayed.',(body,data)=>body.append(InventoryTable([['Destination',row=>row.id],['Bucket',row=>row.bucket],['Region',row=>row.region],['Endpoint',row=>row.endpoint]],data.destinations||[],{emptyTitle:'No backup destination configured',emptyDescription:'Configure recovery storage on the controller before creating a policy.'})),destsHost);
+
+  const tabs=Tabs([
+   {id:'policies',label:'Policies & points',count:policyRows.length,panel:policiesHost},
+   {id:'jobs',label:'Jobs',count:jobRows.length,panel:jobsHost},
+   {id:'backups',label:'Backups',count:backupRows.length,panel:backupsHost},
+   {id:'destinations',label:'Destinations',count:destRows.length,panel:destsHost},
+  ],{active:this.activeTab,onChange:tab=>this.setTab(tab),ariaLabel:'Recovery sections'});
+  this.root.append(tabs.node);
  }
  job(){
   this.section('job','Recovery job','A retained execution receipt, including its current phase and any failure.',(body,data)=>{
@@ -250,8 +344,13 @@ export class DomainView {
   this.root.append(this.command('Follow this job',['backup','job',this.identity,'--watch']),...(this.results.job?.value?.kind==='upgrade'?[this.command('Inspect upgrade state',['resource','upgrade-status',this.identity])]:[]));
  }
  access(){
-  this.section('approval','Human approval','Enrollment provides a device identity. Protected actions require independent hardware approval.',(body,data)=>body.append(Facts([['Required',data.humanApprovalRequired?'Yes':'Not reported'],['Approver enrolled',data.enrolled?'Yes':'No'],['Method',data.method]])));
-  this.root.append(this.buildTokenGeneratorPanel());
+  const clientsHost=element('div');
+  const grantsHost=element('div');
+  const approvalHost=element('div');
+
+  const clientRows=this.results.clients?.status==='fulfilled'?(this.results.clients.value?.clients||[]):[];
+  const grantRows=this.results.grants?.status==='fulfilled'?values(this.results.grants.value?.authorizations):[];
+
   const clientTypeLabel=row=>row.type==='oauth_agent'?'OAuth Agent':row.type==='api_key'?'API Key':'CLI Device';
   this.section('clients','Devices, API keys & OAuth agents','Enrolled CLI devices, SDK API keys, and connected OAuth agents.',(body,data)=>{
    const revokeFeedback=element('div','proposal-feedback');revokeFeedback.hidden=true;
@@ -270,14 +369,23 @@ export class DomainView {
     }],
    ],data.clients||[],{emptyTitle:'No enrolled devices'}));
    body.append(revokeFeedback);
-   for(const row of (data.clients||[]).filter(row=>!row.revoked))body.append(this.command('Revoke '+row.name,['clients','revoke',row.id],'Inspect the device identity before revoking it in your terminal.'));
-  });
+   const activeClients=(data.clients||[]).filter(row=>!row.revoked);
+   if(activeClients.length){
+    const cli=element('details','settings-disclosure');
+    cli.append(element('summary','','Revoke from the CLI'));
+    const cliBody=element('div','panel-body');
+    for(const row of activeClients)cliBody.append(this.command('Revoke '+row.name,['clients','revoke',row.id],'Inspect the device identity before revoking it in your terminal.'));
+    cli.append(cliBody);
+    body.append(cli);
+   }
+  },clientsHost);
+
   this.section('grants','Authorization windows','Scoped permissions, expiration, and usage budgets across devices, API keys, and OAuth agents.',(body,data)=>{
    const grantFeedback=element('div','proposal-feedback');grantFeedback.hidden=true;
    const grantTargets=row=>{
     const parts=[];
     if(row.apps?.length)parts.push(row.apps.join(', '));
-    if(row.swarmId&&row.swarmId!=='default')parts.push('swarm:'+row.swarmId);
+    if(row.swarmId&&row.swarmId!=='default')parts.push('swarm:'+(this.context.swarmLabel?this.context.swarmLabel(row.swarmId):row.swarmId));
     if(row.appPrefix)parts.push(`prefix:${row.appPrefix}* (max ${row.maxApps})`);
     return parts.join(' · ')||(row.scope==='all'?'All resources':'Controller-wide');
    };
@@ -302,10 +410,19 @@ export class DomainView {
      }});
      return btn;
     }],
-   ],values(data.authorizations),{emptyTitle:'No authorization windows',emptyDescription:'Generate an API key above or grant a bounded deployment window from a trusted terminal.'}));
-   body.append(grantFeedback);
-  });
-  this.root.append(this.command('Inspect authorization windows',['authorizations','list']));
+   ],values(data.authorizations),{emptyTitle:'No authorization windows',emptyDescription:'Generate an API key in the Generate credential tab or grant a bounded deployment window from a trusted terminal.'}));
+   body.append(grantFeedback,this.command('Inspect authorization windows',['authorizations','list']));
+  },grantsHost);
+
+  this.section('approval','Human approval','Enrollment provides a device identity. Protected actions require independent hardware approval.',(body,data)=>body.append(Facts([['Required',data.humanApprovalRequired?'Yes':'Not reported'],['Approver enrolled',data.enrolled?'Yes':'No'],['Method',data.method]])),approvalHost);
+
+  const tabs=Tabs([
+   {id:'clients',label:'Devices & keys',count:clientRows.length,panel:clientsHost},
+   {id:'grants',label:'Authorization windows',count:grantRows.length,panel:grantsHost},
+   {id:'generate',label:'Generate credential',panel:this.buildTokenGeneratorPanel()},
+   {id:'approval',label:'Human approval',panel:approvalHost},
+  ],{active:this.activeTab,onChange:tab=>this.setTab(tab),ariaLabel:'Access sections'});
+  this.root.append(tabs.node);
  }
  buildTokenGeneratorPanel(){
   const panel=Panel('Generate API key or scoped CLI token','Create a least-privilege credential for an SDK, CI pipeline, coding agent, or another machine in one owner-approved step.');
@@ -412,40 +529,44 @@ export class DomainView {
  }
  settings(){
   const snapshot=this.context.snapshot?.();
-  const connection=this.context.connection?.()||{};
-  const profiles=connection.profiles||[];
-  const telemetry=snapshot?.telemetry;
+  const generalHost=element('div');
+  const secretsHost=element('div');
+  const cliHost=element('div');
 
-  // Balanced 3x2 navigation cards with icons and live status metadata.
-  const links=element('div','settings-destinations');
-  const cards=[
-   {name:'Servers & fleet',path:'/hosts',icon:'server',caption:'Manage local host and enroll workers',meta:snapshot?.runtime||'Controller'},
-   {name:'Controller monitoring',path:'/observability',icon:'activity',caption:'Server CPU, memory, disk and logs',meta:telemetry?.fresh?'Live':telemetry?'Idle':''},
-   {name:'Workflows & packages',path:'/workflows',icon:'box',caption:'Register, run, signal, and inspect durable workflows',meta:''},
-   {name:'Serverless functions',path:'/functions',icon:'activity',caption:'Register, test-invoke, and monitor scale-to-zero FaaS',meta:''},
-   {name:'Access & devices',path:'/access',icon:'shield',caption:'Enrolled devices, passkeys and grants',meta:''},
-   {name:'Databases & caches',path:'/resources',icon:'database',caption:'Shared private databases and caches',meta:''},
-   {name:'Backups & recovery',path:'/recovery',icon:'restart',caption:'Schedules, recovery points and jobs',meta:''},
-  ];
-  for(const item of cards){
-   const card=item.path?routeLink('',item.path,'settings-destination'):element('button','settings-destination settings-action-card');
-   if(!item.path){card.type='button';card.addEventListener('click',item.action);}
-   const top=element('div','settings-destination-top');
-   const iconWrap=element('span','settings-destination-icon');iconWrap.append(Icon(item.icon));
-   top.append(iconWrap);
-   if(item.meta)top.append(element('span','kpi-meta',item.meta));
-   card.append(top,element('strong','',item.name),element('span','settings-destination-caption',item.caption+(item.path?' →':'')));
-   links.append(card);
-  }
-  this.root.append(links);
+  // Compact horizontal Controller diagnostics bar (avoids a huge card for small health data).
+  const diagPanel=this.section('doctor','Controller diagnostics','Runtime health checks reported by this controller.',(body,data)=>{
+   const rows=(data.checks||[]).map(check=>[check.name,check.ok?'Available':'Unavailable',check.ok]);
+   function collect(object,prefix=''){for(const[key,value]of Object.entries(object||{})){if(typeof value==='boolean')rows.push([prefix+key,value?'Available':'Unavailable',value]);else if(value&&typeof value==='object'&&!Array.isArray(value))collect(value,prefix+key+' / ');}}collect(data);
+   const bar=element('div','diagnostic-compact-row');
+   const summary=element('div','diagnostic-summary-inline');
+   const b=StatusBadge();b.update(data.ready===false?'Attention':'Ready',data.ready===false?'attention':'active');
+   summary.append(b.node);
+   const hostMeta=[snapshot?.hostname,snapshot?.runtime?`${snapshot.runtime} runtime`:null].filter(Boolean).join(' · ');
+   if(hostMeta)summary.append(element('span','muted',hostMeta));
+   bar.append(summary);
+   if(rows.length){
+    const checks=element('div','diagnostic-checks');
+    for(const [name,statusText,ok] of rows){
+     const chip=element('span','diagnostic-check');
+     chip.dataset.ok=String(Boolean(ok));
+     const dot=element('span','diagnostic-check-dot');dot.setAttribute('aria-hidden','true');
+     chip.append(dot,element('span','diagnostic-check-name',name),element('span','diagnostic-check-state',statusText));
+     checks.append(chip);
+    }
+    bar.append(checks);
+   }else{
+    bar.append(element('span','muted','Diagnostics returned. Run hostlier doctor for detailed runtime output.'));
+   }
+   body.append(bar);
+  },generalHost);
+  diagPanel.node.classList.add('diagnostic-compact-panel');
 
-  // Open 2-column configuration layout: Allowed Domains (with inline Add form) + Controller Diagnostics.
-  const grid=element('div','detail-grid');
-
-  this.section('domains','Allowed domains','Public route domains authorized for apps on this controller.',(body,data)=>{
+  // Allowed domains with compact wrapped domain chips instead of a bloated single-column table.
+  const domainPanel=this.section('domains','Allowed domains','Public route domains authorized for apps on this controller.',(body,data)=>{
    const domains=data.domains||[];
    const form=element('form','inline-form domain-add-form');
-   const input=element('input','filter-input');input.name='domain';input.placeholder='apps.example.com';input.required=true;input.autocomplete='off';input.setAttribute('aria-label','Domain name');
+   form.noValidate=true;
+   const input=element('input','filter-input');input.name='domain';input.placeholder='apps.example.com';input.autocomplete='off';input.setAttribute('aria-label','Domain name');
    const submit=Button({label:'Add domain',variant:'primary'});submit.type='submit';
    const feedback=element('div','proposal-feedback');feedback.hidden=true;
    const row=element('div','inline-form-row');row.append(input,submit);
@@ -453,7 +574,12 @@ export class DomainView {
    form.addEventListener('submit',event=>{
     event.preventDefault();
     const domain=input.value.trim();
-    if(!domain)return;
+    if(!domain){
+     feedback.hidden=false;feedback.className='proposal-feedback is-error';
+     feedback.replaceChildren(element('p','','Enter a domain name such as apps.example.com.'));
+     input.focus();
+     return;
+    }
     this.submitProposal({
      endpoint:'/api/settings/domains',payload:{domain},feedback,submitButton:submit,
      successMessage:`Domain "${domain}" added.`,
@@ -462,50 +588,70 @@ export class DomainView {
    });
    body.append(form);
    if(domains.length){
-    body.append(InventoryTable([['Domain',row=>row]],domains));
+    const chips=element('div','domain-chips');
+    for(const domain of domains){
+     const chip=element('div','domain-chip');
+     const nameWrap=element('span','domain-chip-name');
+     nameWrap.append(Icon('globe'),element('span','',domain));
+     const copyBtn=element('button','domain-chip-copy','Copy');
+     copyBtn.type='button';
+     copyBtn.setAttribute('aria-label',`Copy ${domain}`);
+     copyBtn.addEventListener('click',()=>{
+      navigator.clipboard?.writeText(domain);
+      text(copyBtn,'Copied');
+      setTimeout(()=>text(copyBtn,'Copy'),1400);
+     });
+     const removeBtn=element('button','domain-chip-remove','×');
+     removeBtn.type='button';
+     removeBtn.title=`Remove ${domain}`;
+     removeBtn.setAttribute('aria-label',`Remove ${domain}`);
+     removeBtn.addEventListener('click',()=>{
+      this.submitProposal({
+       endpoint:'/api/settings/domains/remove',payload:{domain},feedback,submitButton:removeBtn,
+       successMessage:`Domain "${domain}" removed.`,
+      });
+     });
+     chip.append(nameWrap,copyBtn,removeBtn);
+     chips.append(chip);
+    }
+    body.append(chips);
    }else{
-    body.append(EmptyState('No domains configured','Add a domain above to enable public routes for your applications.'));
+    body.append(EmptyState('No domains configured','Add a domain above to enable public routes for your applications.','globe'));
    }
-  },grid);
+  },generalHost);
+  const domainCount=(this.results.domains?.status==='fulfilled'?(this.results.domains.value?.domains||[]):[]).length;
+  if(domainCount)domainPanel.node.querySelector('.panel-heading h2')?.append(element('span','count',String(domainCount)));
 
-  this.section('doctor','Controller diagnostics','Current runtime health checks reported by this controller.',(body,data)=>{
-   const rows=(data.checks||[]).map(check=>[check.name,check.ok?'Available':'Unavailable']);
-   function collect(object,prefix=''){for(const[key,value]of Object.entries(object||{})){if(typeof value==='boolean')rows.push([prefix+key,value?'Available':'Unavailable']);else if(value&&typeof value==='object'&&!Array.isArray(value))collect(value,prefix+key+' / ');}}collect(data);
-   if(snapshot?.hostname||snapshot?.runtime){
-    const meta=element('div','diagnostic-summary-strip');
-    const b=StatusBadge();b.update(data.ready===false?'Attention':'Ready',data.ready===false?'attention':'active');
-    meta.append(b.node,element('span','muted',[snapshot.hostname,snapshot.runtime?`${snapshot.runtime} runtime`:null].filter(Boolean).join(' · ')));
-    body.append(meta);
-   }
-   body.append(rows.length?Facts(rows):element('p','muted','Diagnostics returned. Run hostlier doctor for detailed runtime output.'));
-  },grid);
-
-  this.root.append(grid);
-
-  // Fused Engine URL (admin-only) & Fused account connection.
-  this.root.append(this.buildFusedPanel());
-
-  // Secret references stay cleanly visible with shortened revision chips.
-  this.section('secrets','Secret references','Secret names and active revisions. Encrypted values never enter the dashboard.',(body,data)=>{
+  // Secret references in its own dedicated tab (with Swarm column + link to /secrets).
+  const secretRows=this.results.secrets?.status==='fulfilled'?(this.results.secrets.value?.secrets||[]):[];
+  this.section('secrets','Secret references','Secret names, swarm scopes, and active revisions. Encrypted values never enter the dashboard.',(body,data)=>{
    const secrets=data.secrets||[];
-   body.append(InventoryTable([['Secret',row=>row.name],['Revision',row=>hashBadge(row.revision)]],secrets,{emptyTitle:'No secret references',emptyDescription:'Store encrypted secret values through the CLI.'}));
-  });
+   body.append(renderSecretsTable(secrets,{showSwarm:true}));
+   const footer=element('div','panel-footer-actions');
+   footer.append(routeLink('Manage secrets by swarm →','/secrets'));
+   body.append(footer);
+  },secretsHost);
 
-  // Quick fleet server enrollment directly from Settings too.
-  const serverPanel=Panel('Add a server','Enroll a worker server into this controller’s fleet, or link another controller profile.');
-  serverPanel.content.append(this.buildHostEnrollForm());
-  this.root.append(serverPanel.node);
+  // CLI reference tab.
+  const cliPanel=Panel('Terminal commands (CLI)','Run these in your local terminal to manage controller settings and secrets.');
+  cliPanel.content.append(
+   this.command('Inspect controller',['doctor']),
+   this.command('Add a route domain',['domains','add','DOMAIN']),
+   this.command('Store or rotate a secret',['secret','set','SECRET_NAME','--stdin'],'Read the value securely in your terminal. Never put secret values in command arguments.'),
+   this.command('Create a swarm',['swarm','create','SWARM_NAME'])
+  );
+  cliHost.append(cliPanel.node);
 
-  // Keep CLI reference commands tidy in one disclosure.
-  const cli=element('details','settings-disclosure');
-  cli.append(element('summary','','Terminal commands (CLI)'));
-  const cliBody=element('div','panel-body');
-  cliBody.append(this.command('Inspect controller',['doctor']),this.command('Add a route domain',['domains','add','DOMAIN']),this.command('Store or rotate a secret',['secret','set','SECRET_NAME','--stdin'],'Read the value securely in your terminal. Never put secret values in command arguments.'));
-  cli.append(cliBody);
-  this.root.append(cli);
+  const tabs=Tabs([
+   {id:'general',label:'General',panel:generalHost},
+   {id:'fused',label:'Fused Engine',panel:this.buildFusedPanel()},
+   {id:'secrets',label:'Secret references',count:secretRows.length,panel:secretsHost},
+   {id:'cli',label:'CLI commands',panel:cliHost},
+  ],{active:this.activeTab,onChange:tab=>this.setTab(tab),ariaLabel:'Settings sections'});
+  this.root.append(tabs.node);
  }
  buildFusedPanel(){
-  const panel=Panel('Fused Engine & account','Configure which Fused Engine this controller uses (admin only) and connect your Fused account with one click.');
+  const panel=Panel('Fused Engine & account','Link this controller to a Fused Engine so deployed Fused / Minion apps can call external APIs through Engine credential buckets without storing provider API keys on this host.');
   const fusedData=this.results.fused?.status==='fulfilled'?this.results.fused.value:null;
   const currentEngine=fusedData?.engineUrl||'https://eng.usefused.com';
   const connections=fusedData?.connections||{};
@@ -516,7 +662,7 @@ export class DomainView {
   const saveBtn=Button({label:'Save Engine URL (Admin)',variant:'primary'});saveBtn.type='submit';
   const cfgFeedback=element('div','proposal-feedback');cfgFeedback.hidden=true;
   const cfgRow=element('div','inline-form-row');cfgRow.append(engineInput,saveBtn);
-  cfgForm.append(element('p','muted','Only an admin (owner passkey or all-access login) can change the controller’s Fused Engine URL.'),cfgRow,cfgFeedback);
+  cfgForm.append(element('h3','subheading','Fused Engine origin'),element('p','muted','Only a controller admin (owner passkey or full-access login) can change which Fused Engine origin this controller talks to.'),cfgRow,cfgFeedback);
   cfgForm.addEventListener('submit',event=>{
    event.preventDefault();
    const engineUrl=engineInput.value.trim();
@@ -529,8 +675,10 @@ export class DomainView {
   const connFeedback=element('div','proposal-feedback');connFeedback.hidden=true;
   const connectForm=element('form','inline-form fused-connect-form');
   const connName=element('input','filter-input');connName.name='name';connName.value='default';connName.placeholder='default';connName.autocomplete='off';connName.setAttribute('aria-label','Connection name');
+  const connLabel=element('label','field-label');
+  connLabel.append(element('span','','Connection name'),element('span','field-hint','Local alias stored on this controller (e.g. default or work) so you can link one or more Fused accounts.'),connName);
   const connectBtn=Button({label:'Connect Fused account',variant:'primary'});connectBtn.type='submit';
-  const connectRow=element('div','inline-form-row');connectRow.append(connName,connectBtn);
+  const connectRow=element('div','inline-form-row inline-form-row--end');connectRow.append(connLabel,connectBtn);
   const renderPendingFused=pending=>{
    if(!pending?.authorizationUrl)return;
    connFeedback.hidden=false;
@@ -543,7 +691,12 @@ export class DomainView {
    connFeedback.append(element('p','',`Complete Fused sign-in in your browser for connection "${pending.name}". After authorizing, return here.`),pendingActions);
   };
   if(this.pendingFusedAuth)renderPendingFused(this.pendingFusedAuth);
-  connectForm.append(element('h3','subheading','Fused account connections'),connectRow,connFeedback);
+  connectForm.append(
+   element('h3','subheading','Fused account connections'),
+   element('p','muted','Named OAuth connections encrypted on this controller. Connecting a Fused account lets Hostlier mint and rotate scoped execution tokens for your Fused/Minion apps automatically.'),
+   connectRow,
+   connFeedback
+  );
   connectForm.addEventListener('submit',event=>{
    event.preventDefault();
    const name=connName.value.trim()||'default';
@@ -571,7 +724,7 @@ export class DomainView {
     }],
    ],rows));
   }else{
-   panel.content.append(EmptyState('No Fused account connected','Click "Connect Fused account" above to link your Fused account to this controller.'));
+   panel.content.append(EmptyState('No Fused account connected','Click "Connect Fused account" above to link a Fused account to this controller via OAuth.'));
   }
   return panel.node;
  }

@@ -241,10 +241,98 @@ func TestLocalUIDomainAndHostProposalsUseApprovals(t *testing.T) {
 	if w.Code != 200 || remote.intent["path"] != "/v1/domains" || remote.intent["body"].(map[string]any)["domain"] != "apps.example.com" {
 		t.Fatalf("domain proposal failed: %d %s %#v", w.Code, w.Body.String(), remote.intent)
 	}
+	w = uiCall(s, "POST", "/api/settings/domains/remove", `{"domain":"Apps.Example.COM"}`, s.token, s.origin)
+	if w.Code != 200 || remote.intent["method"] != "DELETE" || remote.intent["path"] != "/v1/domains/apps.example.com" {
+		t.Fatalf("domain remove proposal failed: %d %s %#v", w.Code, w.Body.String(), remote.intent)
+	}
 	// Valid host enrollment proposal routes strictly through /v1/approvals.
 	pin := "sha256:" + strings.Repeat("a", 64)
 	w = uiCall(s, "POST", "/api/hosts/enroll", `{"name":"worker-1","url":"https://worker-1.example.com:8443","fingerprint":"`+pin+`"}`, s.token, s.origin)
 	if w.Code != 200 || remote.intent["path"] != "/v1/hosts" || remote.intent["body"].(map[string]any)["name"] != "worker-1" {
 		t.Fatalf("host proposal failed: %d %s %#v", w.Code, w.Body.String(), remote.intent)
+	}
+	// Swarm creation rejects invalid names and routes valid proposals through /v1/approvals.
+	if w := uiCall(s, "POST", "/api/swarms", `{"name":"BAD NAME"}`, s.token, s.origin); w.Code == 200 {
+		t.Fatal("invalid swarm name accepted")
+	}
+	w = uiCall(s, "POST", "/api/swarms", `{"name":"production"}`, s.token, s.origin)
+	if w.Code != 200 || remote.intent["method"] != "POST" || remote.intent["path"] != "/v1/swarms" || remote.intent["body"].(map[string]any)["name"] != "production" {
+		t.Fatalf("swarm create proposal failed: %d %s %#v", w.Code, w.Body.String(), remote.intent)
+	}
+	w = uiCall(s, "POST", "/api/swarms/production/members/web", `{}`, s.token, s.origin)
+	if w.Code != 200 || remote.intent["method"] != "POST" || remote.intent["path"] != "/v1/swarms/production/members/web" {
+		t.Fatalf("swarm member move proposal failed: %d %s %#v", w.Code, w.Body.String(), remote.intent)
+	}
+	w = uiCall(s, "POST", "/api/swarms/production/delete", `{}`, s.token, s.origin)
+	if w.Code != 200 || remote.intent["method"] != "DELETE" || remote.intent["path"] != "/v1/swarms/production" {
+		t.Fatalf("swarm delete proposal failed: %d %s %#v", w.Code, w.Body.String(), remote.intent)
+	}
+}
+
+type fusedCallbackRemote struct {
+	uiRemote
+	completePath string
+	completeBody map[string]string
+}
+
+func (r *fusedCallbackRemote) Request(_ context.Context, method, path string, body, result any) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.paths = append(r.paths, method+" "+path)
+	var value any
+	switch {
+	case method == "POST" && path == "/v1/approvals":
+		r.intent = body.(map[string]any)
+		value = approvalView{ID: "apr-fused", Status: "approved", Code: "ABCDEF0123456789", ExpiresAt: time.Now().Add(time.Minute).UnixMilli()}
+	case method == "POST" && path == "/v1/approvals/apr-fused/execute":
+		value = map[string]any{
+			"name":             "default",
+			"authorizationUrl": "https://eng.usefused.com/oauth/authorize?client_id=c1&state=state-xyz-123",
+			"redirectUri":      "http://127.0.0.1:7777/fused/callback",
+			"expiresAt":        time.Now().Add(10 * time.Minute).UTC().Format(time.RFC3339Nano),
+		}
+	case method == "POST" && path == "/v1/fused/default/complete":
+		r.completePath = path
+		r.completeBody = body.(map[string]string)
+		value = map[string]any{"name": "default", "status": "connected"}
+	default:
+		value = map[string]any{"ok": true}
+	}
+	data, _ := json.Marshal(value)
+	return json.Unmarshal(data, result)
+}
+
+func TestLocalUIFusedConnectUsesLoopbackCallbackAndRelaysCode(t *testing.T) {
+	remote := &fusedCallbackRemote{}
+	s, err := New(remote, "http://127.0.0.1:7777")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 1. Propose connecting Fused account: must pass loopback redirectUri matching Engine's /oauth/register policy.
+	w := uiCall(s, "POST", "/api/fused/connect", `{"name":"default"}`, s.token, s.origin)
+	if w.Code != http.StatusOK {
+		t.Fatalf("fused connect proposal failed: %d %s", w.Code, w.Body.String())
+	}
+	body, _ := remote.intent["body"].(map[string]any)
+	if remote.intent["path"] != "/v1/fused/default/connect" || body["redirectUri"] != "http://127.0.0.1:7777/fused/callback" {
+		t.Fatalf("expected loopback redirectUri in connect proposal, got %#v", remote.intent)
+	}
+	// 2. Execute approval: records the one-time OAuth state for GET /fused/callback.
+	w = uiCall(s, "POST", "/api/approvals/apr-fused/execute", `{}`, s.token, s.origin)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "state-xyz-123") {
+		t.Fatalf("fused connect execute failed: %d %s", w.Code, w.Body.String())
+	}
+	// 3. Browser returns from Engine to GET /fused/callback without X-Hostlier-UI header.
+	w = uiCall(s, "GET", "/fused/callback?state=state-xyz-123&code=auth-code-99", "", "", "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Connected to Fused") {
+		t.Fatalf("fused callback failed: %d %s", w.Code, w.Body.String())
+	}
+	if remote.completePath != "/v1/fused/default/complete" || remote.completeBody["state"] != "state-xyz-123" || remote.completeBody["code"] != "auth-code-99" {
+		t.Fatalf("unexpected relay payload: path=%s body=%#v", remote.completePath, remote.completeBody)
+	}
+	// 4. Replaying the same callback state must be rejected.
+	w = uiCall(s, "GET", "/fused/callback?state=state-xyz-123&code=auth-code-99", "", "", "")
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("replayed callback should fail with 400, got %d", w.Code)
 	}
 }

@@ -1,27 +1,89 @@
 import {text, bytes, MetricCard, EmptyState, DeploymentTable, OperationList, Button, StatusBadge} from './components.js';
 
-import {element,routeLink,Panel,Facts,JsonDetails,CommandCard,commandLine,InventoryTable,LinkList} from './primitives.js';
+import {element,routeLink,Panel,Facts,JsonDetails,CommandCard,commandLine,InventoryTable,LinkList,Tabs,PaginationBar} from './primitives.js';
 import {DomainView} from './domains.js';
-import {Navigation,destination,appDestinations,appPath} from './navigation.js';
+import {Navigation,destination,appDestinations,swarmDestinations,appPath} from './navigation.js';
 import {HistoryView} from './history.js';
 import {renderDeploymentDetails,renderAppOverviewKpis} from './deployment-details.js';
 import {MetricSeries,MetricSummary,METRIC_CATEGORIES,updateSeriesCard} from './metrics.js';
-import {flattenAttributes,formatBytes,formatCpu,formatIdentity,formatImage,hashBadge} from './format.js';
+import {flattenAttributes,formatBytes,formatCpu,formatIdentity,formatImage,hashBadge,looksLikeHash,shortHash} from './format.js';
 import {describeCronTarget,renderCronKpis,renderCronRunsTable,renderMemoryGrantsTable} from './workloads.js';
 
 const time=value=>value && new Date(value).getUTCFullYear()>2000 ? new Date(value).toLocaleString() : 'Not received';
 const labelOf=record=>formatIdentity(record.identity);
 
+const logBodyText=record=>typeof record.body==='string'?record.body:record.body?.stringValue??JSON.stringify(record.body??{});
+function logLevelOf(record){
+  const raw=String(record.level||record.attributes?.['otel.severity_text']?.stringValue||'').trim().toLowerCase();
+  if(raw){
+    if(raw.startsWith('warn'))return 'warn';
+    if(raw.startsWith('err'))return 'error';
+    if(raw.startsWith('fat')||raw.startsWith('crit'))return 'fatal';
+    if(raw.startsWith('deb')||raw.startsWith('tra'))return 'debug';
+    if(raw.startsWith('inf'))return 'info';
+  }
+  const msg=logBodyText(record);
+  if(/\b(fatal|panic)\b/i.test(msg))return 'fatal';
+  if(/\b(error|err=|exception|failed)\b/i.test(msg))return 'error';
+  if(/\b(warn|warning)\b/i.test(msg))return 'warn';
+  if(/\bdebug\b/i.test(msg))return 'debug';
+  return 'info';
+}
+function formatLogStamp(value){
+  if(!value)return '—';
+  const d=new Date(value);
+  if(!Number.isFinite(d.getTime())||d.getUTCFullYear()<=2000)return '—';
+  const pad=(n,len=2)=>String(n).padStart(len,'0');
+  const now=new Date();
+  const sameDay=d.getFullYear()===now.getFullYear()&&d.getMonth()===now.getMonth()&&d.getDate()===now.getDate();
+  const hms=`${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(),3)}`;
+  return sameDay?hms:`${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
 export {MetricSeries};
 
-function LogRecords(records) {
-  const list=element('div','log-records');
+function LogRecords(records,{wrap=false}={}) {
+  const list=element('div','log-records'+(wrap?' is-wrapped':''));
   for(const record of records){
-    const row=element('article','log-record');row.observationKey=String(record.id??JSON.stringify([record.observedAt,record.identity,record.body]));const head=element('div','log-meta');
-    const source=element('span','',labelOf(record));
+    const level=logLevelOf(record);
+    const message=logBodyText(record);
+    const row=element('div','log-record');
+    row.dataset.level=level;
+    row.observationKey=String(record.id??JSON.stringify([record.observedAt,record.identity,record.body]));
+    const entry=element('details','log-entry');
+    const summary=element('summary','log-line');
+    const stamp=element('time','log-time',formatLogStamp(record.observedAt));
+    stamp.title=time(record.observedAt);
+    const levelBadge=element('span','log-level',level.toUpperCase());
+    levelBadge.dataset.level=level;
+    const source=element('span','log-source',labelOf(record));
     if(record.identity?.instance)source.title=`Instance: ${record.identity.instance}`;
-    head.append(element('time','',time(record.observedAt)),source);
-    row.append(head,element('pre','log-body',typeof record.body==='string'?record.body:record.body?.stringValue??JSON.stringify(record.body??{})),JsonDetails('Attributes',flattenAttributes(record.attributes)));list.append(row);
+    const bodySpan=element('span','log-body',message);
+    summary.append(stamp,levelBadge,source,bodySpan);
+    const detail=element('div','log-detail');
+    const metaRow=element('div','history-detail-meta');
+    metaRow.append(element('span','muted',time(record.observedAt)),element('span','muted',labelOf(record)));
+    if(record.identity?.instance){
+      const podChip=element('span','hash-chip','pod '+shortHash(record.identity.instance));
+      podChip.title=record.identity.instance;
+      metaRow.append(podChip);
+    }
+    if(record.identity?.revision){
+      const revChip=element('span','hash-chip','rev '+shortHash(record.identity.revision));
+      revChip.title=record.identity.revision;
+      metaRow.append(revChip);
+    }
+    detail.append(metaRow,element('pre','code-block',message));
+    const flat=flattenAttributes(record.attributes);
+    const chips=element('div','series-attrs');
+    for(const [k,v] of Object.entries(flat)){
+      if(['log.file.path','otel.severity_text','otel.severity_number'].includes(k))continue;
+      chips.append(element('span','attr-chip',`${k}: ${v}`));
+    }
+    if(chips.children.length)detail.append(chips);
+    entry.append(summary,detail);
+    row.append(entry);
+    list.append(row);
   }
   return list;
 }
@@ -29,8 +91,10 @@ function LogRecords(records) {
 // Reuse metric/log row identities so live refreshes preserve expanded labels and browser scroll anchors.
 function reconcileObservations(container,next){
   const previous=container.firstElementChild;
-  if(!previous||previous.className!==next.className){container.replaceChildren(next);return;}
-  if(next.className==='log-records'){
+  const sameKind=previous&&(previous.className===next.className||(previous.classList.contains('log-records')&&next.classList.contains('log-records')));
+  if(!sameKind){container.replaceChildren(next);return;}
+  if(next.classList.contains('log-records')){
+    previous.className=next.className;
     const rows=new Map([...previous.children].map(row=>[row.observationKey,row]));const wanted=new Set();let cursor=previous.firstElementChild;
     for(const incoming of [...next.children]){
       const key=incoming.observationKey;wanted.add(key);const current=rows.get(key)||incoming;
@@ -59,7 +123,7 @@ function reconcileObservations(container,next){
 
 export class Pages {
   constructor(root,{api,propose}) {
-    this.navigation=Navigation(document.querySelector('.navigation'));this.root=root;this.api=api;this.propose=propose;this.state={};this.sequence=0;this.requesting=false;this.snapshot=null;this.approvalTimers=new Set();
+    this.navigation=Navigation(document.querySelector('.navigation'));this.root=root;this.api=api;this.propose=propose;this.state={};this.sequence=0;this.requesting=false;this.snapshot=null;this.approvalTimers=new Set();this.swarmNames=new Map();
     document.addEventListener('click',event=>{
       const link=event.target.closest('a[data-route]');if(!link||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
       event.preventDefault();const target=new URL(link.href,location);if(target.href===location.href){this.navigation.select(this.page,this.appName,this.appView);return;}history.pushState(null,'',link.href);this.navigate();
@@ -72,20 +136,37 @@ export class Pages {
     setInterval(()=>{if(!document.hidden&&!this.paused&&!this.state?.live)this.refresh();},15000);
     document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!this.paused)this.refresh();});
   }
+  recordSwarms(list){
+    for(const item of list||[]){if(item?.id&&item?.name)this.swarmNames.set(item.id,item.name);}
+  }
+  swarmLabel(id){
+    if(!id||id==='default')return 'default';
+    if(this.swarmNames.has(id))return this.swarmNames.get(id);
+    return id.startsWith('sw_')&&id.length>14?shortHash(id,10):id;
+  }
+  navigateTo(path){
+    history.pushState(null,'',path);
+    this.navigate();
+  }
   command(args,host) {return commandLine(args,this.connection||{},host);}
   setConnection(state) {this.connection=state;for(const code of this.root.querySelectorAll(".cli-command"))text(code,this.command(JSON.parse(code.dataset.cliArgs),code.dataset.cliHost));}
-  domainContext() {const sequence=this.sequence;return {api:this.api,snapshot:()=>this.snapshot,connection:()=>this.connection||{},openConnection:()=>{const panel=document.getElementById('link-panel');if(panel){panel.hidden=false;panel.scrollIntoView?.({behavior:'smooth',block:'start'});document.getElementById('controller-url')?.focus();}},command:(args,host)=>this.command(args,host),current:()=>this.sequence===sequence};}
+  domainContext() {const sequence=this.sequence;return {api:this.api,snapshot:()=>this.snapshot,connection:()=>this.connection||{},recordSwarms:list=>this.recordSwarms(list),swarmLabel:id=>this.swarmLabel(id),navigateTo:path=>this.navigateTo(path),selectSwarmTab:tab=>{if(this.swarmName){this.swarmTab=tab;this.navigation.select(this.page,this.appName,this.appView,this.swarmName,tab);}},openConnection:()=>{const panel=document.getElementById('link-panel');if(panel){panel.hidden=false;panel.scrollIntoView?.({behavior:'smooth',block:'start'});document.getElementById('controller-url')?.focus();}},command:(args,host)=>this.command(args,host),current:()=>this.sequence===sequence};}
   proposalContext() {const sequence=this.sequence;return {api:this.api,connection:()=>this.connection||{},current:()=>this.sequence===sequence,timers:this.approvalTimers,onComplete:()=>{this.refresh();}};}
-  reset() {this.sequence++;this.requesting=false;this.data=null;this.snapshot=null;this.navigate();}
+  reset() {this.sequence++;this.requesting=false;this.data=null;this.snapshot=null;this.swarmNames.clear();this.navigate();}
   heading(title,description,parent) {
-    document.title=`Hostlier · ${title}`;text(document.getElementById('page-title'),title);text(document.getElementById('page-description'),description);
+    const displayTitle=looksLikeHash(title)?shortHash(title,12):title;
+    document.title=`Hostlier · ${displayTitle}`;
+    const titleEl=document.getElementById('page-title');
+    text(titleEl,displayTitle);
+    titleEl.title=displayTitle!==title?title:'';
+    text(document.getElementById('page-description'),description);
     const crumbs=document.getElementById('breadcrumbs');crumbs.replaceChildren();crumbs.hidden=!parent;
     if(parent)crumbs.append(routeLink(`← ${parent.label}`,parent.path));
   }
   navigate() {
     for(const timer of this.approvalTimers)clearTimeout(timer);
     this.approvalTimers.clear();
-    this.sequence++;this.requesting=false;this.paused=false;this.domain=null;this.data=null;this.detailSignature=null;this.diagnosticError=null;this.component=null;this.actionButtons=null;this.observedFacts=null;this.appOverviewKpis=null;this.memoryGrantsBody=null;this.cronKpis=null;this.cronRunsBody=null;this.readFailures={};this.diagnosticLoaded=false;this.workflowBody=null;this.appName=null;this.appView=null;this.appOperations=null;this.appGridSignature=null;this.tunnels=[];this.historyView=null;this.runtimePanel=null;this.runtimeBusy=false;this.runtimeVersion=0;this.runtimeMetadata=false;this.lastMetricRecords=[];this.metricCategory='all';this.metricScope='all';this.showAdvancedMetrics=false;this.lastStreamGen=this.snapshot?.generation??null;this.lastStreamTelemetry=this.telemetryKey(this.snapshot);this.lastStreamId=this.snapshot?.id??null;this.root.replaceChildren();this.error=element('p','notice');this.error.hidden=true;this.root.append(this.error);
+    this.sequence++;this.requesting=false;this.paused=false;this.domain=null;this.data=null;this.detailSignature=null;this.diagnosticError=null;this.component=null;this.actionButtons=null;this.observedFacts=null;this.appOverviewKpis=null;this.memoryGrantsBody=null;this.cronKpis=null;this.cronRunsBody=null;this.readFailures={};this.diagnosticLoaded=false;this.workflowBody=null;this.appName=null;this.appView=null;this.swarmName=null;this.swarmTab=null;this.appOperations=null;this.appGridSignature=null;this.tunnels=[];this.historyView=null;this.runtimePanel=null;this.runtimeBusy=false;this.runtimeVersion=0;this.runtimeMetadata=false;this.lastMetricRecords=[];this.metricCategory='all';this.metricScope='all';this.showAdvancedMetrics=false;this.lastStreamGen=this.snapshot?.generation??null;this.lastStreamTelemetry=this.telemetryKey(this.snapshot);this.lastStreamId=this.snapshot?.id??null;this.root.replaceChildren();this.error=element('p','notice');this.error.hidden=true;this.root.append(this.error);
     const parts=location.pathname.split('/').filter(Boolean);this.page=parts[0]||'overview';
     try{this.identity=parts[1]?decodeURIComponent(parts[1]):null;}catch{this.identity=null;this.page='missing';}
     const query=new URLSearchParams(location.search);
@@ -93,12 +174,17 @@ export class Pages {
       this.appName=this.identity;this.appView=query.get('view')||'overview';
       if(!appDestinations.some(item=>item.key===this.appView))this.appView='overview';
     }
+    if(this.page==='swarms'&&this.identity){
+      this.swarmName=this.identity;this.swarmTab=query.get('tab')||'apps';
+      if(!swarmDestinations.some(item=>item.key===this.swarmTab))this.swarmTab='apps';
+    }
     if(this.identity&&query.get('app')&&['operations','resources','recovery'].includes(this.page)){this.appName=query.get('app');this.appView=this.page==='operations'?'activity':'resources';}
-    this.navigation.select(this.page,this.appName,this.appView);
+    this.navigation.select(this.page,this.appName,this.appView,this.swarmName,this.swarmTab);
     const info=destination(this.page);const title=info?.label||'Page not found';
     const appInfo=appDestinations.find(item=>item.key===this.appView);
-    text(document.getElementById('page-section'),this.appName?'Application / '+appInfo.label:info?.group||'Hostlier');
-    this.heading(this.identity||this.appName||title,appInfo?.description||info?.description||'Use the navigation to return to your dashboard.',this.appName?(this.page==='deployments'?{label:'All applications',path:'/overview'}:{label:this.appName+' / '+appInfo.label,path:appPath(this.appName,this.appView)}):this.identity?{label:this.page==='tunnels'?'Apps & tunnels':title,path:this.page==='tunnels'?'/overview':'/'+this.page}:info?.group==='Controller settings'?{label:'Settings',path:'/settings'}:null);
+    const swarmInfo=swarmDestinations.find(item=>item.key===this.swarmTab);
+    text(document.getElementById('page-section'),this.appName?'Application / '+appInfo.label:this.swarmName?'Swarm / '+swarmInfo.label:info?.group||'Hostlier');
+    this.heading(this.identity||this.appName||title,appInfo?.description||swarmInfo?.description||info?.description||'Use the navigation to return to your dashboard.',this.appName?(this.page==='deployments'?{label:'All applications',path:'/overview'}:{label:this.appName+' / '+appInfo.label,path:appPath(this.appName,this.appView)}):this.identity?{label:this.page==='tunnels'?'Apps & tunnels':title,path:this.page==='tunnels'?'/overview':'/'+this.page}:null);
     if(this.page==='deployments'&&['logs','activity'].includes(this.appView))this.history(this.appView==='logs'?'logs':'activity',this.appName);
     else if(this.appName&&this.appView==='metrics')this.observability();
     else if(this.page==='overview'||this.page==='deployments'&&!this.identity)this.overview();
@@ -106,22 +192,27 @@ export class Pages {
     else if(this.page==='logs')this.history('logs');
     else if(this.page==='observability')this.observability();
     else if(this.identity&&['deployments','operations','tunnels'].includes(this.page))this.detail();
-    else if(['resources','hosts','recovery','access','settings','workflows','functions'].includes(this.page)){const body=element('div');this.root.append(body);this.domain=new DomainView(body,this.page,this.identity,this.domainContext());}
+    else if(['swarms','secrets','resources','hosts','recovery','access','settings','workflows','functions'].includes(this.page)){const body=element('div');this.root.append(body);this.domain=new DomainView(body,this.page,this.identity,this.domainContext());}
     else this.root.append(EmptyState('Page not found','Use the navigation to open your dashboard.'));
     this.update(this.snapshot,this.state);this.refresh();document.querySelector('main').focus({preventScroll:true});window.scrollTo(0,0);
   }
   overview() {
+    this.overviewSwarm=new URLSearchParams(location.search).get('swarm')||'all';
+    this.overviewPage=1;
+    this.overviewPageSize=12;
     this.overviewSummary=element('div','overview-summary');
     const bar=element('div','overview-actions');
     this.appSummary=element('p','application-summary','Loading applications…');
     const quickLinks=element('div','inline-form-actions');
     quickLinks.append(
+      routeLink('Swarms →','/swarms','button'),
       routeLink('Workflows & run →','/workflows','button'),
       routeLink('Serverless functions →','/functions','button')
     );
     bar.append(this.appSummary,quickLinks);
-    this.appGrid=element('div','application-grid');this.tunnelNotice=element('p','inventory-freshness');this.tunnelNotice.hidden=true;this.tunnelNotice.setAttribute('role','status');
-    this.root.append(this.overviewSummary,bar,this.tunnelNotice,this.appGrid);
+    this.swarmFilterBar=element('div','metric-toolbar');
+    this.appGrid=element('div','application-grid');this.appPager=element('div');this.tunnelNotice=element('p','inventory-freshness');this.tunnelNotice.hidden=true;this.tunnelNotice.setAttribute('role','status');
+    this.root.append(this.overviewSummary,bar,this.swarmFilterBar,this.tunnelNotice,this.appGrid,this.appPager);
   }
   renderOverviewSummary(apps,observations) {
     const isMemory=this.snapshot?.runtime==='memory'||(apps.length>0&&apps.every(a=>a.spec?.kind==='memory'));
@@ -173,16 +264,37 @@ export class Pages {
     this.overviewSummary.replaceChildren(strip);
   }
   renderApplications(apps) {
-    const entries=[...apps.map(app=>({...app,kind:'app'})),...(this.tunnels||[]).map(tunnel=>({...tunnel,kind:'tunnel'}))];
+    const swarmIds=[...new Set(apps.map(a=>a.swarmId||'default'))].sort((a,b)=>(a==='default'?-1:b==='default'?1:a.localeCompare(b)));
+    const activeSwarm=this.overviewSwarm||'all';
+    if(this.swarmFilterBar){
+      this.swarmFilterBar.replaceChildren();
+      if(swarmIds.length>1||activeSwarm!=='all'){
+        const group=element('div','pill-group');group.setAttribute('role','group');group.setAttribute('aria-label','Filter by swarm');
+        for(const [id,label] of [['all','All swarms'],...swarmIds.map(s=>[s,this.swarmLabel(s)])]){
+          const btn=element('button','pill-button'+(activeSwarm===id?' active':''),label);btn.type='button';
+          btn.addEventListener('click',()=>{this.overviewSwarm=id;this.overviewPage=1;this.appGridSignature=null;this.renderApplications(this.data?.applications||apps);});
+          group.append(btn);
+        }
+        this.swarmFilterBar.append(group);
+      }
+    }
+    const visibleApps=activeSwarm==='all'?apps:apps.filter(a=>(a.swarmId||'default')===activeSwarm||this.swarmLabel(a.swarmId||'default')===activeSwarm);
+    const entries=[...visibleApps.map(app=>({...app,kind:'app'})),...(activeSwarm==='all'?(this.tunnels||[]):[]).map(tunnel=>({...tunnel,kind:'tunnel'}))];
+    const pageSize=this.overviewPageSize||12;
+    const totalPages=Math.max(1,Math.ceil(entries.length/pageSize));
+    if((this.overviewPage||1)>totalPages)this.overviewPage=totalPages;
+    const currentPage=this.overviewPage||1;
+    const pageEntries=entries.slice((currentPage-1)*pageSize,currentPage*pageSize);
     const observations=new Map((this.snapshot?.applications||[]).map(app=>[app.name,app]));
-    const signature=JSON.stringify([entries, [...observations.values()].map(({name,available,running,status,readyReplicas,desiredReplicas,restartCount,oomKilled,usage})=>({name,available,running,status,readyReplicas,desiredReplicas,restartCount,oomKilled,cpu:usage?.cpuCores,mem:usage?.memoryBytes})),this.snapshot?.hostname,this.snapshot?.runtime,this.snapshot?.telemetry?.fresh,this.state.stale]);if(signature===this.appGridSignature)return;this.appGridSignature=signature;
-    this.renderOverviewSummary(apps,observations);
+    const signature=JSON.stringify([activeSwarm,currentPage,pageSize,entries, [...observations.values()].map(({name,available,running,status,readyReplicas,desiredReplicas,restartCount,oomKilled,usage})=>({name,available,running,status,readyReplicas,desiredReplicas,restartCount,oomKilled,cpu:usage?.cpuCores,mem:usage?.memoryBytes})),this.snapshot?.hostname,this.snapshot?.runtime,this.snapshot?.telemetry?.fresh,this.state.stale]);if(signature===this.appGridSignature)return;this.appGridSignature=signature;
+    this.renderOverviewSummary(visibleApps,observations);
     const existing=new Map([...this.appGrid.querySelectorAll('.application-card')].map(card=>[card.dataset.key,card]));
     for(const node of [...this.appGrid.children])if(!node.classList.contains('application-card'))node.remove();
-    text(this.appSummary,`${apps.length} app${apps.length===1?'':'s'} · ${this.tunnels.length} tunnel${this.tunnels.length===1?'':'s'}${this.state.stale?' · Showing last received status':''}`);
+    text(this.appSummary,`${visibleApps.length} app${visibleApps.length===1?'':'s'} · ${this.tunnels.length} tunnel${this.tunnels.length===1?'':'s'}${activeSwarm!=='all'?' · swarm: '+this.swarmLabel(activeSwarm):''}${this.state.stale?' · Showing last received status':''}`);
+    if(this.appPager)this.appPager.replaceChildren();
     if(!entries.length){this.appGrid.replaceChildren();this.appGrid.append(EmptyState('No apps or tunnels yet','Deploy an app or connect a tunnel from the CLI to get started.'));return;}
     let cursor=this.appGrid.firstElementChild;const retained=new Set();
-    for(const app of entries){
+    for(const app of pageEntries){
       const tunnel=app.kind==='tunnel', key=app.kind+':'+app.name;
       const isMemory=!tunnel&&app.spec?.kind==='memory';
       const isCron=!tunnel&&app.spec?.kind==='cron';
@@ -197,7 +309,7 @@ export class Pages {
       const name=element('div','application-name-row');
       const typeLabel=tunnel?'Tunnel':isMemory?'Memory':isCron?'Cron':isWorkflow?'Workflow':isFunction?'Function':'App';
       name.append(element('h2','app-name',app.name),element('span','workload-type',typeLabel));
-      if(!tunnel&&app.swarmId&&app.swarmId!=='default')name.append(element('span','workload-type',app.swarmId));
+      if(!tunnel&&app.swarmId&&app.swarmId!=='default')name.append(element('span','workload-type',this.swarmLabel(app.swarmId)));
       const addressText=tunnel?(app.url||'Tunnel'):isMemory?`${Object.keys(app.spec?.exports||{}).length} exported path${Object.keys(app.spec?.exports||{}).length===1?'':'s'}`:isCron?describeCronTarget(app.spec).summary:isWorkflow?(app.spec?.api?.route||app.spec?.schedule||'Durable workflow'):app.url||app.spec?.route||'Private application';
       card.append(top,name,element('p','application-address',addressText));
       if(!tunnel){
@@ -245,6 +357,18 @@ export class Pages {
       bottom.append(leftLabel,element('span','',tunnel?'View tunnel →':isMemory?'View exports →':isCron?'View schedule →':isWorkflow?'Manage workflow →':isFunction?'Invoke & inspect →':'Open dashboard →'));card.append(bottom);if(card!==cursor)this.appGrid.insertBefore(card,cursor);cursor=card.nextElementSibling;
     }
     for(const [name,card] of existing)if(!retained.has(name))card.remove();
+    if(this.appPager&&entries.length>pageSize){
+      const pager=PaginationBar({
+        total:entries.length,
+        page:currentPage,
+        pageSize,
+        pageSizes:[12,24,48],
+        onPage:next=>{this.overviewPage=next;this.appGridSignature=null;this.renderApplications(this.data?.applications||apps);},
+        onPageSize:size=>{this.overviewPageSize=size;this.overviewPage=1;this.appGridSignature=null;this.renderApplications(this.data?.applications||apps);},
+      });
+      pager.classList.add('pagination-bar--grid');
+      this.appPager.replaceChildren(pager);
+    }
   }
   history(kind,app=null) {
     const sequence=this.sequence;const body=element('div');this.root.append(body);
@@ -430,37 +554,122 @@ export class Pages {
     request.content.append(CommandCard('Follow this operation',['operation',data.id,'--watch'],args=>this.command(args)));this.detailBody.append(request.node);
   }
   observability() {
-    this.telemetryLoaded=[false,false];this.telemetrySignatures=[];this.telemetryScope=null;this.paused=false;this.before=0;this.appliedFilters=new URLSearchParams(location.search);this.appliedFilters.delete('view');if(this.appName)this.appliedFilters.set('app',this.appName);
+    const initial=new URLSearchParams(location.search);
+    this.telemetryLoaded=[false,false];this.telemetrySignatures=[];this.telemetryScope=null;this.paused=false;this.before=0;this.beforeTime=null;
+    this.appliedFilters=new URLSearchParams();
+    for(const key of ['app','component','revision'])if(initial.get(key))this.appliedFilters.set(key,initial.get(key));
+    if(this.appName)this.appliedFilters.set('app',this.appName);
+    this.logFilters={q:initial.get('q')||'',level:initial.get('level')||'',window:initial.get('window')||''};
+    this.logWrap=false;this.lastLogRecords=[];
+    this.obsTab=initial.get('tab')||(this.logFilters.q||this.logFilters.level||this.logFilters.window?'logs':'metrics');
     this.metricCategory='all';this.metricScope='all';this.showAdvancedMetrics=false;this.lastMetricRecords=[];
 
-    const filters=element('form','observation-filters');this.filters={};const initial=new URLSearchParams(this.appliedFilters);
+    const syncObsURL=()=>{
+      const address=new URLSearchParams(this.appliedFilters);
+      if(this.appName){address.delete('app');address.set('view','metrics');}
+      else{
+        if(this.obsTab&&this.obsTab!=='metrics')address.set('tab',this.obsTab);
+        if(this.logFilters.q)address.set('q',this.logFilters.q);
+        if(this.logFilters.level)address.set('level',this.logFilters.level);
+        if(this.logFilters.window)address.set('window',this.logFilters.window);
+      }
+      history.replaceState(null,'',(this.appName?appPath(this.appName):'/observability')+(address.size?'?'+address:''));
+    };
+
+    const filters=element('form','observation-filters');this.filters={};
     for(const [key,label,placeholder]of [['app','Application','All applications'],['component','Component','All components'],['revision','Revision','All revisions']]){
       if(this.appName&&key==='app')continue;
-      const field=element('label','field-label',label);const input=element('input','filter-input');input.value=initial.get(key)||'';input.placeholder=placeholder;input.maxLength=200;input.name=key;this.filters[key]=input;field.append(input);filters.append(field);
+      const field=element('label','field-label',label);const input=element('input','filter-input');input.value=this.appliedFilters.get(key)||'';input.placeholder=placeholder;input.maxLength=200;input.name=key;this.filters[key]=input;field.append(input);filters.append(field);
     }
     filters.append(Button({label:'Apply filters',onClick:()=>{}}));filters.lastChild.type='submit';
-    filters.addEventListener('submit',event=>{event.preventDefault();const q=new URLSearchParams();if(this.appName)q.set('app',this.appName);for(const[key,input]of Object.entries(this.filters))if(input.value.trim())q.set(key,input.value.trim());const address=new URLSearchParams(q);if(this.appName){address.delete('app');address.set('view','metrics');}history.replaceState(null,'',(this.appName?appPath(this.appName):'/observability')+(address.size?'?'+address:''));this.appliedFilters=q;this.metricScope='all';this.sequence++;this.requesting=false;this.before=0;this.refresh();});
-    this.pause=Button({label:'Pause updates',onClick:()=>{this.paused=!this.paused;text(this.pause,this.paused?'Resume live updates':'Pause updates');if(!this.paused){this.before=0;this.sequence++;this.requesting=false;this.refresh();}}});filters.append(this.pause);this.root.append(filters);
+    filters.addEventListener('submit',event=>{
+      event.preventDefault();
+      const q=new URLSearchParams();
+      if(this.appName)q.set('app',this.appName);
+      for(const[key,input]of Object.entries(this.filters))if(input.value.trim())q.set(key,input.value.trim());
+      this.appliedFilters=q;this.metricScope='all';this.sequence++;this.requesting=false;this.before=0;this.beforeTime=null;
+      syncObsURL();this.refresh();
+    });
+    this.pause=Button({label:'Pause updates',onClick:()=>{this.paused=!this.paused;text(this.pause,this.paused?'Resume live updates':'Pause updates');if(!this.paused){this.before=0;this.beforeTime=null;this.sequence++;this.requesting=false;this.refresh();}}});
+    filters.append(this.pause);
+    this.root.append(filters);
 
     this.historyStatus=element('p','history-status','Loading observations…');this.root.append(this.historyStatus);
 
-    this.metricSummary=element('div','metric-summary-host');this.root.append(this.metricSummary);
-
+    this.metricSummary=element('div','metric-summary-host');
     const metricPanel=Panel('Metrics','Categorized measurements grouped by resource type. Values and units are normalized automatically.');
     this.metricToolbar=element('div','metric-toolbar');
     this.metricBody=element('div');
     metricPanel.content.append(this.metricToolbar,this.metricBody);
-    this.root.append(metricPanel.node);
 
     const health=Panel('Agent delivery','Delivery freshness is separate from workload readiness.');this.telemetryFacts=health.content;
-    if(!this.appName){
-      const disclosure=element('details','settings-disclosure');
-      disclosure.append(element('summary','','Collector & delivery status'),health.node);
-      this.root.append(disclosure);
+
+    if(this.appName){
+      this.logsBody=element('div');
+      this.older=Button({label:'Older logs'});this.older.hidden=true;
+      this.root.append(this.metricSummary,metricPanel.node);
+      return;
     }
 
-    const logs=Panel('Logs','Latest matching records, with workload identity verified by the controller.');this.logsBody=element('div');logs.content.append(this.logsBody);
-    this.older=Button({label:'Older logs',onClick:()=>{if(this.nextBefore){this.before=this.nextBefore;this.paused=true;text(this.pause,'Resume live updates');this.refresh();}}});this.older.hidden=true;logs.content.append(this.older);if(!this.appName)this.root.append(logs.node);
+    // Searchable normal log viewer panel for the Logs tab.
+    const logs=Panel('Logs','Live log stream with full-text search, severity filtering, and expandable attributes.');
+    const logSearchForm=element('form','log-search-form');
+    const searchInput=element('input','filter-input log-search-input');
+    searchInput.name='q';searchInput.type='search';searchInput.placeholder='Search log messages…';searchInput.maxLength=256;searchInput.value=this.logFilters.q;searchInput.setAttribute('aria-label','Search logs');
+    const levelSelect=element('select','filter-input');levelSelect.name='level';levelSelect.setAttribute('aria-label','Log level');
+    for(const [val,lbl] of [['','All levels'],['debug','Debug'],['info','Info'],['warn','Warn'],['error','Error'],['fatal','Fatal']]){
+      const opt=element('option','',lbl);opt.value=val;opt.selected=val===this.logFilters.level;levelSelect.append(opt);
+    }
+    const windowSelect=element('select','filter-input');windowSelect.name='window';windowSelect.setAttribute('aria-label','Time range');
+    for(const [val,lbl] of [['','Recent'],['1','Past hour'],['2','Past 2 hours'],['6','Past 6 hours'],['24','Past 24 hours'],['168','Past 7 days'],['720','Past 30 days']]){
+      const opt=element('option','',lbl);opt.value=val;opt.selected=val===this.logFilters.window;windowSelect.append(opt);
+    }
+    const searchBtn=Button({label:'Search',variant:'primary'});searchBtn.type='submit';
+    const clearBtn=Button({label:'Clear',onClick:()=>{
+      searchInput.value='';
+      for(const opt of levelSelect.children)opt.selected=false;
+      if(levelSelect.children[0])levelSelect.children[0].selected=true;
+      for(const opt of windowSelect.children)opt.selected=false;
+      if(windowSelect.children[0])windowSelect.children[0].selected=true;
+      applyLogSearch();
+    }});
+    const wrapBtn=Button({label:'Wrap lines',onClick:()=>{
+      this.logWrap=!this.logWrap;
+      wrapBtn.classList.toggle('active',this.logWrap);
+      wrapBtn.setAttribute('aria-pressed',String(this.logWrap));
+      this.logsBody.querySelector('.log-records')?.classList.toggle('is-wrapped',this.logWrap);
+    }});
+    wrapBtn.setAttribute('aria-pressed','false');
+    const updateClearVisibility=()=>{clearBtn.hidden=!(this.logFilters.q||this.logFilters.level||this.logFilters.window);};
+    const applyLogSearch=()=>{
+      this.logFilters={q:searchInput.value.trim(),level:levelSelect.value,window:windowSelect.value};
+      updateClearVisibility();
+      this.before=0;this.beforeTime=null;this.sequence++;this.requesting=false;
+      syncObsURL();this.refresh();
+    };
+    updateClearVisibility();
+    logSearchForm.addEventListener('submit',event=>{event.preventDefault();applyLogSearch();});
+    searchInput.addEventListener('search',()=>{if(!searchInput.value.trim()&&this.logFilters.q)applyLogSearch();});
+    levelSelect.addEventListener('change',applyLogSearch);
+    windowSelect.addEventListener('change',applyLogSearch);
+    logSearchForm.append(searchInput,levelSelect,windowSelect,searchBtn,clearBtn,wrapBtn);
+
+    this.logStreamMeta=element('p','log-stream-meta','Loading log stream…');
+    this.logsBody=element('div','log-stream-host');
+    this.latestLogs=Button({label:'← Latest logs',onClick:()=>{this.before=0;this.beforeTime=null;this.paused=false;text(this.pause,'Pause updates');this.sequence++;this.requesting=false;this.refresh();}});
+    this.latestLogs.hidden=true;
+    this.older=Button({label:'Older logs',onClick:()=>{if(this.nextBefore){this.before=this.nextBefore;this.beforeTime=this.nextBeforeTime||null;this.paused=true;text(this.pause,'Resume live updates');this.refresh();}}});
+    this.older.hidden=true;
+    const logsFooter=element('div','log-stream-footer');
+    logsFooter.append(this.latestLogs,this.older);
+    logs.content.append(logSearchForm,this.logStreamMeta,this.logsBody,logsFooter);
+
+    this.obsTabs=Tabs([
+      {id:'metrics',label:'Metrics',panel:[this.metricSummary,metricPanel.node]},
+      {id:'logs',label:'Logs',panel:logs.node},
+      {id:'delivery',label:'Collector & delivery',panel:health.node},
+    ],{active:this.obsTab,onChange:tab=>{this.obsTab=tab;syncObsURL();},ariaLabel:'Observability sections'});
+    this.root.append(this.obsTabs.node);
   }
   renderMetricToolbar(records) {
     this.metricToolbar.replaceChildren();
@@ -550,8 +759,23 @@ export class Pages {
   }
   async refreshTelemetry(sequence) {
     const metricQuery=new URLSearchParams(this.appliedFilters);metricQuery.set('limit','200');
-    const logQuery=new URLSearchParams(this.appliedFilters);logQuery.set('limit','100');if(this.before)logQuery.set('before',this.before);
-    const scope=this.appliedFilters.toString();if(scope!==this.telemetryScope){this.telemetryScope=scope;this.telemetryLoaded=[false,false];this.telemetrySignatures=[];this.lastMetricRecords=[];this.metricSummary.replaceChildren();this.metricToolbar.replaceChildren();this.metricBody.replaceChildren();this.logsBody.replaceChildren();}
+    const logQuery=new URLSearchParams(this.appliedFilters);logQuery.set('limit','100');
+    if(this.logFilters?.q)logQuery.set('q',this.logFilters.q);
+    if(this.logFilters?.level)logQuery.set('level',this.logFilters.level);
+    if(this.logFilters?.window){
+      const hours=Number(this.logFilters.window);
+      if(hours>0&&hours<=720){
+        const to=Date.now();
+        logQuery.set('from',new Date(to-hours*3600000).toISOString());
+        logQuery.set('to',new Date(to).toISOString());
+      }
+    }
+    if(this.before){
+      logQuery.set('before',String(this.before));
+      if(this.beforeTime)logQuery.set('beforeTime',this.beforeTime);
+    }
+    const scope=JSON.stringify([this.appliedFilters.toString(),this.logFilters||{}]);
+    if(scope!==this.telemetryScope){this.telemetryScope=scope;this.telemetryLoaded=[false,false];this.telemetrySignatures=[];this.lastMetricRecords=[];this.lastLogRecords=[];this.metricSummary.replaceChildren();this.metricToolbar.replaceChildren();this.metricBody.replaceChildren();this.logsBody.replaceChildren();}
     const requests=[this.fetchMetricHistory(metricQuery,sequence)];if(!this.appName)requests.push(this.api('/api/observability?'+logQuery+'&signal=logs'));const results=await Promise.allSettled(requests);
     if(sequence!==this.sequence)return;
     const containers=[this.metricBody,this.logsBody];const retrying=[];
@@ -565,11 +789,20 @@ export class Pages {
           this.lastMetricRecords=records;
           this.renderMetricView();
         }else{
-          reconcileObservations(containers[index],records.length?LogRecords(records):EmptyState('No matching log records','Check agent delivery and your application, component, and revision filters.','activity'));
+          this.lastLogRecords=records;
+          reconcileObservations(containers[index],records.length?LogRecords(records,{wrap:this.logWrap}):EmptyState('No matching log records','Try clearing your search or widening your time range and filters.','activity'));
+          if(this.obsTabs)this.obsTabs.setCount('logs',records.length);
+          if(this.logStreamMeta){
+            const bits=[`${records.length} log line${records.length===1?'':'s'}`];
+            if(this.logFilters?.q)bits.push(`matching "${this.logFilters.q}"`);
+            if(this.logFilters?.level)bits.push(`level: ${this.logFilters.level}`);
+            if(this.logFilters?.window)bits.push(`past ${this.logFilters.window}h`);
+            text(this.logStreamMeta,bits.join(' · '));
+          }
         }
       }
       this.telemetryLoaded[index]=true;
-      if(index){this.nextBefore=result.value.nextBefore;this.older.hidden=!this.nextBefore;}
+      if(index){this.nextBefore=result.value.nextBefore;this.nextBeforeTime=result.value.nextBeforeTime||null;this.older.hidden=!this.nextBefore;if(this.latestLogs)this.latestLogs.hidden=!this.before;}
     });
     text(this.historyStatus,retrying.length?`Retrying ${retrying.join(' and ')} · Showing last received data`:`${this.paused?'Paused history':'Live stream · Updates on new batches'} · Last synced ${new Date().toLocaleTimeString()}`);
     this.error.hidden=true;

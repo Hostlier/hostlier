@@ -44,9 +44,11 @@ type Server struct {
 	remote        Remote
 	token, origin string
 	bus           *snapshot.Hub
-	mu            sync.Mutex
-	approvals     map[string]bool
-	streams       int
+	mu             sync.Mutex
+	approvals      map[string]bool
+	fusedApprovals map[string]string
+	fusedStates    map[string]fusedRelayState
+	streams        int
 }
 
 // New binds a fresh unguessable local session to an already verified controller client.
@@ -56,7 +58,18 @@ func New(remote Remote, origin string) (*Server, error) {
 	if _, err := rand.Read(value); err != nil {
 		return nil, err
 	}
-	s := &Server{pageReads: make(map[string]*readEntry), readSlots: make(chan struct{}, 4), readContext: context.Background(), remote: remote, token: hex.EncodeToString(value), origin: origin, bus: snapshot.New(), approvals: map[string]bool{}}
+	s := &Server{
+		pageReads:      make(map[string]*readEntry),
+		readSlots:      make(chan struct{}, 4),
+		readContext:    context.Background(),
+		remote:         remote,
+		token:          hex.EncodeToString(value),
+		origin:         origin,
+		bus:            snapshot.New(),
+		approvals:      map[string]bool{},
+		fusedApprovals: map[string]string{},
+		fusedStates:    map[string]fusedRelayState{},
+	}
 	s.bus.Publish(`{"connected":false}`)
 	return s, nil
 }
@@ -152,6 +165,11 @@ func (s *Server) Handler() http.Handler {
 		// An attacker-controlled hostname must not resolve into a privileged local dashboard.
 		if "http://"+r.Host != s.origin {
 			http.Error(w, "Invalid local host", http.StatusForbidden)
+			return
+		}
+		// Fused Engine browser OAuth redirects return to this loopback origin and are bound by one-time PKCE state.
+		if r.Method == "GET" && r.URL.Path == "/fused/callback" {
+			s.serveFusedCallback(w, r)
 			return
 		}
 		// Asset requests never expose controller state or the local session token.

@@ -29,7 +29,7 @@ function showInlineError(feedback, message) {
 }
 
 // Register or update a consolidated `kind: workflow` deployment (schedule + optional HTTP API).
-export function buildWorkflowRegisterPanel(ctx, {packages = [], secrets = []}) {
+export function buildWorkflowRegisterPanel(ctx, {packages = [], secrets = [], defaultSwarm = ''}) {
   const panel = Panel(
     'Register durable workflow',
     'Deploy a kind: workflow with optional cron scheduling and a user-exposed HTTPS API. Reviewed and applied via passkey approval.'
@@ -39,6 +39,7 @@ export function buildWorkflowRegisterPanel(ctx, {packages = [], secrets = []}) {
   const grid = element('div', 'token-form-grid');
 
   const nameInput = textInput('name', {placeholder: 'order-fulfillment', required: true});
+  const swarmInput = textInput('swarm', {value: defaultSwarm, placeholder: 'default (optional swarm)'});
   const pkgSelect = selectControl(
     'package',
     pkgList.length
@@ -73,6 +74,7 @@ export function buildWorkflowRegisterPanel(ctx, {packages = [], secrets = []}) {
 
   grid.append(
     formField('Workflow name', nameInput),
+    formField('Swarm (optional)', swarmInput, 'Defaults to the default swarm'),
     pkgList.length ? formField('Installed package', pkgSelect) : formField('Workflow package', customPkgInput),
     formField('Cron schedule (optional)', scheduleInput, '5-field cron expression'),
     formField('Time zone', tzInput, 'Required only with schedule'),
@@ -130,6 +132,7 @@ export function buildWorkflowRegisterPanel(ctx, {packages = [], secrets = []}) {
       cpu: cpuInput.value.trim(),
       memory: memInput.value.trim(),
     };
+    if (swarmInput.value.trim()) payload.swarm = swarmInput.value.trim();
     const timeoutVal = parseInt(timeoutInput.value, 10);
     if (Number.isFinite(timeoutVal) && timeoutVal > 0) payload.timeoutSeconds = timeoutVal;
     if (payload.apiRoute) {
@@ -301,7 +304,7 @@ export function buildWorkflowRunActionsPanel(ctx, run) {
 }
 
 // Register a container-backed `kind: function` directly or generate zero-Dockerfile Go/Minion CLI scaffolding.
-export function buildFunctionRegisterPanel(ctx, {secrets = [], command}) {
+export function buildFunctionRegisterPanel(ctx, {secrets = [], command, defaultSwarm = ''}) {
   const panel = Panel(
     'Register serverless function',
     'Deploy a scale-to-zero kind: function directly from a container image, or generate local Go/Minion scaffolding.'
@@ -334,6 +337,7 @@ export function buildFunctionRegisterPanel(ctx, {secrets = [], command}) {
   const form = element('form', 'inline-form function-register-form');
   const grid = element('div', 'token-form-grid');
   const nameInput = textInput('name', {placeholder: 'image-resize', required: true});
+  const swarmInput = textInput('swarm', {value: defaultSwarm, placeholder: 'default (optional swarm)'});
   const routeInput = textInput('route', {placeholder: 'https://fn.example.com/resize', required: true});
   const imageInput = textInput('image', {placeholder: 'ghcr.io/acme/resize:1.0', required: true});
   const portInput = textInput('port', {type: 'number', min: 1, max: 65535, value: '8080'});
@@ -358,6 +362,7 @@ export function buildFunctionRegisterPanel(ctx, {secrets = [], command}) {
 
   grid.append(
     formField('Function name', nameInput),
+    formField('Swarm (optional)', swarmInput, 'Defaults to the default swarm'),
     formField('HTTPS route', routeInput, 'Root hostname or /path mount'),
     formField('Container image', imageInput),
     formField('Container port', portInput),
@@ -404,6 +409,7 @@ export function buildFunctionRegisterPanel(ctx, {secrets = [], command}) {
       cpu: cpuInput.value.trim(),
       memory: memInput.value.trim(),
     };
+    if (swarmInput.value.trim()) payload.swarm = swarmInput.value.trim();
     const secretVal = (secrets.length ? secretSelect.value : secretFallback.value).trim();
     if ((payload.authMode === 'bearer' || payload.authMode === 'hmac') && secretVal) payload.authSecret = secretVal;
     if (payload.authMode === 'hmac' && headerInput.value.trim()) payload.authHeader = headerInput.value.trim();

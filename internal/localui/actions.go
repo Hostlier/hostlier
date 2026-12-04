@@ -68,6 +68,11 @@ type fusedDisconnectIntent struct {
 	Name string `json:"name"`
 }
 
+// swarmCreateIntent limits swarm creation proposals to one canonical lowercase swarm name.
+type swarmCreateIntent struct {
+	Name string `json:"name"`
+}
+
 // approvalView carries only a review locator and the controller's verified receipt status.
 type approvalView struct {
 	ID        string `json:"id"`
@@ -82,9 +87,12 @@ func (s *Server) actionAPI(r *http.Request) (any, error) {
 	if r.Method == "POST" && r.URL.Path == "/api/actions" {
 		return s.proposeAction(r)
 	}
-	// Adding a route domain uses the exact same retained approval workflow.
+	// Adding or removing a route domain uses the exact same retained approval workflow.
 	if r.Method == "POST" && r.URL.Path == "/api/settings/domains" {
 		return s.proposeDomain(r)
+	}
+	if r.Method == "POST" && r.URL.Path == "/api/settings/domains/remove" {
+		return s.proposeDomainRemove(r)
 	}
 	// Enrolling a fleet server requires an explicit pinned fingerprint and controller approval.
 	if r.Method == "POST" && r.URL.Path == "/api/hosts/enroll" {
@@ -105,10 +113,20 @@ func (s *Server) actionAPI(r *http.Request) (any, error) {
 	if r.Method == "POST" && r.URL.Path == "/api/fused/disconnect" {
 		return s.proposeFusedDisconnect(r)
 	}
+	// Creating a swarm goes through the exact-request approval workflow.
+	if r.Method == "POST" && r.URL.Path == "/api/swarms" {
+		return s.proposeSwarmCreate(r)
+	}
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	// Delegate workflow, function, and deployment resource mutations to the dedicated workload handler.
 	if result, handled, err := s.workloadActionAPI(r, parts); handled {
 		return result, err
+	}
+	if r.Method == "POST" && len(parts) == 4 && parts[0] == "api" && parts[1] == "swarms" && parts[3] == "delete" && validPathSegment(parts[2]) {
+		return s.submitApproval(r, map[string]any{"method": "DELETE", "path": "/v1/swarms/" + url.PathEscape(parts[2]), "body": map[string]any{}})
+	}
+	if r.Method == "POST" && len(parts) == 5 && parts[0] == "api" && parts[1] == "swarms" && parts[3] == "members" && validPathSegment(parts[2]) && validPathSegment(parts[4]) {
+		return s.submitApproval(r, map[string]any{"method": "POST", "path": "/v1/swarms/" + url.PathEscape(parts[2]) + "/members/" + url.PathEscape(parts[4]), "body": map[string]any{}})
 	}
 	if r.Method == "POST" && len(parts) == 5 && parts[0] == "api" && parts[1] == "access" && parts[4] == "revoke" {
 		if parts[2] == "clients" && validPathSegment(parts[3]) {
@@ -147,6 +165,7 @@ func (s *Server) approvalAPI(r *http.Request, path string, parts []string) (any,
 		err := s.remote.Request(r.Context(), "POST", path+"/execute", map[string]any{}, &result)
 		// A successful receipt releases controller-switch protection and refreshes cached reads.
 		if err == nil {
+			s.recordFusedExecution(parts[2], result)
 			s.mu.Lock()
 			delete(s.approvals, parts[2])
 			s.mu.Unlock()
@@ -182,6 +201,19 @@ func (s *Server) proposeDomain(r *http.Request) (any, error) {
 		return nil, err
 	}
 	return s.submitApproval(r, map[string]any{"method": "POST", "path": "/v1/domains", "body": map[string]any{"domain": domain}})
+}
+
+// proposeDomainRemove validates a normalized hostname before submitting a retained domain deletion proposal.
+func (s *Server) proposeDomainRemove(r *http.Request) (any, error) {
+	var intent domainIntent
+	if err := decodeStrictJSON(r, &intent, "Expected one domain name"); err != nil {
+		return nil, err
+	}
+	domain, err := config.NormalizeDomain(intent.Domain)
+	if err != nil {
+		return nil, err
+	}
+	return s.submitApproval(r, map[string]any{"method": "DELETE", "path": "/v1/domains/" + url.PathEscape(domain), "body": map[string]any{}})
 }
 
 // proposeHostEnroll validates host name, optional HTTPS origin and pinned SHA-256 fingerprint.
@@ -248,14 +280,23 @@ func (s *Server) proposeFusedConnect(r *http.Request) (any, error) {
 	if !validPathSegment(name) {
 		return nil, model.Err("INVALID_REQUEST", "Enter a valid connection name")
 	}
-	body := map[string]any{}
+	body := map[string]any{
+		"redirectUri": s.origin + "/fused/callback",
+	}
 	if engineURL := strings.TrimRight(strings.TrimSpace(intent.EngineURL), "/"); engineURL != "" {
 		if !validPeerOrigin(engineURL) {
 			return nil, model.Err("INVALID_REQUEST", "Fused Engine URL must be an HTTPS origin")
 		}
 		body["engineUrl"] = engineURL
 	}
-	return s.submitApproval(r, map[string]any{"method": "POST", "path": "/v1/fused/" + url.PathEscape(name) + "/connect", "body": body})
+	view, err := s.submitApproval(r, map[string]any{"method": "POST", "path": "/v1/fused/" + url.PathEscape(name) + "/connect", "body": body})
+	if err != nil {
+		return nil, err
+	}
+	if approval, ok := view.(approvalView); ok {
+		s.recordFusedApproval(approval.ID, name)
+	}
+	return view, nil
 }
 
 // proposeFusedDisconnect proposes revoking and removing one Fused connection.
@@ -269,6 +310,19 @@ func (s *Server) proposeFusedDisconnect(r *http.Request) (any, error) {
 		return nil, model.Err("INVALID_REQUEST", "Enter a valid connection name")
 	}
 	return s.submitApproval(r, map[string]any{"method": "DELETE", "path": "/v1/fused/" + url.PathEscape(name), "body": map[string]any{}})
+}
+
+// proposeSwarmCreate validates a canonical swarm name before submitting a retained approval proposal.
+func (s *Server) proposeSwarmCreate(r *http.Request) (any, error) {
+	var intent swarmCreateIntent
+	if err := decodeStrictJSON(r, &intent, "Expected one swarm name"); err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(intent.Name)
+	if !model.ValidSwarmName(name) {
+		return nil, model.Err("INVALID_SWARM", "Choose a lowercase swarm name with letters, digits and hyphens")
+	}
+	return s.submitApproval(r, map[string]any{"method": "POST", "path": "/v1/swarms", "body": map[string]any{"name": name}})
 }
 
 // validPathSegment ensures an identifier is a single safe URL path segment.

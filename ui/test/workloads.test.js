@@ -139,6 +139,38 @@ test('workflows page displays runs, sleeping timer countdowns, packages, and run
 
   assert.match(detail.document.getElementById('page-content').textContent, /activity-completed/);
   assert.match(detail.document.getElementById('page-content').textContent, /fetch-invoices/);
+  assert.deepEqual(
+    [...detail.document.querySelectorAll('.tab-button')].map(b => b.dataset.tab),
+    ['overview', 'logs', 'timeline', 'cli']
+  );
+
+  // Deployment workflow run loads operation execution logs under the Logs tab and shortens 64-char hash titles.
+  const longRunId = '2250406e6405c4575335d0b7fbc0b9cc8cf2f9afe7391cd3600ff41053990c85';
+  const deployRun = {id: longRunId, kind: 'deployment', package: 'threadify', application: 'threadify', operationId: '1921b364', status: 'succeeded', steps: 1, attempt: 1, createdAt: Date.now() - 19000, updatedAt: Date.now()};
+  const deployDetail = setup('/workflows/' + longRunId, path => {
+    if (path === '/api/workflows/' + longRunId) return deployRun;
+    if (path === '/api/workflows/' + longRunId + '/history') return [];
+    if (path === '/api/operations/1921b364/events') {
+      return {entries: [
+        {timestamp: '2026-12-03T16:42:20Z', level: 'info', message: 'Image pulled and verified'},
+        {timestamp: '2026-12-03T16:42:38Z', level: 'info', message: 'Deployment became ready'},
+      ]};
+    }
+    throw new Error('Unexpected ' + path);
+  }, snap);
+  await flush();
+  await flush();
+  assert.equal(deployDetail.document.getElementById('page-title').textContent, '2250406e6405');
+  deployDetail.document.querySelector('.tab-button[data-tab="logs"]').dispatchEvent(new deployDetail.window.Event('click', {bubbles: true}));
+  const logsTab = deployDetail.document.querySelector('.tab-panel[data-tab="logs"]');
+  assert.equal(logsTab.hidden, false);
+  assert.equal(logsTab.querySelectorAll('.log-record').length, 2);
+  assert.match(logsTab.textContent, /Image pulled and verified/);
+  const searchBox = logsTab.querySelector('.workflow-log-search input[name="q"]');
+  searchBox.value = 'ready';
+  searchBox.dispatchEvent(new deployDetail.window.Event('input', {bubbles: true}));
+  assert.equal(logsTab.querySelectorAll('.log-record').length, 1);
+  assert.match(logsTab.textContent, /Deployment became ready/);
 });
 
 test('SSE snapshot generation and telemetry events drive reactive refreshes without polling', async () => {

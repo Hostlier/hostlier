@@ -55,7 +55,7 @@ function environment(path='/overview',custom) {
 test('controller is an app launcher and app navigation owns separate monitoring views',async()=>{
  const {document,pages,calls,click,handlers}=environment();await flush();
  assert.equal(document.title,'Hostlier · Apps & tunnels');assert.deepEqual(calls,['/api/deployments','/api/tunnels']);
- assert.deepEqual([...document.querySelectorAll('.nav-title')].map(node=>node.textContent),['Apps & tunnels','Logs','Activity','Settings']);
+ assert.deepEqual([...document.querySelectorAll('.nav-title')].map(node=>node.textContent),['Swarms','Apps & tunnels','Observability','Logs','Activity','Servers & fleet','Access & devices','Backups & recovery','Settings']);
  assert.equal(document.querySelectorAll('.application-card').length,1);assert.equal(document.querySelector('.metrics-grid'),null);
  click(document.querySelector('.application-card'));await flush();
  assert.equal(location.pathname,'/deployments/faq-demo');assert.match(document.getElementById('page-content').textContent,/example\/faq:v27/);
@@ -67,7 +67,7 @@ test('controller is an app launcher and app navigation owns separate monitoring 
  assert.equal(location.pathname,'/operations/op-1');assert.equal(new URLSearchParams(location.search).get('app'),'faq-demo');assert.match(document.getElementById('page-content').textContent,/Failure details/);
  assert.equal(document.querySelector('.nav-link[aria-current="page"]').dataset.key,'activity');
  location=new URL('/deployments/faq-demo',location);handlers.popstate();await flush();assert.ok(document.querySelector('.detail-actions'));
- click(document.querySelector('.back-to-controller'));await flush();assert.equal(document.querySelectorAll('.nav-link').length,4);
+ click(document.querySelector('.back-to-controller'));await flush();assert.equal(document.querySelectorAll('.nav-link').length,9);
 });
 
 test('route changes discard late detail responses from the previous page',async()=>{
@@ -177,14 +177,14 @@ test('real OTLP string log bodies render as readable application messages',async
  assert.equal(document.querySelector('.log-body').textContent,'GET /vm-audit HTTP/1.1 200');
 });
 
-test('controller settings retain secondary pages and mobile navigation closes on selection',async()=>{
+test('first-class sidebar groups highlight active pages and mobile navigation closes on selection',async()=>{
  const {document,click}=environment('/resources/cache');await flush();
- assert.deepEqual([...document.querySelectorAll('.nav-group-label')].map(node=>node.textContent),['Controller']);
- assert.equal(document.querySelector('.nav-link[aria-current="page"]').getAttribute('href'),'/settings');
+ assert.deepEqual([...document.querySelectorAll('.nav-group-label')].map(node=>node.textContent),['Swarms','Monitor','Controller']);
+ assert.equal(document.querySelector('.nav-link[aria-current="page"]').getAttribute('href'),'/swarms');
  assert.equal(document.querySelector('#breadcrumbs a').getAttribute('href'),'/resources');
  const toggle=document.getElementById('navigation-toggle');click(toggle);assert.equal(toggle.getAttribute('aria-expanded'),'true');
  click(document.querySelector('.nav-link[href="/settings"]'));await flush();assert.equal(toggle.getAttribute('aria-expanded'),'false');
- assert.ok(document.querySelector('[href="/observability"]'));assert.ok(document.querySelector('[href="/access"]'));
+ assert.ok(document.querySelector('.nav-link[href="/observability"]'));assert.ok(document.querySelector('.nav-link[href="/access"]'));assert.ok(document.querySelector('.nav-link[href="/swarms"]'));
 });
 
 test('inventory refresh failures preserve the same data, command nodes and expanded sections',async()=>{

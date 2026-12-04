@@ -83,10 +83,13 @@ func TestWorkloadRegisterRunSignalAndInvoke(t *testing.T) {
 	}
 	s := newWorkloadTestServer(t, remote)
 
-	// 1. Register a kind: workflow with schedule + exposed API.
-	w := uiCall(s, "POST", "/api/workflows/register", `{"name":"orders","package":"order-flow","schedule":"0 2 * * *","timeZone":"Etc/UTC","apiRoute":"https://api.example.com/orders","authMode":"bearer","authSecret":"order-token","syncWaitSeconds":15,"allowSignals":true,"cpu":"0.5","memory":"256Mi"}`, s.token, s.origin)
+	// 1. Register a kind: workflow with schedule + exposed API inside a target swarm.
+	w := uiCall(s, "POST", "/api/workflows/register", `{"name":"orders","swarm":"production","package":"order-flow","schedule":"0 2 * * *","timeZone":"Etc/UTC","apiRoute":"https://api.example.com/orders","authMode":"bearer","authSecret":"order-token","syncWaitSeconds":15,"allowSignals":true,"cpu":"0.5","memory":"256Mi"}`, s.token, s.origin)
 	if w.Code != http.StatusOK {
 		t.Fatalf("workflow register failed: %d %s", w.Code, w.Body.String())
+	}
+	if spec, ok := remote.lastPlanBody["spec"].(model.Project); !ok || spec.Swarm != "production" {
+		t.Fatalf("expected workflow swarm=production in plan spec, got %#v", remote.lastPlanBody["spec"])
 	}
 	if remote.intent["path"] != "/v1/plans/plan-1/apply" {
 		t.Fatalf("expected plan apply approval, got %#v", remote.intent)
@@ -111,10 +114,13 @@ func TestWorkloadRegisterRunSignalAndInvoke(t *testing.T) {
 		t.Fatalf("workflow cancel failed: %d %s %#v", w.Code, w.Body.String(), remote.intent)
 	}
 
-	// 4. Register a container-backed kind: function and invoke it directly.
-	w = uiCall(s, "POST", "/api/functions/register", `{"name":"resize","route":"https://fn.example.com/resize","image":"ghcr.io/acme/resize:1","port":8080,"idleTimeout":"5m","timeoutSeconds":30,"authMode":"bearer","authSecret":"fn-key","cpu":"0.5","memory":"256Mi"}`, s.token, s.origin)
+	// 4. Register a container-backed kind: function inside a swarm and invoke it directly.
+	w = uiCall(s, "POST", "/api/functions/register", `{"name":"resize","swarm":"production","route":"https://fn.example.com/resize","image":"ghcr.io/acme/resize:1","port":8080,"idleTimeout":"5m","timeoutSeconds":30,"authMode":"bearer","authSecret":"fn-key","cpu":"0.5","memory":"256Mi"}`, s.token, s.origin)
 	if w.Code != http.StatusOK || remote.intent["path"] != "/v1/plans/plan-1/apply" {
 		t.Fatalf("function register failed: %d %s %#v", w.Code, w.Body.String(), remote.intent)
+	}
+	if spec, ok := remote.lastPlanBody["spec"].(model.Project); !ok || spec.Swarm != "production" {
+		t.Fatalf("expected function swarm=production in plan spec, got %#v", remote.lastPlanBody["spec"])
 	}
 	w = uiCall(s, "POST", "/api/functions/resize/invoke", `{"method":"POST","path":"/run","body":"{\"x\":1}"}`, s.token, s.origin)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"durationMs":12`) {

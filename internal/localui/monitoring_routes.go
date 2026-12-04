@@ -68,6 +68,15 @@ func domainDetailRoute(r *http.Request, parts []string) (string, error) {
 	if parts[1] == "hosts" && len(parts) == 3 {
 		return "/v1/hosts/" + name + "/proxy/host-state", nil
 	}
+	// Named swarm views inspect group metadata and member apps without exposing secrets.
+	if parts[1] == "swarms" {
+		if len(parts) == 3 {
+			return "/v1/swarms/" + name, nil
+		}
+		if len(parts) == 4 && parts[3] == "apps" {
+			return "/v1/swarms/" + name + "/apps", nil
+		}
+	}
 	// Recovery detail views inspect receipts, never backup contents or an export operation.
 	if parts[1] == "recovery" && len(parts) == 3 {
 		return "/v1/recovery-jobs/" + name, nil
@@ -88,7 +97,7 @@ func workflowHistoryPath(r *http.Request, id string) (string, error) {
 }
 
 // dashboardCollections are static embedded shell routes, independent of upstream authority.
-var dashboardCollections = map[string]bool{"logs": true, "overview": true, "deployments": true, "operations": true, "observability": true, "resources": true, "hosts": true, "recovery": true, "access": true, "settings": true, "workflows": true, "functions": true}
+var dashboardCollections = map[string]bool{"logs": true, "overview": true, "deployments": true, "operations": true, "observability": true, "resources": true, "hosts": true, "recovery": true, "access": true, "settings": true, "workflows": true, "functions": true, "swarms": true, "secrets": true}
 
 // dashboardDetails limits deep links to typed entities with canonical identifiers.
-var dashboardDetails = map[string]bool{"tunnels": true, "deployments": true, "operations": true, "resources": true, "hosts": true, "recovery": true, "workflows": true}
+var dashboardDetails = map[string]bool{"tunnels": true, "deployments": true, "operations": true, "resources": true, "hosts": true, "recovery": true, "workflows": true, "swarms": true}

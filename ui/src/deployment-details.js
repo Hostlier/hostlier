@@ -107,7 +107,10 @@ export function renderDeploymentDetails(page,data){
   const quickLinks=element('div','detail-quick-links');
   quickLinks.append(routeLink('View metrics →',appPath(data.name,'metrics')),routeLink('View logs →',appPath(data.name,'logs')),routeLink('Edit pod resources →',appPath(data.name,'settings')));
   controls.append(badge.node);
-  if(data.swarmId&&data.swarmId!=='default')controls.append(element('span','workload-type','Swarm · '+data.swarmId));
+  if(data.swarmId&&data.swarmId!=='default'){
+   const sLabel=page.swarmLabel?page.swarmLabel(data.swarmId):data.swarmId;
+   controls.append(routeLink('Swarm · '+sLabel,'/swarms/'+encodeURIComponent(sLabel),'workload-type text-link'));
+  }
   controls.append(quickLinks);page.detailBody.append(controls);
 
   page.appOverviewKpis=element('div');page.detailBody.append(page.appOverviewKpis);
@@ -166,7 +169,7 @@ export function renderDeploymentDetails(page,data){
   ['Autoscaling',autoscalingSummary(spec)],
   ...(spec.sleepAfter?[['Idle sleep',`After ${spec.sleepAfter}`]]:[]),
   ...(requestsSummary(spec)?[['Resource requests',requestsSummary(spec)]]:[]),
-  ...(data.swarmId?[['Swarm',data.swarmId]]:[]),
+  ...(data.swarmId?[['Swarm',routeLink(page.swarmLabel?page.swarmLabel(data.swarmId):data.swarmId,'/swarms/'+encodeURIComponent(page.swarmLabel?page.swarmLabel(data.swarmId):data.swarmId))]]:[]),
   ...(secNode?[['Container security',secNode]]:[]),
  ]));
  configuration.content.append(InventoryTable([['Volume',row=>row.name],['Mount',row=>row.mount],['Size',row=>row.size]],Object.entries(spec.volumes||{}).map(([name,value])=>({name,...value})),{emptyTitle:'No persistent volumes'}));

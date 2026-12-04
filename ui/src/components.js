@@ -18,6 +18,9 @@ const paths = {
   play: '<path d="m8 5 11 7-11 7V5Z"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="1"/>',
   restart: '<path d="M20 10a8 8 0 1 0-2.5 8M20 4v6h-6"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-4 4 3 3m-5-1 2 2"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  layers: '<path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5"/>',
 };
 
 function element(tag, className, value) {

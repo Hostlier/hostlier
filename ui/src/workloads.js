@@ -1,6 +1,6 @@
 // Specialized views for Memory exports, Cron jobs, Durable Workflows, and Serverless Functions.
 import {Button, EmptyState, StatusBadge, text} from './components.js';
-import {element, routeLink, Panel, Facts, InventoryTable, CommandCard, JsonDetails, humanTime} from './primitives.js';
+import {element, routeLink, Panel, Facts, InventoryTable, CommandCard, JsonDetails, Tabs, humanTime} from './primitives.js';
 import {formatDuration, formatImage, formatRelativeTime, hashBadge, imageNode, shortHash} from './format.js';
 import {appPath} from './navigation.js';
 import {buildFunctionInvokePanel, buildWorkflowRunPanel} from './workload-forms.js';
@@ -314,8 +314,8 @@ function wakeLabel(run) {
   return secs > 0 ? `Wakes in ${formatDuration(secs)}` : 'Waking now';
 }
 
-// Render the `/workflows` inventory page (runs + installed packages).
-export function renderWorkflowsInventory(root, {runs, packages, filter, onFilter}) {
+// Render the `/workflows` inventory page (KPIs + tabbed Runs, Packages, Start Run, Register Workflow).
+export function renderWorkflowsInventory(root, {runs, packages, filter, onFilter, runPanel = null, registerPanel = null, activeTab, onTabChange}) {
   const list = Array.isArray(runs) ? runs : [];
   const pkgs = Array.isArray(packages) ? packages : [];
 
@@ -388,7 +388,6 @@ export function renderWorkflowsInventory(root, {runs, packages, filter, onFilter
       {emptyTitle: 'No matching workflow runs', emptyDescription: 'Workflow runs appear here when cron schedules, deployments, or application workflows execute.'}
     )
   );
-  root.append(runsPanel.node);
 
   const pkgPanel = Panel('Installed packages', 'Verified workflow and provider executables installed on this controller.');
   pkgPanel.content.append(
@@ -402,16 +401,56 @@ export function renderWorkflowsInventory(root, {runs, packages, filter, onFilter
       {emptyTitle: 'No packages installed', emptyDescription: 'Install a workflow or resource package from the CLI to make it available here.'}
     )
   );
-  root.append(pkgPanel.node);
+
+  const tabs = Tabs(
+    [
+      {id: 'runs', label: 'Workflow runs', count: list.length, panel: runsPanel.node},
+      {id: 'packages', label: 'Installed packages', count: pkgs.length, panel: pkgPanel.node},
+      ...(runPanel ? [{id: 'run', label: 'Start run', panel: runPanel}] : []),
+      ...(registerPanel ? [{id: 'register', label: 'Register workflow', panel: registerPanel}] : []),
+    ],
+    {active: activeTab, onChange: onTabChange, ariaLabel: 'Workflows sections'}
+  );
+  root.append(tabs.node);
 }
 
-// Render `/workflows/:id` detail + durable event timeline.
-export function renderWorkflowDetail(root, {run, history, command, actionsPanel = null}) {
+function formatLogTime(value) {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (!Number.isFinite(d.getTime()) || d.getUTCFullYear() <= 2000) return '—';
+  const pad = (n, len = 2) => String(n).padStart(len, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
+}
+
+function normalizeLogLevel(raw, message = '') {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s.startsWith('fat') || s.startsWith('crit')) return 'fatal';
+  if (s.startsWith('err')) return 'error';
+  if (s.startsWith('warn')) return 'warn';
+  if (s.startsWith('deb') || s.startsWith('tra')) return 'debug';
+  if (s.startsWith('inf')) return 'info';
+  if (/\b(fatal|panic)\b/i.test(message)) return 'fatal';
+  if (/\b(error|failed|exception)\b/i.test(message)) return 'error';
+  if (/\b(warn|warning)\b/i.test(message)) return 'warn';
+  return 'info';
+}
+
+function historyEventToLogLine(ev) {
+  const step = ev.step ? `[${ev.step}] ` : '';
+  const data = ev.data && typeof ev.data === 'object' && Object.keys(ev.data).length ? ' ' + JSON.stringify(ev.data) : '';
+  const message = `${step}${ev.kind || 'event'}${data}`.trim();
+  const level = /fail|error|cancel/i.test(ev.kind || '') ? 'error' : /retry|warn|timeout/i.test(ev.kind || '') ? 'warn' : 'info';
+  return {timestamp: ev.time, level, source: ev.step || 'journal', message, raw: ev.data || null};
+}
+
+// Render `/workflows/:id` detail with Overview, searchable Logs, Execution timeline, and CLI tabs.
+export function renderWorkflowDetail(root, {run, history, command, actionsPanel = null, api = null, activeTab, onTabChange}) {
   const durationText =
     run.createdAt && run.updatedAt && run.updatedAt >= run.createdAt
       ? formatDuration((run.updatedAt - run.createdAt) / 1000)
       : '—';
 
+  const overviewHost = element('div');
   const summary = Panel('Workflow run', 'Durable execution metadata retained in the controller journal.');
   summary.content.append(statusBadge(run.status));
   const facts = [
@@ -431,11 +470,131 @@ export function renderWorkflowDetail(root, {run, history, command, actionsPanel 
     ...(run.code ? [['Code', run.code]] : []),
   ];
   summary.content.append(Facts(facts));
-  root.append(summary.node);
-  if (actionsPanel) root.append(actionsPanel);
+  overviewHost.append(summary.node);
+  if (actionsPanel) overviewHost.append(actionsPanel);
+
+  const events = Array.isArray(history) ? history : [];
+
+  // Searchable Logs panel for this workflow run (operation events, cron run logs, app logs, or journal events).
+  const logsPanel = Panel('Run logs', 'Execution events and runtime output associated with this workflow run.');
+  const searchForm = element('form', 'log-search-form workflow-log-search');
+  const searchInput = element('input', 'filter-input log-search-input');
+  searchInput.type = 'search';
+  searchInput.name = 'q';
+  searchInput.placeholder = 'Search run logs…';
+  searchInput.setAttribute('aria-label', 'Search workflow run logs');
+  const levelSelect = element('select', 'filter-input');
+  levelSelect.name = 'level';
+  levelSelect.setAttribute('aria-label', 'Log level');
+  for (const [val, lbl] of [['', 'All levels'], ['debug', 'Debug'], ['info', 'Info'], ['warn', 'Warn'], ['error', 'Error'], ['fatal', 'Fatal']]) {
+    const opt = element('option', '', lbl);
+    opt.value = val;
+    opt.selected = val === '';
+    levelSelect.append(opt);
+  }
+  const wrapBtn = Button({
+    label: 'Wrap lines',
+    onClick: () => {
+      wrapLines = !wrapLines;
+      wrapBtn.classList.toggle('active', wrapLines);
+      wrapBtn.setAttribute('aria-pressed', String(wrapLines));
+      logsBody.querySelector('.log-records')?.classList.toggle('is-wrapped', wrapLines);
+    },
+  });
+  wrapBtn.setAttribute('aria-pressed', 'false');
+  const refreshBtn = Button({label: 'Refresh', onClick: () => loadLogs()});
+  searchForm.append(searchInput, levelSelect, wrapBtn, refreshBtn);
+
+  const logMeta = element('p', 'log-stream-meta', 'Loading run logs…');
+  const logsBody = element('div', 'log-stream-host');
+  let allLogEntries = events.map(historyEventToLogLine);
+  let wrapLines = false;
+  let tabsRef = null;
+
+  const renderLogEntries = () => {
+    const q = searchInput.value.trim().toLowerCase();
+    const lvl = levelSelect.value;
+    const filtered = allLogEntries.filter(entry => {
+      if (lvl && entry.level !== lvl) return false;
+      if (q && !`${entry.source} ${entry.message}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    text(logMeta, `${filtered.length} of ${allLogEntries.length} log line${allLogEntries.length === 1 ? '' : 's'}${q ? ` · matching "${searchInput.value.trim()}"` : ''}${lvl ? ` · level: ${lvl}` : ''}`);
+    if (tabsRef) tabsRef.setCount('logs', allLogEntries.length);
+    if (!filtered.length) {
+      logsBody.replaceChildren(EmptyState('No matching log lines', allLogEntries.length ? 'Try clearing your search or level filter.' : 'No execution logs were recorded for this workflow run.'));
+      return;
+    }
+    const list = element('div', 'log-records' + (wrapLines ? ' is-wrapped' : ''));
+    for (const entry of filtered) {
+      const row = element('div', 'log-record');
+      row.dataset.level = entry.level;
+      const details = element('details', 'log-entry');
+      const line = element('summary', 'log-line');
+      const stamp = element('time', 'log-time', formatLogTime(entry.timestamp));
+      stamp.title = humanTime(entry.timestamp);
+      const lvlBadge = element('span', 'log-level', entry.level.toUpperCase());
+      lvlBadge.dataset.level = entry.level;
+      const src = element('span', 'log-source', entry.source || 'workflow');
+      const msg = element('span', 'log-body', entry.message);
+      line.append(stamp, lvlBadge, src, msg);
+      const detail = element('div', 'log-detail');
+      detail.append(element('pre', 'code-block', entry.message));
+      if (entry.raw && typeof entry.raw === 'object' && Object.keys(entry.raw).length) {
+        detail.append(JsonDetails('Details', entry.raw));
+      }
+      details.append(line, detail);
+      row.append(details);
+      list.append(row);
+    }
+    logsBody.replaceChildren(list);
+  };
+
+  searchForm.addEventListener('submit', event => { event.preventDefault(); renderLogEntries(); });
+  searchInput.addEventListener('input', renderLogEntries);
+  searchInput.addEventListener('search', renderLogEntries);
+  levelSelect.addEventListener('change', renderLogEntries);
+
+  const loadLogs = async () => {
+    if (!api) {
+      renderLogEntries();
+      return;
+    }
+    const fetched = [];
+    try {
+      if (run.operationId) {
+        const res = await api('/api/operations/' + encodeURIComponent(run.operationId) + '/events');
+        for (const e of res?.entries || []) {
+          const message = e.message || '';
+          fetched.push({timestamp: e.timestamp, level: normalizeLogLevel(e.level, message), source: 'operation', message});
+        }
+      } else if (run.kind?.startsWith('cron-') && run.application) {
+        const res = await api(`/api/deployments/${encodeURIComponent(run.application)}/cron/runs/${encodeURIComponent(run.id)}/logs`);
+        const lines = String(res?.text || '').split('\n').filter(Boolean);
+        for (const line of lines) {
+          fetched.push({timestamp: run.updatedAt || run.createdAt, level: normalizeLogLevel('', line), source: run.application, message: line});
+        }
+      } else if (run.application) {
+        const res = await api(`/api/observability?signal=logs&app=${encodeURIComponent(run.application)}&limit=100`);
+        for (const r of res?.records || []) {
+          const message = typeof r.body === 'string' ? r.body : r.body?.stringValue ?? JSON.stringify(r.body ?? {});
+          fetched.push({timestamp: r.observedAt, level: normalizeLogLevel(r.level || r.attributes?.['otel.severity_text']?.stringValue, message), source: r.identity?.component || r.identity?.application || run.application, message});
+        }
+      }
+    } catch {
+      // Fall back cleanly to durable journal events if runtime logs are unavailable.
+    }
+    allLogEntries = fetched.length ? fetched : events.map(historyEventToLogLine);
+    renderLogEntries();
+  };
+
+  logsPanel.content.append(searchForm, logMeta, logsBody);
+  const logLinks = element('div', 'panel-footer-actions');
+  if (run.operationId) logLinks.append(routeLink('Open operation events →', '/operations/' + encodeURIComponent(run.operationId)));
+  if (run.application) logLinks.append(routeLink(`Open ${run.application} logs →`, appPath(run.application, 'logs')));
+  if (logLinks.children.length) logsPanel.content.append(logLinks);
 
   const timeline = Panel('Execution timeline', 'Durable checkpoints, activity transitions, and timers.');
-  const events = Array.isArray(history) ? history : [];
   if (!events.length) {
     timeline.content.append(EmptyState('No timeline events', 'Step history will appear once the workflow records events.'));
   } else {
@@ -458,19 +617,26 @@ export function renderWorkflowDetail(root, {run, history, command, actionsPanel 
     }
     timeline.content.append(list);
   }
-  root.append(timeline.node);
 
-  const cli = element('details', 'settings-disclosure');
-  cli.append(element('summary', '', 'Manage workflow from the CLI'));
-  const cliBody = element('div', 'panel-body');
-  cliBody.append(
+  const cliPanel = Panel('Manage workflow from the CLI', 'Run these commands in your terminal to inspect, signal, or cancel this workflow run.');
+  cliPanel.content.append(
     CommandCard('Inspect status', ['workflow', 'status', run.id], command),
     CommandCard('Deliver external signal', ['workflow', 'signal', run.id, run.waitingSignal || 'SIGNAL_NAME', '--file', 'payload.json'], command),
     CommandCard('Export history', ['workflow', 'history', run.id], command),
     CommandCard('Cancel workflow', ['workflow', 'cancel', run.id], command)
   );
-  cli.append(cliBody);
-  root.append(cli);
+
+  tabsRef = Tabs(
+    [
+      {id: 'overview', label: 'Overview', panel: overviewHost},
+      {id: 'logs', label: 'Logs', count: allLogEntries.length, panel: logsPanel.node},
+      {id: 'timeline', label: 'Timeline', count: events.length, panel: timeline.node},
+      {id: 'cli', label: 'CLI commands', panel: cliPanel.node},
+    ],
+    {active: activeTab, onChange: onTabChange, ariaLabel: 'Workflow run sections'}
+  );
+  root.append(tabsRef.node);
+  loadLogs();
 }
 
 // Render a consolidated `kind: workflow` deployment's Overview tab with embedded Run trigger.
@@ -563,8 +729,8 @@ export function renderFunctionDeployment(page, data) {
   page.detailBody.append(buildFunctionInvokePanel(page.proposalContext(), {name: data.name, route: data.url || spec.route || ''}));
 }
 
-// Render the `/functions` inventory page with KPIs, function table, and inline quick-invoke drawer.
-export function renderFunctionsInventory(root, {functions = [], ctx}) {
+// Render the `/functions` inventory page with KPIs and tabbed Deployed Functions / Register Function views.
+export function renderFunctionsInventory(root, {functions = [], ctx, swarmLabel = id => id || 'default', swarmFilter = 'all', onSwarmFilter = null, registerPanel = null, activeTab, onTabChange}) {
   const list = Array.isArray(functions) ? functions : [];
   const sleeping = list.filter(f => f.sleeping || f.status === 'sleeping').length;
   const protectedCount = list.filter(f => (f.authMode || 'public') !== 'public').length;
@@ -583,10 +749,29 @@ export function renderFunctionsInventory(root, {functions = [], ctx}) {
   const invokeDrawer = element('div', 'cron-log-drawer');
   invokeDrawer.hidden = true;
 
+  const swarmIds = [...new Set(list.map(f => f.swarmId || 'default'))].sort((a, b) => (a === 'default' ? -1 : b === 'default' ? 1 : a.localeCompare(b)));
+  const activeSwarm = swarmIds.includes(swarmFilter) ? swarmFilter : 'all';
+  if (onSwarmFilter && swarmIds.length > 1) {
+    const bar = element('div', 'metric-toolbar');
+    const group = element('div', 'pill-group');
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', 'Filter functions by swarm');
+    for (const [id, label] of [['all', 'All swarms'], ...swarmIds.map(s => [s, swarmLabel(s)])]) {
+      const btn = element('button', 'pill-button' + (activeSwarm === id ? ' active' : ''), label);
+      btn.type = 'button';
+      btn.addEventListener('click', () => onSwarmFilter(id));
+      group.append(btn);
+    }
+    bar.append(group);
+    panel.content.append(bar);
+  }
+  const filtered = activeSwarm === 'all' ? list : list.filter(f => (f.swarmId || 'default') === activeSwarm);
+
   panel.content.append(
     InventoryTable(
       [
         ['Function', row => routeLink(row.name, appPath(row.name))],
+        ['Swarm', row => { const s = swarmLabel(row.swarmId || 'default'); return routeLink(s, '/swarms/' + encodeURIComponent(s) + '?tab=functions', 'workload-type text-link'); }],
         ['Route', row => element('span', 'image-label', row.route || row.url || '—')],
         ['State', row => statusBadge(row.sleeping ? 'sleeping' : row.status || 'running')],
         ['Auth', row => element('span', 'workload-type', (row.authMode || 'public').toUpperCase())],
@@ -606,13 +791,25 @@ export function renderFunctionsInventory(root, {functions = [], ctx}) {
             }),
         ],
       ],
-      list,
+      filtered,
       {
         emptyTitle: 'No serverless functions deployed yet',
-        emptyDescription: 'Register a container-backed function below or scaffold a zero-Dockerfile Go/Minion function.',
+        emptyDescription: 'Register a container-backed function in the Register function tab or scaffold a zero-Dockerfile Go/Minion function.',
       }
     ),
     invokeDrawer
   );
+
+  if (registerPanel) {
+    const tabs = Tabs(
+      [
+        {id: 'functions', label: 'Deployed functions', count: list.length, panel: panel.node},
+        {id: 'register', label: 'Register function', panel: registerPanel},
+      ],
+      {active: activeTab, onChange: onTabChange, ariaLabel: 'Functions sections'}
+    );
+    root.append(tabs.node);
+    return;
+  }
   root.append(panel.node);
 }
