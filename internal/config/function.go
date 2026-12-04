@@ -93,7 +93,7 @@ func validateFunctionProject(p model.Project) (model.Project, error) {
 		validateProjectIdentity, normalizeProjectRoute, validateProjectHealth,
 		validateProjectResources, validateIdlePolicy, validateProjectLimits,
 		validateProjectEnvironment, validateProjectSecrets,
-		validateProjectDependencies, validateProjectBindings,
+		validateProjectDependencies, validateProjectBindings, validateProjectAccess,
 	)
 }
 

@@ -184,6 +184,12 @@ func (g *workflowAPIGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeWorkflowAPIError(w, http.StatusNotFound, "NOT_FOUND", "Workflow API route not found")
 		return
 	}
+	// App access runs before api.auth so both must pass when both are configured.
+	if model.InviteOnly(route.spec) && !g.controller.workflowAccessAllowed(r, route) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeWorkflowAPIError(w, http.StatusUnauthorized, "ACCESS_REQUIRED", "A valid Hostlier access token is required")
+		return
+	}
 	// Read bounded body once so HMAC verification and JSON parsing share the exact raw bytes.
 	body, err := readBoundedBody(r, workflowAPIMaxBodyBytes)
 	// Reject oversized request bodies before verifying signatures or allocating JSON buffers.
@@ -576,4 +582,13 @@ func writeWorkflowAPIJSON(w http.ResponseWriter, status int, body any) {
 // writeWorkflowAPIError writes a consistent redacted error envelope.
 func writeWorkflowAPIError(w http.ResponseWriter, status int, code, message string) {
 	writeWorkflowAPIJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": message}})
+}
+
+// workflowAccessAllowed fails closed when app access is not initialized.
+func (c *Controller) workflowAccessAllowed(r *http.Request, route *workflowAPIRoute) bool {
+	base := route.basePath
+	if base == "" {
+		base = "/"
+	}
+	return c.appAccess != nil && c.appAccess.AllowedRequest(r, route.name, route.host, base)
 }

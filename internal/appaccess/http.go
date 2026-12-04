@@ -20,7 +20,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if c, err := r.Cookie(CookieName(app)); err == nil {
 			cookie = c.Value
 		}
-		if s.Allowed(app, host, base, cookie) {
+		if s.Decide(app, host, base, cookie, presentedToken(r)) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -40,6 +40,8 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		page.Next = safeNext(base, r.PostFormValue("next"))
 	}
 	switch {
+	case r.URL.Path == PathPrefix+"tokens" || r.URL.Path == PathPrefix+"tokens/revoke":
+		s.serveTokens(w, r, app, base)
 	case r.Method == http.MethodGet && r.URL.Path == PathPrefix:
 		s.render(w, http.StatusOK, "email", page)
 	case r.Method == http.MethodGet && r.URL.Path == PathPrefix+"link":
@@ -105,7 +107,7 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request, page pageData, 
 		return
 	}
 	http.SetCookie(w, sessionCookie(page.App, base, s.IssueSession(page.App, email, s.Now().Add(ttl)), int(ttl.Seconds())))
-	http.Redirect(w, r, page.Next, http.StatusSeeOther)
+	http.Redirect(w, r, s.signedInNext(page.App, requestHost(r), base, page.Next), http.StatusSeeOther)
 }
 
 func sessionCookie(app, base, value string, maxAge int) *http.Cookie {
