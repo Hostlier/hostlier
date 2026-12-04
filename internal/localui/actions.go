@@ -110,6 +110,9 @@ func (s *Server) actionAPI(r *http.Request) (any, error) {
 	if result, handled, err := s.workloadActionAPI(r, parts); handled {
 		return result, err
 	}
+	if result, handled, err := s.appAccessActionAPI(r, parts); handled {
+		return result, err
+	}
 	if r.Method == "POST" && len(parts) == 5 && parts[0] == "api" && parts[1] == "access" && parts[4] == "revoke" {
 		if parts[2] == "clients" && validPathSegment(parts[3]) {
 			return s.submitApproval(r, map[string]any{"method": "POST", "path": "/v1/clients/" + url.PathEscape(parts[3]) + "/revoke", "body": map[string]any{}})

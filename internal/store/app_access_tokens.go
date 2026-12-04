@@ -126,3 +126,21 @@ func (s *Store) RevokeAppAccessToken(app, email, id string) (bool, error) {
 	n, _ := result.RowsAffected()
 	return n > 0, nil
 }
+
+// AppAccessApps lists apps that have been deployed invite-only, for operator dashboards.
+func (s *Store) AppAccessApps() ([]string, error) {
+	rows, err := s.db.Query("SELECT app FROM app_access_settings ORDER BY app")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var app string
+		if err := rows.Scan(&app); err != nil {
+			return nil, err
+		}
+		out = append(out, app)
+	}
+	return out, rows.Err()
+}

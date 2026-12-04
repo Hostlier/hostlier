@@ -105,6 +105,10 @@ func appAccessRoutes(spec model.Project) ([]store.AccessRoute, error) {
 
 // apiAppAccess manages invites live: GET lists, POST invites (optionally with a link), DELETE revokes.
 func (c *Controller) apiAppAccess(r *http.Request, p []string, actor string) (any, error) {
+	if r.Method == "GET" && len(p) == 2 {
+		apps, err := c.store.AppAccessApps()
+		return map[string]any{"apps": apps}, err
+	}
 	if len(p) >= 4 && p[3] == "tokens" {
 		return c.apiAppAccessTokens(r, p, actor)
 	}
