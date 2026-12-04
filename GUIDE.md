@@ -15,6 +15,7 @@ In the terminal, use `hostlier --help` for the command index, `hostlier app --he
 
 ## Keep building
 
+- [`.hostlier` schema reference](docs/guides/schema.md) ([JSON Schema](schema/hostlier.schema.json))
 - [Deploy private images using your server’s Docker login](docs/guides/private-images.md).
 
 - [Scale and monitor apps](docs/guides/scale-and-monitor.md).

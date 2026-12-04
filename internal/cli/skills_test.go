@@ -353,6 +353,25 @@ func TestMinionCommandGuide(t *testing.T) {
 	}
 }
 
+// TestSchemaCommandGuide verifies the offline .hostlier schema skill is listed, shown, and installable.
+func TestSchemaCommandGuide(t *testing.T) {
+	cwd := t.TempDir()
+	receipt := installSkillsReceipt(t, cwd, "schema")
+	if len(receipt.Skills) != 1 || !strings.HasSuffix(receipt.Skills[0].Path, filepath.Join("hostlier-schema", "SKILL.md")) {
+		t.Fatalf("unexpected receipt: %+v", receipt)
+	}
+	guide := invokeSkills(t, cwd, "show", "schema")
+	for _, want := range []string{"name: hostlier-schema", "hostlier.schema.json", "hostlier schema", "kind: function", "kind: workflow", "kind: cron", "kind: memory"} {
+		if !strings.Contains(guide, want) {
+			t.Errorf("schema guide missing %q", want)
+		}
+	}
+	listing := invokeSkills(t, cwd, "list")
+	if !strings.Contains(listing, "schema\t") {
+		t.Fatalf("schema command not listed: %q", listing)
+	}
+}
+
 // countCommandSkills checks topic flags against the command list and counts command skills.
 func countCommandSkills(t *testing.T, catalog []bundled.Skill) int {
 	t.Helper()

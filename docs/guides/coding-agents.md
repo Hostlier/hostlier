@@ -6,10 +6,13 @@ The CLI embeds a standalone `SKILL.md` guide for each top-level command. No sour
 
 ```sh
 hostlier skills list
+hostlier skills show schema      # Complete .hostlier schema reference
 hostlier skills show deploy
 hostlier skills install deploy   # Only the deploy skill
 hostlier skills install          # Every bundled skill
 ```
+
+For the full `.hostlier` specification and machine-readable JSON Schema (`https://raw.githubusercontent.com/Hostlier/hostlier/main/schema/hostlier.schema.json`), see the [`.hostlier` schema reference](schema.md), run `hostlier schema` to print the raw JSON Schema offline, or run `hostlier skills show schema` for the concise guide.
 
 The selector is usually a top-level command such as `deploy`, `resource`, or `sidecar`. The `minion` skill covers Hostlier’s Minion product: local installation, preparation, development, packaging, and Fused integration. Run `hostlier minion` for its local commands and `hostlier skills show minion` for the complete guide. Commands with subcommands include their workflows in one skill. The `domain` and `client` aliases and full names such as `hostlier-deploy` are also accepted. Omitting the selector installs all skills; there is no `--all` flag.
 

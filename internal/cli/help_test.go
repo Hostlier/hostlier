@@ -13,7 +13,7 @@ func offlineHelp(t *testing.T, args ...string) string {
 	f := &fakeClient{}
 	output, err := invoke(args, "", Options{Client: f, Home: t.TempDir()})
 	// Help must be bounded and must not fall through to command execution.
-	if err != nil || len(f.calls) != 0 || strings.Count(output, "\n") > 32 {
+	if err != nil || len(f.calls) != 0 || strings.Count(output, "\n") > 36 {
 		t.Fatalf("%v: err=%v calls=%v output=%s", args, err, f.calls, output)
 	}
 	return output

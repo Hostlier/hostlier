@@ -2,60 +2,291 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Hostlier/hostlier/main/schema/hostlier.schema.json",
   "title": "Hostlier Project Configuration",
-  "description": "Declarative manifest for Hostlier services, workers, scheduled cron jobs, and memory exports (.hostlier, hostlier.toml, or hostlier.json).",
+  "description": "Declarative manifest for Hostlier applications, workers, serverless functions, durable workflows, scheduled cron jobs, and memory exports (.hostlier YAML, hostlier.toml, or hostlier.json). Documents are capped at 1 MiB, must be single-document, and cannot use YAML aliases.",
   "oneOf": [
     { "$ref": "#/$defs/serviceProjectV2" },
     { "$ref": "#/$defs/serviceProjectV1" },
+    { "$ref": "#/$defs/functionProject" },
+    { "$ref": "#/$defs/workflowProject" },
     { "$ref": "#/$defs/cronContainerProject" },
     { "$ref": "#/$defs/cronHTTPProject" },
     { "$ref": "#/$defs/cronWorkflowProject" },
     { "$ref": "#/$defs/memoryProject" }
   ],
   "$defs": {
-    "access": {
-      "title": "Visitor Access",
-      "description": "Lock every routed endpoint to invited email addresses. Absent means public.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["mode"],
-      "properties": {
-        "mode": { "type": "string", "enum": ["invite", "public"] },
-        "invites": { "type": "array", "maxItems": 500, "items": { "type": "string", "format": "email" } },
-        "sessionTTL": { "type": "string", "description": "Session lifetime between 5m and 720h; defaults to 168h." }
-      }
-    },
     "identifier": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]{0,62}$",
-      "description": "Lowercase identifier using letters, digits, and hyphens."
+      "description": "Lowercase identifier starting with a letter and using letters, digits, and hyphens (1-63 chars)."
+    },
+    "strictIdentifier": {
+      "type": "string",
+      "pattern": "^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$",
+      "description": "Lowercase identifier starting with a letter and ending with a letter or digit (1-63 chars)."
+    },
+    "envName": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+      "description": "Portable POSIX environment variable identifier."
+    },
+    "secretName": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$",
+      "description": "Stored Hostlier secret identifier."
+    },
+    "secretBindingValue": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 65536,
+      "description": "Secret value source: 'secret://NAME' for a stored Hostlier secret, '$LOCAL_ENV' to sync from a local environment variable, '$$...' for a literal starting with '$', or a literal string synced before planning."
+    },
+    "secretsMap": {
+      "type": "object",
+      "maxProperties": 128,
+      "propertyNames": { "$ref": "#/$defs/envName" },
+      "additionalProperties": { "$ref": "#/$defs/secretBindingValue" },
+      "description": "Map of container environment variable names to secret sources ('secret://NAME', '$LOCAL_ENV', or literal). Keys cannot collide with env or bindings."
+    },
+    "envMap": {
+      "type": "object",
+      "maxProperties": 128,
+      "propertyNames": { "$ref": "#/$defs/envName" },
+      "additionalProperties": { "type": "string", "maxLength": 65536 },
+      "description": "Map of literal non-secret container environment variables (max 128 entries, 64 KiB each). Never put secrets here."
     },
     "memoryQuantity": {
       "type": "string",
       "pattern": "^[1-9][0-9]*(Ki|Mi|Gi|Ti)$",
-      "examples": ["64Mi", "256Mi", "1Gi"]
+      "examples": ["64Mi", "256Mi", "1Gi", "10Gi"],
+      "description": "Positive binary storage/memory quantity using Ki, Mi, Gi, or Ti suffix."
+    },
+    "cpuQuantity": {
+      "type": "string",
+      "pattern": "^[0-9]+(\\.[0-9]{1,3})?$",
+      "examples": ["0.25", "0.5", "1", "2"],
+      "description": "CPU cores as a decimal string between 0.001 and 1024 in increments of 0.001."
     },
     "limits": {
       "type": "object",
       "additionalProperties": false,
+      "description": "Per-container CPU and memory allocation.",
       "properties": {
-        "cpu": { "type": "string", "examples": ["0.25", "0.5", "1", "2"] },
+        "cpu": { "$ref": "#/$defs/cpuQuantity" },
         "memory": { "$ref": "#/$defs/memoryQuantity" }
       }
+    },
+    "vars": {
+      "type": "object",
+      "maxProperties": 128,
+      "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,127}$" },
+      "description": "Optional deploy-time variable declarations referenced via '${{ var.NAME }}' templates. Stripped locally before planning. Built-in namespaces: var.*, env.*, hostlier.{server,host,domain,swarm,architecture}, git.{sha,short_sha,branch,tag}, time.{utc,date,unix}. Escape literal '${{' as '$${{'.",
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "description": { "type": "string", "maxLength": 512 },
+              "type": { "type": "string", "enum": ["string", "int", "float", "bool", "list", "map", "any", "yaml"] },
+              "required": { "type": "boolean" },
+              "secret": { "type": "boolean" },
+              "default": { "description": "Default value used when not supplied via --var, --var-file, or HOSTLIER_VAR_*. Cannot be combined with required: true." }
+            }
+          },
+          { "type": ["string", "number", "boolean", "array", "null"] }
+        ]
+      }
+    },
+    "access": {
+      "title": "Visitor Access",
+      "description": "Lock every routed endpoint to invited email addresses and/or personal access tokens. Absent or mode: public means unrestricted.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["invite", "public"], "description": "'invite' requires authentication at the edge; 'public' disables invite gating." },
+        "invites": {
+          "type": "array",
+          "maxItems": 500,
+          "items": { "type": "string", "format": "email" },
+          "description": "Seed list of invited email addresses (max 500). Only valid with mode: invite. Revoked addresses stay revoked across deploys."
+        },
+        "sessionTTL": {
+          "type": "string",
+          "description": "Browser session lifetime Go duration between 5m and 720h; defaults to 168h. Only valid with mode: invite."
+        },
+        "clients": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "enum": ["browser", "token"] },
+          "description": "Allowed client credential kinds ('browser' cookie sign-in, 'token' personal access token, or both). Defaults to ['browser'] for plain HTTP services and ['token'] for gRPC, traffic-policy endpoints, functions, and workflow APIs. gRPC endpoints require 'token'."
+        }
+      }
+    },
+    "containerBuild": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Local container build context or prebuilt 'docker save' archive. Supply exactly one of context or archive.",
+      "properties": {
+        "dockerfile": { "type": "string", "description": "Dockerfile path relative to context (only valid with context)." },
+        "context": { "type": "string", "description": "Project-relative Docker build context directory." },
+        "archive": { "type": "string", "description": "Path to a prebuilt 'docker save' tar archive." },
+        "architecture": { "type": "string", "enum": ["amd64", "arm64"], "description": "Optional target Linux architecture; omitted follows the target controller." }
+      },
+      "oneOf": [
+        { "required": ["context"], "not": { "required": ["archive"] } },
+        { "required": ["archive"], "not": { "anyOf": [{ "required": ["context"] }, { "required": ["dockerfile"] }] } }
+      ]
     },
     "containerSource": {
       "type": "object",
       "additionalProperties": false,
+      "description": "Workload artifact source: exactly one of registry image or local container build/archive.",
       "properties": {
+        "image": { "type": "string", "minLength": 1, "maxLength": 512, "description": "OCI registry image reference (e.g. 'ghcr.io/acme/api:1.0')." },
+        "container": { "$ref": "#/$defs/containerBuild" }
+      },
+      "oneOf": [
+        { "required": ["image"], "not": { "required": ["container"] } },
+        { "required": ["container"], "not": { "required": ["image"] } }
+      ]
+    },
+    "functionRuntimeSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runtime", "entry"],
+      "description": "Zero-Dockerfile function runtime source packaged by the CLI.",
+      "properties": {
+        "runtime": { "type": "string", "enum": ["go", "minion", "container"], "description": "Function runtime: 'go' (static Go binary via pkg/functionkit), 'minion' (Node 24 TypeScript/JS handler), or 'container'." },
+        "entry": { "type": "string", "minLength": 1, "maxLength": 512, "description": "Project-relative entry path (Go package dir or TS/JS handler file) or container image/context for runtime: container." },
+        "architecture": { "type": "string", "enum": ["amd64", "arm64"] }
+      }
+    },
+    "functionSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Source for kind: function: exactly one of source.function, source.image, or source.container.",
+      "properties": {
+        "function": { "$ref": "#/$defs/functionRuntimeSource" },
         "image": { "type": "string", "minLength": 1, "maxLength": 512 },
-        "container": {
+        "container": { "$ref": "#/$defs/containerBuild" }
+      },
+      "oneOf": [
+        { "required": ["function"], "not": { "anyOf": [{ "required": ["image"] }, { "required": ["container"] }] } },
+        { "required": ["image"], "not": { "anyOf": [{ "required": ["function"] }, { "required": ["container"] }] } },
+        { "required": ["container"], "not": { "anyOf": [{ "required": ["function"] }, { "required": ["image"] }] } }
+      ]
+    },
+    "functionAuth": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Gateway-level authentication verified before waking a sleeping function.",
+      "properties": {
+        "mode": { "type": "string", "enum": ["public", "bearer", "hmac"], "default": "public", "description": "'public' (unauthenticated), 'bearer' (Authorization: Bearer <secret>), or 'hmac' (HMAC-SHA256 over raw body)." },
+        "secret": { "type": "string", "description": "Stored Hostlier secret name or 'secret://NAME'. Required for bearer and hmac; forbidden for public." },
+        "header": { "type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9-]+$", "description": "Signature header name for mode: hmac (defaults to 'X-Hostlier-Signature-256'). Forbidden for public and bearer." }
+      }
+    },
+    "workflowAPIAuth": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Gateway authentication for a workflow's exposed HTTP API. Defaults to mode: controller when omitted.",
+      "properties": {
+        "mode": { "type": "string", "enum": ["public", "bearer", "hmac", "controller"], "default": "controller", "description": "'controller' (Hostlier controller credential), 'public', 'bearer', or 'hmac'." },
+        "secret": { "type": "string", "description": "Stored Hostlier secret name or 'secret://NAME'. Required for bearer and hmac; forbidden for public and controller." },
+        "header": { "type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9-]+$", "description": "Signature header for mode: hmac (defaults to 'X-Hostlier-Signature-256')." }
+      }
+    },
+    "workflowAPI": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["route"],
+      "description": "Optional HTTPS API route exposing a kind: workflow deployment.",
+      "properties": {
+        "route": { "type": "string", "minLength": 1, "maxLength": 2048, "description": "Canonical HTTPS hostname or path route under an authorized domain." },
+        "auth": { "$ref": "#/$defs/workflowAPIAuth" },
+        "syncWaitSeconds": { "type": "integer", "minimum": 0, "maximum": 60, "description": "Maximum seconds to wait synchronously for workflow completion before returning 202 (0-60)." },
+        "allowSignals": { "type": "boolean", "description": "Expose signal delivery endpoint on the workflow API." },
+        "allowCancel": { "type": "boolean", "description": "Expose cancellation endpoint on the workflow API." }
+      }
+    },
+    "httpRoutePolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "methods", "protocol"],
+      "description": "Default-deny admission rule for one exact, case-sensitive HTTP path.",
+      "properties": {
+        "path": { "type": "string", "pattern": "^/", "description": "Exact canonical absolute path within the endpoint's route scope (no wildcards or query strings)." },
+        "protocol": { "type": "string", "enum": ["http", "websocket", "sse", "streamable-http"], "description": "Application transport protocol for this path." },
+        "methods": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": { "type": "string", "enum": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT"] },
+          "description": "Allowed uppercase HTTP verbs. http: GET/HEAD/POST/PUT/PATCH/DELETE/OPTIONS; websocket: GET (h1) and/or CONNECT (h2/h3); sse: GET/OPTIONS; streamable-http: GET/POST/DELETE/OPTIONS."
+        },
+        "httpVersions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "enum": ["h1", "h2", "h3"] },
+          "description": "Optional client HTTP version restriction ('h1', 'h2', 'h3')."
+        },
+        "idleTimeoutSeconds": { "type": "integer", "minimum": 0, "maximum": 86400, "description": "Optional per-route idle I/O timeout (0 inherits endpoint timeout, max 86400)." }
+      }
+    },
+    "httpPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["routes"],
+      "description": "Default-deny HTTP traffic policy (unlisted paths/methods return 403). Requires a routed HTTP upstream and cannot use proxy.stripPrefix.",
+      "properties": {
+        "routes": {
           "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "dockerfile": { "type": "string" },
-            "context": { "type": "string" },
-            "archive": { "type": "string" },
-            "architecture": { "type": "string", "enum": ["amd64", "arm64"] }
-          }
+          "minProperties": 1,
+          "maxProperties": 64,
+          "propertyNames": { "$ref": "#/$defs/identifier" },
+          "additionalProperties": { "$ref": "#/$defs/httpRoutePolicy" }
+        }
+      }
+    },
+    "grpcMethodPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "idleTimeoutSeconds": { "type": "integer", "minimum": 0, "maximum": 86400, "description": "Override idle timeout for this RPC method (0 inherits service/endpoint timeout)." }
+      }
+    },
+    "grpcServicePolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["methods"],
+      "properties": {
+        "idleTimeoutSeconds": { "type": "integer", "minimum": 0, "maximum": 86400 },
+        "methods": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 64,
+          "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$" },
+          "additionalProperties": { "$ref": "#/$defs/grpcMethodPolicy" },
+          "description": "Case-sensitive map of allowed protobuf method names (1-64 per service, 256 total per endpoint)."
+        }
+      }
+    },
+    "grpcPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["services"],
+      "description": "Default-deny native gRPC traffic policy (unlisted RPCs return PERMISSION_DENIED). Requires protocol grpc or grpcs and a routed endpoint.",
+      "properties": {
+        "services": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 32,
+          "propertyNames": { "pattern": "^([A-Za-z_][A-Za-z0-9_]*\\.)*[A-Za-z_][A-Za-z0-9_]*$", "maxLength": 256 },
+          "additionalProperties": { "$ref": "#/$defs/grpcServicePolicy" },
+          "description": "Case-sensitive map of fully-qualified protobuf service names (e.g. 'engine.v1.EngineService')."
         }
       }
     },
@@ -63,34 +294,368 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["exposure"],
+      "description": "Network listener and publication policy for a service.",
       "properties": {
-        "exposure": { "type": "string", "enum": ["public", "internal", "private", "none", "loopback"] },
-        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
-        "route": { "type": "string" },
-        "protocol": { "type": "string", "enum": ["http", "grpc", "tcp"] },
-        "httpVersions": { "type": "array", "items": { "type": "string" } },
+        "exposure": {
+          "type": "string",
+          "enum": ["public", "internal", "private", "none", "loopback"],
+          "description": "'public' (internet HTTPS route), 'internal' (VPN/VPC private-domain HTTPS route), 'private' (cluster-internal consumer-gated), 'loopback' (127.0.0.1 shared pod namespace, e.g. sidecars), 'none' (no inbound listener, workers)."
+        },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "Container TCP listening port (required for services, forbidden for workers)." },
+        "route": { "type": "string", "maxLength": 2048, "description": "HTTPS route hostname or hostname/path (only valid for public or internal exposure)." },
+        "protocol": {
+          "type": "string",
+          "enum": ["http", "https", "h2c", "grpc", "grpcs"],
+          "description": "Upstream wire protocol (defaults to 'http'). Protocols other than 'http' on the primary endpoint require health.exec."
+        },
+        "httpVersions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "enum": ["h1", "h2", "h3"] },
+          "description": "Client-to-edge HTTP versions ('h1', 'h2', 'h3'). 'h3' requires Caddy edge with UDP 443."
+        },
+        "streaming": { "type": "boolean", "description": "Enable unbuffered response/duplex streaming (SSE, Streamable HTTP)." },
+        "websocket": { "type": "boolean", "description": "Enable WebSocket upgrades on HTTP endpoints (forbidden on grpc/grpcs)." },
+        "idleTimeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 86400, "description": "Edge proxy idle I/O timeout in seconds (1-86400)." },
+        "upstreamServerName": { "type": "string", "description": "Expected TLS SNI/certificate hostname for https or grpcs upstreams." },
+        "consumers": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/identifier" },
+          "description": "Authorized caller application names (only valid with exposure: private)."
+        },
+        "http": { "$ref": "#/$defs/httpPolicy" },
+        "grpc": { "$ref": "#/$defs/grpcPolicy" }
+      }
+    },
+    "functionEndpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Single public HTTP endpoint for kind: function (defaults: exposure public, port 8080, protocol http).",
+      "properties": {
+        "exposure": { "type": "string", "const": "public", "default": "public" },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 8080 },
+        "route": { "type": "string", "maxLength": 2048 },
+        "protocol": { "type": "string", "const": "http", "default": "http" },
+        "httpVersions": { "type": "array", "uniqueItems": true, "items": { "type": "string", "enum": ["h1", "h2", "h3"] } },
         "streaming": { "type": "boolean" },
-        "webSocket": { "type": "boolean" },
-        "idleTimeoutSeconds": { "type": "integer", "minimum": 1 },
-        "upstreamServerName": { "type": "string" },
-        "consumers": { "type": "array", "items": { "$ref": "#/$defs/identifier" } },
-        "http": { "type": "object" },
-        "grpc": { "type": "object" }
+        "websocket": { "type": "boolean" },
+        "idleTimeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 86400 },
+        "http": { "$ref": "#/$defs/httpPolicy" }
       }
     },
     "health": {
       "type": "object",
       "additionalProperties": false,
+      "description": "Readiness probe. Supply either path (HTTP GET) or exec (in-container argv), not both. Private services, workers, sidecars, and non-http primary endpoints require exec.",
       "properties": {
-        "path": { "type": "string" },
-        "exec": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
-        "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 600 }
+        "path": { "type": "string", "pattern": "^/", "description": "HTTP readiness path (e.g. '/health' or '/healthz')." },
+        "exec": { "type": "array", "items": { "type": "string", "maxLength": 8192 }, "minItems": 1, "maxItems": 128, "description": "Literal argv command executed inside the container without a shell." },
+        "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 600, "description": "Readiness wait budget in seconds (1-600)." }
+      },
+      "not": { "required": ["path", "exec"] }
+    },
+    "shutdown": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["graceSeconds"],
+      "description": "Graceful termination window before SIGKILL (defaults to 20s).",
+      "properties": {
+        "graceSeconds": { "type": "integer", "minimum": 1, "maximum": 600 }
+      }
+    },
+    "autoscaling": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["minReplicas", "maxReplicas", "cpuTargetPercent"],
+      "description": "Kubernetes HPA CPU autoscaling. Currently requires a stateless v1 service with explicit requests and resources (cpu & memory).",
+      "properties": {
+        "minReplicas": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "maxReplicas": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "cpuTargetPercent": { "type": "integer", "minimum": 1, "maximum": 100 }
+      }
+    },
+    "configFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mount"],
+      "description": "Immutable read-only file mounted into the container (max 32 per component, 64 KiB each, 256 KiB total plaintext per group). Provide one source: file, content, or secret.",
+      "properties": {
+        "mount": { "type": "string", "pattern": "^/.+", "description": "Canonical absolute destination path inside the container (cannot overlap /proc, /sys, /dev, volumes, binds, or other configs)." },
+        "file": { "type": "string", "minLength": 1, "description": "Project-relative UTF-8 file snapshotted locally by the CLI before planning." },
+        "content": { "type": "string", "maxLength": 65536, "description": "Inline UTF-8 literal file content (non-secret)." },
+        "secret": { "$ref": "#/$defs/secretName", "description": "Stored Hostlier secret name mounted as a read-only file." },
+        "mode": { "type": "integer", "minimum": 1, "maximum": 292, "default": 292, "description": "Read-only POSIX file permission bits (e.g. 0444 = 292, 0400 = 256). Write/execute bits are forbidden." }
+      }
+    },
+    "dependencyBackup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["every", "retain"],
+      "description": "Automatic scheduled backup policy for a persistent volume or provisioned postgres/redis dependency (not supported on neo4j or existing dependencies).",
+      "properties": {
+        "every": { "type": "string", "description": "Backup cadence Go duration between 1h and 744h (31 days), e.g. '24h'." },
+        "retain": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Number of backups to retain (1-100)." },
+        "destination": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", "description": "Optional configured backup destination identifier." }
+      }
+    },
+    "volume": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mount", "size"],
+      "description": "Managed persistent volume. Apps with volumes are limited to 1 replica.",
+      "properties": {
+        "mount": { "type": "string", "pattern": "^/[A-Za-z0-9/._~-]+$", "description": "Canonical absolute container mount path (not '/')." },
+        "size": { "$ref": "#/$defs/memoryQuantity", "description": "Requested storage capacity (e.g. '2Gi', '10Gi')." },
+        "backup": { "$ref": "#/$defs/dependencyBackup" }
+      }
+    },
+    "bindMount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "mount"],
+      "description": "Server-local host path bind mount (version 2 applications only; never uploads CLI-local files).",
+      "properties": {
+        "source": { "type": "string", "pattern": "^/.+", "description": "Canonical absolute path already present on the target server (not '/')." },
+        "mount": { "type": "string", "pattern": "^/.+", "description": "Canonical absolute path inside the container." },
+        "readOnly": { "type": "boolean", "default": false }
+      }
+    },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["aliases", "peers"],
+      "description": "Shared bridge network membership and portable peer DNS mapping (version 2 applications only, max 16 networks).",
+      "properties": {
+        "internal": { "type": "boolean", "default": false, "description": "Disable internet egress when every declared network is internal." },
+        "aliases": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$", "maxLength": 253 },
+          "description": "DNS aliases owned by this application on the shared network (must also appear in peers mapped to this app's name)."
+        },
+        "peers": {
+          "type": "object",
+          "maxProperties": 128,
+          "propertyNames": { "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$", "maxLength": 253 },
+          "additionalProperties": { "$ref": "#/$defs/identifier" },
+          "description": "Map of DNS alias to target Hostlier application name."
+        }
+      }
+    },
+    "tmpfsMount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["size"],
+      "description": "Bounded writable scratch space (nosuid,nodev) under a read-only container root (max 1Gi, max 4 mounts).",
+      "properties": {
+        "size": { "$ref": "#/$defs/memoryQuantity", "description": "Size up to 1Gi (e.g. '256Mi')." },
+        "mode": { "type": "integer", "minimum": 0, "maximum": 1023, "description": "Permission mode bits (e.g. 01777 = 1023 for /tmp, defaults to 0700 = 448)." }
+      }
+    },
+    "containerSecurity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runAsUser", "runAsGroup", "readOnlyRootFilesystem", "noNewPrivileges", "noSwap", "dropCapabilities", "pidsLimit"],
+      "description": "Confined nonroot container security profile (version 2, K3s). Requires explicit resources.memory.",
+      "properties": {
+        "runAsUser": { "type": "integer", "minimum": 1, "maximum": 4294967294, "description": "Nonroot numeric UID." },
+        "runAsGroup": { "type": "integer", "minimum": 1, "maximum": 4294967294, "description": "Nonroot numeric GID." },
+        "readOnlyRootFilesystem": { "type": "boolean", "const": true },
+        "noNewPrivileges": { "type": "boolean", "const": true },
+        "noSwap": { "type": "boolean", "const": true },
+        "dropCapabilities": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": { "type": "string", "const": "ALL" }
+        },
+        "pidsLimit": { "type": "integer", "minimum": 16, "maximum": 4096 },
+        "seccompConfig": { "$ref": "#/$defs/identifier", "description": "Name of a nonsecret entry in configs containing a default-deny (SCMP_ACT_ERRNO) seccomp JSON profile." },
+        "appArmorProfile": { "type": "string", "pattern": "^hostlier-[a-z0-9-]{0,54}$", "description": "Host-installed AppArmor profile name starting with 'hostlier-'." },
+        "tmpfs": {
+          "type": "object",
+          "maxProperties": 4,
+          "propertyNames": { "pattern": "^/.+" },
+          "additionalProperties": { "$ref": "#/$defs/tmpfsMount" }
+        }
+      }
+    },
+    "dependency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "source"],
+      "description": "Managed database dependency (postgres, redis, or neo4j). Use source: provision with storage, or source: existing with instance.",
+      "properties": {
+        "type": { "type": "string", "enum": ["postgres", "redis", "neo4j"] },
+        "source": { "type": "string", "enum": ["provision", "existing"] },
+        "storage": { "$ref": "#/$defs/memoryQuantity", "description": "Required when source is 'provision'; forbidden when source is 'existing'." },
+        "instance": { "$ref": "#/$defs/identifier", "description": "Existing managed resource name. Required when source is 'existing'; forbidden when source is 'provision'." },
+        "backup": { "$ref": "#/$defs/dependencyBackup", "description": "Optional auto-backup policy (provisioned postgres and redis only)." }
+      },
+      "oneOf": [
+        { "properties": { "source": { "const": "provision" } }, "required": ["storage"], "not": { "required": ["instance"] } },
+        { "properties": { "source": { "const": "existing" } }, "required": ["instance"], "not": { "anyOf": [{ "required": ["storage"] }, { "required": ["backup"] }] } }
+      ]
+    },
+    "bindingsMap": {
+      "type": "object",
+      "maxProperties": 128,
+      "propertyNames": { "$ref": "#/$defs/envName" },
+      "additionalProperties": { "type": "string", "minLength": 1 },
+      "description": "Injects dependency outputs or endpoint URLs into environment variables: '<dep>.url' (or 'dependencies.<dep>.url') for postgres/redis; '<dep>.uri', '<dep>.username', '<dep>.password' for neo4j; 'applications.<app>.url' or 'sidecars.<name>.url' (v2)."
+    },
+    "fusedConnection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["grpcUrl", "appId", "tokenSecret"],
+      "description": "Binds a workload to an immutable Fused Engine app version and execution-token secret. Injects FUSED_ENGINE_GRPC_URL, FUSED_APP_ID, optional FUSED_ENGINE_URL, and FUSED_APP_TOKEN.",
+      "properties": {
+        "grpcUrl": { "type": "string", "pattern": "^(grpcs?|https?)://", "description": "Fused Engine gRPC origin (TLS required except loopback)." },
+        "engineUrl": { "type": "string", "pattern": "^https?://", "description": "Optional Fused Engine HTTP(S) origin (TLS required except loopback)." },
+        "appId": { "type": "string", "pattern": "^[a-fA-F0-9]{8}-([a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}$", "description": "Immutable Fused app version UUID." },
+        "tokenSecret": { "$ref": "#/$defs/secretName", "description": "Stored Hostlier secret holding the Fused execution token." }
+      }
+    },
+    "deploymentWorkflow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["steps"],
+      "description": "Controller-side package deployment workflow graph executed around application rollout (1-32 steps).",
+      "properties": {
+        "product": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "revision"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1, "maxLength": 63 },
+            "revision": { "type": "string", "minLength": 1, "maxLength": 64 }
+          }
+        },
+        "productPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["maxReplicas"],
+          "properties": {
+            "maxReplicas": { "type": "integer", "minimum": 1, "maximum": 100 },
+            "allowZero": { "type": "boolean" },
+            "maxCPU": { "type": "number", "minimum": 0 },
+            "maxMemoryBytes": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "package", "config"],
+            "properties": {
+              "id": { "$ref": "#/$defs/identifier" },
+              "package": { "$ref": "#/$defs/identifier", "description": "Server-installed controller package name." },
+              "hook": { "type": "string", "enum": ["project-deploy"], "description": "Optional controller deploy hook (requires phase: beforeDeploy)." },
+              "lifecycle": { "type": "string", "enum": ["managed"], "description": "Optional managed lifecycle (only when phase is omitted)." },
+              "phase": { "type": "string", "enum": ["beforeDeploy", "afterSuccess"] },
+              "needs": { "type": "array", "maxItems": 32, "uniqueItems": true, "items": { "$ref": "#/$defs/identifier" } },
+              "config": { "type": "object" },
+              "secrets": {
+                "type": "object",
+                "maxProperties": 32,
+                "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$" },
+                "additionalProperties": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$" }
+              },
+              "inputs": {
+                "type": "object",
+                "maxProperties": 32,
+                "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$" },
+                "additionalProperties": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}\\.[A-Za-z][A-Za-z0-9_]{0,63}$" }
+              }
+            }
+          }
+        },
+        "bindings": {
+          "type": "object",
+          "maxProperties": 128,
+          "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$" },
+          "additionalProperties": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}\\.[A-Za-z][A-Za-z0-9_]{0,63}$" },
+          "description": "Map of application environment variable names to '<stepId>.<outputKey>'."
+        }
+      }
+    },
+    "sidecar": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source"],
+      "description": "Co-located container sharing the parent application's network namespace (127.0.0.1). Exposure must be loopback or none; requires health.exec. Sidecar names cannot be 'app', 'files', or 'auth'.",
+      "properties": {
+        "workload": { "type": "string", "enum": ["service", "worker"], "default": "service" },
+        "source": { "$ref": "#/$defs/containerSource" },
+        "image": { "type": "string", "maxLength": 512 },
+        "endpoint": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["exposure"],
+          "properties": {
+            "exposure": { "type": "string", "enum": ["loopback", "none"] },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "protocol": { "type": "string", "enum": ["http", "https", "h2c", "grpc", "grpcs"] }
+          }
+        },
+        "endpoints": {
+          "type": "object",
+          "maxProperties": 16,
+          "propertyNames": { "$ref": "#/$defs/identifier" },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["exposure"],
+            "properties": {
+              "exposure": { "type": "string", "enum": ["loopback", "none"] },
+              "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+              "protocol": { "type": "string", "enum": ["http", "https", "h2c", "grpc", "grpcs"] }
+            }
+          }
+        },
+        "primaryEndpoint": { "$ref": "#/$defs/identifier" },
+        "health": { "$ref": "#/$defs/health" },
+        "command": { "type": "array", "maxItems": 128, "items": { "type": "string", "maxLength": 8192 } },
+        "args": { "type": "array", "maxItems": 128, "items": { "type": "string", "maxLength": 8192 } },
+        "shutdown": { "$ref": "#/$defs/shutdown" },
+        "resources": { "$ref": "#/$defs/limits" },
+        "env": { "$ref": "#/$defs/envMap" },
+        "secrets": { "$ref": "#/$defs/secretsMap" },
+        "configs": {
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": { "$ref": "#/$defs/identifier" },
+          "additionalProperties": { "$ref": "#/$defs/configFile" }
+        },
+        "volumes": {
+          "type": "object",
+          "maxProperties": 128,
+          "propertyNames": { "$ref": "#/$defs/identifier" },
+          "additionalProperties": { "$ref": "#/$defs/volume" }
+        },
+        "binds": {
+          "type": "object",
+          "maxProperties": 128,
+          "propertyNames": { "$ref": "#/$defs/identifier" },
+          "additionalProperties": { "$ref": "#/$defs/bindMount" }
+        },
+        "security": { "$ref": "#/$defs/containerSecurity" },
+        "bindings": { "$ref": "#/$defs/bindingsMap" },
+        "fused": { "$ref": "#/$defs/fusedConnection" },
+        "required": { "type": "boolean" }
       }
     },
     "cronHTTP": {
       "type": "object",
       "additionalProperties": false,
       "required": ["url"],
+      "description": "Outbound HTTP/HTTPS request executed by the controller on a schedule.",
       "properties": {
         "method": {
           "type": "string",
@@ -106,10 +671,10 @@
         "headers": {
           "type": "object",
           "maxProperties": 32,
-          "propertyNames": { "pattern": "^[A-Za-z0-9-]+$" },
+          "propertyNames": { "pattern": "^[A-Za-z0-9-]+$", "maxLength": 128 },
           "additionalProperties": { "type": "string", "maxLength": 4096 }
         },
-        "body": { "type": "string", "maxLength": 65536 },
+        "body": { "type": "string", "maxLength": 65536, "description": "Request body (max 64 KiB; forbidden on GET and HEAD)." },
         "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 300, "default": 30 }
       }
     },
@@ -117,10 +682,11 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["package"],
+      "description": "Installed Go durable workflow package target.",
       "properties": {
-        "package": { "$ref": "#/$defs/identifier", "description": "Installed Go workflow package name." },
-        "digest": { "type": "string", "pattern": "^[a-f0-9]{64}$", "description": "Optional pinned SHA-256 package digest." },
-        "input": { "description": "JSON input passed to every scheduled run (< 64 KiB)." },
+        "package": { "$ref": "#/$defs/strictIdentifier", "description": "Installed Go workflow package name." },
+        "digest": { "type": "string", "pattern": "^[a-f0-9]{64}$", "description": "Optional pinned 64-char lowercase SHA-256 package digest." },
+        "input": { "description": "JSON input passed to each run (< 64 KiB serialized)." },
         "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 86400, "default": 3600 }
       }
     },
@@ -128,11 +694,12 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["schedule"],
+      "description": "Service-attached cron job. Provide exactly one target: command (+ optional args), http, or workflow.",
       "properties": {
-        "schedule": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "timeZone": { "type": "string", "default": "Etc/UTC" },
-        "command": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
-        "args": { "type": "array", "items": { "type": "string" } },
+        "schedule": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Standard 5-field cron expression or macro (@hourly, @daily, etc.; @every and TZ= are forbidden)." },
+        "timeZone": { "type": "string", "maxLength": 128, "default": "Etc/UTC", "description": "IANA time zone name (e.g. 'Etc/UTC', 'America/New_York'). 'Local' is forbidden." },
+        "command": { "type": "array", "items": { "type": "string", "maxLength": 8192 }, "minItems": 1, "maxItems": 128 },
+        "args": { "type": "array", "items": { "type": "string", "maxLength": 8192 }, "maxItems": 128 },
         "http": { "$ref": "#/$defs/cronHTTP" },
         "workflow": { "$ref": "#/$defs/cronWorkflow" }
       },
@@ -142,65 +709,156 @@
         { "required": ["workflow"], "not": { "anyOf": [{ "required": ["command"] }, { "required": ["args"] }, { "required": ["http"] }] } }
       ]
     },
+    "functionProject": {
+      "title": "Serverless Function (kind: function)",
+      "description": "Stateless, externally triggered FaaS workload scaling 0..1 via idleGateway. Supports zero-Dockerfile Go/Minion runtimes or containers, gateway bearer/hmac auth, invite access, and optional cron schedule.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "kind", "name", "source"],
+      "properties": {
+        "$schema": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "vars": { "$ref": "#/$defs/vars" },
+        "version": { "const": 2 },
+        "kind": { "const": "function" },
+        "name": { "$ref": "#/$defs/identifier" },
+        "swarm": { "$ref": "#/$defs/identifier", "description": "Optional K3s logical swarm grouping." },
+        "workload": { "const": "service" },
+        "source": { "$ref": "#/$defs/functionSource" },
+        "image": { "type": "string", "maxLength": 512 },
+        "package": { "type": "string" },
+        "packages": { "type": "object", "additionalProperties": { "type": "object" } },
+        "endpoint": { "$ref": "#/$defs/functionEndpoint" },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 8080 },
+        "route": { "type": "string", "maxLength": 2048 },
+        "proxy": { "type": "object", "additionalProperties": false, "properties": { "stripPrefix": { "type": "boolean" } } },
+        "auth": { "$ref": "#/$defs/functionAuth" },
+        "access": { "$ref": "#/$defs/access" },
+        "idleTimeout": { "type": "string", "default": "5m", "description": "Scale-to-zero idle window Go duration between 1s and 720h (defaults to 5m)." },
+        "sleepAfter": { "type": "string", "description": "Alias for idleTimeout; if both are set they must match." },
+        "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 300, "default": 30, "description": "Per-invocation timeout in seconds (1-300, default 30)." },
+        "schedule": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Optional recurring cron trigger." },
+        "timeZone": { "type": "string", "maxLength": 128, "default": "Etc/UTC", "description": "IANA time zone (only valid when schedule is set)." },
+        "health": { "$ref": "#/$defs/health", "description": "Optional readiness probe; defaults to HTTP GET /healthz (or <FUNCTION_BASE_PATH>/healthz)." },
+        "command": { "type": "array", "maxItems": 128, "items": { "type": "string", "maxLength": 8192 } },
+        "args": { "type": "array", "maxItems": 128, "items": { "type": "string", "maxLength": 8192 } },
+        "shutdown": { "$ref": "#/$defs/shutdown" },
+        "replicas": { "const": 1, "description": "Functions always scale 0..1 via idleTimeout; only omitted or 1 is valid." },
+        "resources": { "$ref": "#/$defs/limits" },
+        "requests": { "$ref": "#/$defs/limits" },
+        "env": { "$ref": "#/$defs/envMap" },
+        "secrets": { "$ref": "#/$defs/secretsMap" },
+        "configs": {
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": { "$ref": "#/$defs/identifier" },
+          "additionalProperties": { "$ref": "#/$defs/configFile" }
+        },
+        "security": { "$ref": "#/$defs/containerSecurity" },
+        "dependencies": {
+          "type": "object",
+          "maxProperties": 128,
+          "propertyNames": { "$ref": "#/$defs/identifier" },
+          "additionalProperties": { "$ref": "#/$defs/dependency" }
+        },
+        "bindings": { "$ref": "#/$defs/bindingsMap" },
+        "fused": { "$ref": "#/$defs/fusedConnection" }
+      }
+    },
+    "workflowProject": {
+      "title": "Durable Workflow Application (kind: workflow)",
+      "description": "Consolidated durable Go workflow deployment with optional HTTPS API trigger (api), optional cron schedule (schedule), and optional invite access.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "kind", "name", "source"],
+      "properties": {
+        "$schema": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "vars": { "$ref": "#/$defs/vars" },
+        "version": { "const": 2 },
+        "kind": { "const": "workflow" },
+        "name": { "$ref": "#/$defs/identifier" },
+        "swarm": { "$ref": "#/$defs/identifier" },
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["workflow"],
+          "properties": { "workflow": { "$ref": "#/$defs/cronWorkflow" } }
+        },
+        "schedule": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Optional recurring cron expression." },
+        "timeZone": { "type": "string", "maxLength": 128, "default": "Etc/UTC", "description": "IANA time zone (only valid when schedule is set)." },
+        "api": { "$ref": "#/$defs/workflowAPI" },
+        "access": { "$ref": "#/$defs/access", "description": "Optional invite/token access gating (requires api.route; incompatible with api.auth.mode: hmac)." },
+        "secrets": { "$ref": "#/$defs/secretsMap" },
+        "resources": { "$ref": "#/$defs/limits" },
+        "requests": { "$ref": "#/$defs/limits" }
+      }
+    },
     "cronContainerProject": {
-      "title": "Standalone Container Cron",
+      "title": "Standalone Container Cron (kind: cron)",
+      "description": "Scheduled run-to-completion container job.",
       "type": "object",
       "additionalProperties": false,
       "required": ["version", "kind", "name", "schedule", "source"],
       "properties": {
-        "$schema": { "type": "string" },
-        "vars": { "type": "object" },
+        "$schema": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "vars": { "$ref": "#/$defs/vars" },
         "version": { "const": 2 },
         "kind": { "const": "cron" },
         "name": { "$ref": "#/$defs/identifier" },
         "swarm": { "$ref": "#/$defs/identifier" },
         "schedule": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "timeZone": { "type": "string", "default": "Etc/UTC" },
+        "timeZone": { "type": "string", "maxLength": 128, "default": "Etc/UTC" },
         "source": { "$ref": "#/$defs/containerSource" },
-        "image": { "type": "string" },
-        "command": { "type": "array", "items": { "type": "string" } },
-        "args": { "type": "array", "items": { "type": "string" } },
-        "env": { "type": "object", "additionalProperties": { "type": "string" } },
-        "secrets": { "type": "object", "additionalProperties": { "type": "string" } },
-        "configs": { "type": "object" },
-        "security": { "type": "object" },
-        "shutdown": { "type": "object" },
+        "image": { "type": "string", "maxLength": 512 },
+        "command": { "type": "array", "maxItems": 128, "items": { "type": "string", "maxLength": 8192 } },
+        "args": { "type": "array", "maxItems": 128, "items": { "type": "string", "maxLength": 8192 } },
+        "env": { "$ref": "#/$defs/envMap" },
+        "secrets": { "$ref": "#/$defs/secretsMap" },
+        "configs": {
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": { "$ref": "#/$defs/identifier" },
+          "additionalProperties": { "$ref": "#/$defs/configFile" }
+        },
+        "security": { "$ref": "#/$defs/containerSecurity" },
+        "shutdown": { "$ref": "#/$defs/shutdown" },
         "resources": { "$ref": "#/$defs/limits" },
         "requests": { "$ref": "#/$defs/limits" }
       }
     },
     "cronHTTPProject": {
-      "title": "Standalone HTTP Cron",
+      "title": "Standalone HTTP Cron (kind: cron)",
+      "description": "Controller-scheduled outbound HTTP/HTTPS request.",
       "type": "object",
       "additionalProperties": false,
       "required": ["version", "kind", "name", "schedule", "http"],
       "properties": {
-        "$schema": { "type": "string" },
-        "vars": { "type": "object" },
+        "$schema": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "vars": { "$ref": "#/$defs/vars" },
         "version": { "const": 2 },
         "kind": { "const": "cron" },
         "name": { "$ref": "#/$defs/identifier" },
         "swarm": { "$ref": "#/$defs/identifier" },
         "schedule": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "timeZone": { "type": "string", "default": "Etc/UTC" },
+        "timeZone": { "type": "string", "maxLength": 128, "default": "Etc/UTC" },
         "http": { "$ref": "#/$defs/cronHTTP" },
-        "secrets": { "type": "object", "additionalProperties": { "type": "string" } }
+        "secrets": { "$ref": "#/$defs/secretsMap" }
       }
     },
     "cronWorkflowProject": {
-      "title": "Standalone Workflow Cron",
+      "title": "Standalone Workflow Cron (kind: cron)",
+      "description": "Controller-scheduled Go durable workflow run.",
       "type": "object",
       "additionalProperties": false,
       "required": ["version", "kind", "name", "schedule", "source"],
       "properties": {
-        "$schema": { "type": "string" },
-        "vars": { "type": "object" },
+        "$schema": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "vars": { "$ref": "#/$defs/vars" },
         "version": { "const": 2 },
         "kind": { "const": "cron" },
         "name": { "$ref": "#/$defs/identifier" },
         "swarm": { "$ref": "#/$defs/identifier" },
         "schedule": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "timeZone": { "type": "string", "default": "Etc/UTC" },
+        "timeZone": { "type": "string", "maxLength": 128, "default": "Etc/UTC" },
         "source": {
           "type": "object",
           "additionalProperties": false,
@@ -212,115 +870,186 @@
       }
     },
     "memoryProject": {
-      "title": "Memory Export Project",
+      "title": "Memory Export Project (version: 3, kind: memory)",
+      "description": "Confined host storage export exposed over WebDAV and/or S3 by a Hostlier memory controller.",
       "type": "object",
       "additionalProperties": false,
       "required": ["version", "kind", "name", "exports"],
       "properties": {
-        "$schema": { "type": "string" },
-        "vars": { "type": "object" },
+        "$schema": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "vars": { "$ref": "#/$defs/vars" },
         "version": { "const": 3 },
         "kind": { "const": "memory" },
         "name": { "$ref": "#/$defs/identifier" },
         "exports": {
           "type": "object",
           "minProperties": 1,
+          "maxProperties": 32,
+          "propertyNames": { "$ref": "#/$defs/identifier" },
           "additionalProperties": {
             "type": "object",
             "additionalProperties": false,
             "required": ["path", "protocols"],
             "properties": {
-              "path": { "type": "string", "pattern": "^/" },
-              "protocols": { "type": "array", "items": { "type": "string", "enum": ["webdav", "s3"] }, "minItems": 1 },
-              "readOnly": { "type": "boolean" }
+              "path": { "type": "string", "pattern": "^/.+", "maxLength": 4096, "description": "Canonical absolute existing host path on the memory server (cannot be '/')." },
+              "protocols": { "type": "array", "items": { "type": "string", "enum": ["webdav", "s3"] }, "minItems": 1, "maxItems": 2, "uniqueItems": true },
+              "readOnly": { "type": "boolean", "default": false }
             }
           }
         }
       }
     },
     "serviceProjectV2": {
-      "title": "Application Service or Worker (v2)",
+      "title": "Application Service or Worker (version: 2)",
+      "description": "Recommended manifest for HTTP/gRPC services, private services, background workers, multi-endpoint apps, sidecars, confined security, and managed config files.",
       "type": "object",
       "additionalProperties": false,
       "required": ["version", "name"],
       "not": { "required": ["kind"] },
       "properties": {
-        "$schema": { "type": "string" },
-        "vars": { "type": "object" },
+        "$schema": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "vars": { "$ref": "#/$defs/vars" },
         "version": { "const": 2 },
         "name": { "$ref": "#/$defs/identifier" },
-        "swarm": { "$ref": "#/$defs/identifier" },
-        "workload": { "type": "string", "enum": ["service", "worker"], "default": "service" },
+        "swarm": { "$ref": "#/$defs/identifier", "description": "Optional K3s logical swarm grouping." },
+        "workload": { "type": "string", "enum": ["service", "worker"], "default": "service", "description": "'service' (has inbound port) or 'worker' (no inbound listener, exposure none, requires health.exec)." },
         "source": { "$ref": "#/$defs/containerSource" },
-        "image": { "type": "string" },
-        "package": { "type": "string" },
-        "packages": { "type": "object" },
-        "endpoint": { "$ref": "#/$defs/endpoint" },
-        "endpoints": { "type": "object", "additionalProperties": { "$ref": "#/$defs/endpoint" } },
-        "primaryEndpoint": { "type": "string" },
-        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
-        "route": { "type": "string" },
-        "proxy": { "type": "object", "additionalProperties": false, "properties": { "stripPrefix": { "type": "boolean" } } },
+        "image": { "type": "string", "maxLength": 512, "description": "Optional compatibility mirror of source.image; if set it must match source.image." },
+        "package": { "type": "string", "description": "Local CLI package hook selector (never sent to controller)." },
+        "packages": { "type": "object", "additionalProperties": { "type": "object" }, "description": "Per-package local authoring settings resolved by the CLI." },
+        "endpoint": { "$ref": "#/$defs/endpoint", "description": "Single listener configuration. Omit when using named endpoints." },
+        "endpoints": {
+          "type": "object",
+          "maxProperties": 16,
+          "propertyNames": { "$ref": "#/$defs/identifier" },
+          "additionalProperties": { "$ref": "#/$defs/endpoint" },
+          "description": "Named listeners (1-16) for multi-protocol services (e.g. http + grpc). Secondary routed endpoints require explicit routes."
+        },
+        "primaryEndpoint": { "$ref": "#/$defs/identifier", "description": "Selects which entry in endpoints provides the primary URL and readiness check (defaults to http, main, default, or first lexical name)." },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "Compatibility mirror of the primary endpoint port; prefer endpoint.port or endpoints.<name>.port." },
+        "route": { "type": "string", "maxLength": 2048, "description": "Compatibility mirror of the primary endpoint route; prefer endpoint.route or endpoints.<name>.route." },
+        "proxy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "stripPrefix": { "type": "boolean", "description": "Strip non-root route prefix before proxying (forbidden with root routes, native gRPC, or traffic policies)." } }
+        },
         "health": { "$ref": "#/$defs/health" },
-        "command": { "type": "array", "items": { "type": "string" } },
-        "args": { "type": "array", "items": { "type": "string" } },
-        "shutdown": { "type": "object" },
-        "replicas": { "type": "integer", "minimum": 0 },
-        "sleepAfter": { "type": "string" },
-        "autoscaling": { "type": "object" },
+        "command": { "type": "array", "maxItems": 128, "items": { "type": "string", "maxLength": 8192 }, "description": "Literal OCI entrypoint argv array (never shell-split)." },
+        "args": { "type": "array", "maxItems": 128, "items": { "type": "string", "maxLength": 8192 }, "description": "Literal OCI command arguments array." },
+        "shutdown": { "$ref": "#/$defs/shutdown" },
+        "replicas": { "type": "integer", "minimum": 0, "default": 1, "description": "Desired replica count (defaults to 1; apps with volumes/binds are limited to 1)." },
+        "sleepAfter": { "type": "string", "description": "Idle scale-to-zero Go duration (1s-720h) for single-replica stateless public HTTP services without sidecars or autoscaling." },
         "resources": { "$ref": "#/$defs/limits" },
-        "requests": { "$ref": "#/$defs/limits" },
-        "env": { "type": "object", "additionalProperties": { "type": "string" } },
-        "secrets": { "type": "object", "additionalProperties": { "type": "string" } },
-        "configs": { "type": "object" },
-        "volumes": { "type": "object" },
-        "binds": { "type": "object" },
-        "networks": { "type": "object" },
-        "security": { "type": "object" },
-        "dependencies": { "type": "object" },
-        "bindings": { "type": "object", "additionalProperties": { "type": "string" } },
+        "env": { "$ref": "#/$defs/envMap" },
+        "secrets": { "$ref": "#/$defs/secretsMap" },
+        "configs": {
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": { "$ref": "#/$defs/identifier" },
+          "additionalProperties": { "$ref": "#/$defs/configFile" }
+        },
+        "volumes": {
+          "type": "object",
+          "maxProperties": 128,
+          "propertyNames": { "$ref": "#/$defs/identifier" },
+          "additionalProperties": { "$ref": "#/$defs/volume" }
+        },
+        "binds": {
+          "type": "object",
+          "maxProperties": 128,
+          "propertyNames": { "$ref": "#/$defs/identifier" },
+          "additionalProperties": { "$ref": "#/$defs/bindMount" }
+        },
+        "networks": {
+          "type": "object",
+          "maxProperties": 16,
+          "propertyNames": { "$ref": "#/$defs/identifier" },
+          "additionalProperties": { "$ref": "#/$defs/network" }
+        },
+        "security": { "$ref": "#/$defs/containerSecurity" },
+        "dependencies": {
+          "type": "object",
+          "maxProperties": 128,
+          "propertyNames": { "$ref": "#/$defs/identifier" },
+          "additionalProperties": { "$ref": "#/$defs/dependency" }
+        },
+        "bindings": { "$ref": "#/$defs/bindingsMap" },
         "access": { "$ref": "#/$defs/access" },
-        "workflow": { "type": "object" },
-        "fused": { "type": "object" },
-        "sidecars": { "type": "object" },
-        "namespaceImage": { "type": "string" },
+        "workflow": { "$ref": "#/$defs/deploymentWorkflow" },
+        "fused": { "$ref": "#/$defs/fusedConnection" },
+        "sidecars": {
+          "type": "object",
+          "maxProperties": 16,
+          "propertyNames": { "$ref": "#/$defs/identifier", "not": { "enum": ["app", "files", "auth"] } },
+          "additionalProperties": { "$ref": "#/$defs/sidecar" }
+        },
+        "namespaceImage": { "type": "string", "maxLength": 512, "description": "Optional pause/namespace container image override for grouped Docker workloads." },
         "required": { "type": "boolean" },
-        "cron": { "type": "object", "additionalProperties": { "$ref": "#/$defs/serviceCronEntry" } }
+        "cron": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/strictIdentifier" },
+          "additionalProperties": { "$ref": "#/$defs/serviceCronEntry" },
+          "description": "Service-attached cron jobs (services only, forbidden on workers)."
+        }
       }
     },
     "serviceProjectV1": {
-      "title": "Application Service (v1)",
+      "title": "Application Service (version: 1, legacy)",
+      "description": "Simple single-container public HTTP service manifest. Supports requests and CPU autoscaling (HPA).",
       "type": "object",
       "additionalProperties": false,
       "required": ["version", "name", "image", "port"],
       "not": { "required": ["kind"] },
       "properties": {
-        "$schema": { "type": "string" },
-        "vars": { "type": "object" },
+        "$schema": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "vars": { "$ref": "#/$defs/vars" },
         "version": { "const": 1 },
         "name": { "$ref": "#/$defs/identifier" },
         "swarm": { "$ref": "#/$defs/identifier" },
-        "image": { "type": "string", "minLength": 1 },
+        "image": { "type": "string", "minLength": 1, "maxLength": 512 },
         "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
-        "route": { "type": "string" },
-        "proxy": { "type": "object", "additionalProperties": false, "properties": { "stripPrefix": { "type": "boolean" } } },
-        "health": { "$ref": "#/$defs/health" },
-        "replicas": { "type": "integer", "minimum": 0 },
+        "route": { "type": "string", "maxLength": 2048 },
+        "proxy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "stripPrefix": { "type": "boolean" } }
+        },
+        "health": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "path": { "type": "string", "pattern": "^/" },
+            "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 600 }
+          }
+        },
+        "replicas": { "type": "integer", "minimum": 0, "default": 1 },
         "sleepAfter": { "type": "string" },
-        "autoscaling": { "type": "object" },
+        "autoscaling": { "$ref": "#/$defs/autoscaling" },
         "resources": { "$ref": "#/$defs/limits" },
-        "requests": { "$ref": "#/$defs/limits" },
-        "env": { "type": "object", "additionalProperties": { "type": "string" } },
-        "secrets": { "type": "object", "additionalProperties": { "type": "string" } },
-        "volumes": { "type": "object" },
-        "binds": { "type": "object" },
-        "networks": { "type": "object" },
-        "dependencies": { "type": "object" },
-        "bindings": { "type": "object", "additionalProperties": { "type": "string" } },
+        "requests": { "$ref": "#/$defs/limits", "description": "Container scheduling requests (requires both cpu and memory on requests and resources, with requests <= resources)." },
+        "env": { "$ref": "#/$defs/envMap" },
+        "secrets": { "$ref": "#/$defs/secretsMap" },
+        "volumes": {
+          "type": "object",
+          "maxProperties": 128,
+          "propertyNames": { "$ref": "#/$defs/identifier" },
+          "additionalProperties": { "$ref": "#/$defs/volume" }
+        },
+        "dependencies": {
+          "type": "object",
+          "maxProperties": 128,
+          "propertyNames": { "$ref": "#/$defs/identifier" },
+          "additionalProperties": { "$ref": "#/$defs/dependency" }
+        },
+        "bindings": { "$ref": "#/$defs/bindingsMap" },
         "access": { "$ref": "#/$defs/access" },
-        "workflow": { "type": "object" },
-        "fused": { "type": "object" },
-        "cron": { "type": "object", "additionalProperties": { "$ref": "#/$defs/serviceCronEntry" } }
+        "workflow": { "$ref": "#/$defs/deploymentWorkflow" },
+        "fused": { "$ref": "#/$defs/fusedConnection" },
+        "cron": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/strictIdentifier" },
+          "additionalProperties": { "$ref": "#/$defs/serviceCronEntry" }
+        }
       }
     }
   }

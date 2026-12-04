@@ -32,6 +32,7 @@ var rootCommands = []helpEntry{
 	{"tunnel", "Manage tunnels"},
 	{"package", "Install provider packages"},
 	{"sdk", "Install the package SDK"},
+	{"schema", "Print the .hostlier JSON Schema"},
 	{"skills", "Read or install offline guides"},
 }
 
@@ -50,6 +51,7 @@ var commandGroups = map[string][]helpEntry{
 		{"restart", "Restart an application"},
 		{"delete", "Remove an application"},
 		{"validate", "Validate a project file"},
+		{"schema", "Print the .hostlier JSON Schema"},
 		{"plan", "Preview deployment changes"},
 		{"scale", "Change application capacity"},
 		{"usage", "Show resource usage"},

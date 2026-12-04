@@ -93,6 +93,7 @@ The CLI and Cloud SDKs communicate with the controller over gRPC (`HTTP/2`). Whe
 ## Documentation
 
 **Getting started & apps**
+- [`.hostlier` schema reference](docs/guides/schema.md) ([JSON Schema](schema/hostlier.schema.json))
 - [Install and setup (Ubuntu, macOS control plane, fleets)](docs/guides/install.md)
 - [Initialize apps and convert Docker Compose](docs/guides/init.md)
 - [Deploy and update apps](docs/guides/deploy.md)
