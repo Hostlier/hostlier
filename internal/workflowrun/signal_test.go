@@ -16,11 +16,11 @@ import (
 
 // TestSleepUntilReleasesPodAndWakesAtTimestamp verifies wall-clock durable timers.
 func TestSleepUntilReleasesPodAndWakesAtTimestamp(t *testing.T) {
-	wakeTarget := time.Now().Add(150 * time.Millisecond)
+	var targetNs atomic.Int64
 	program, err := workflowkit.BuildWorkflow(workflowkit.Definition{
 		Name: "wall-timer", Version: "v1",
 		Run: func(ctx *workflowkit.Context, _ json.RawMessage) (any, error) {
-			if err := workflowkit.SleepUntil(ctx, "until", wakeTarget); err != nil {
+			if err := workflowkit.SleepUntil(ctx, "until", time.Unix(0, targetNs.Load())); err != nil {
 				return nil, err
 			}
 			return map[string]bool{"woke": true}, nil
@@ -41,6 +41,8 @@ func TestSleepUntilReleasesPodAndWakesAtTimestamp(t *testing.T) {
 	}
 	t.Cleanup(runner.Close)
 
+	// Compute wakeTarget after store.Open/New so SQLite setup under -race cannot consume the sleep window.
+	targetNs.Store(time.Now().Add(500 * time.Millisecond).UnixNano())
 	run, err := runner.Start(context.Background(), "owner", workflowrun.Start{
 		RequestID: "until-1", Package: "wall-timer", Digest: strings.Repeat("b", 64), Input: json.RawMessage(`{}`),
 	})
