@@ -45,7 +45,7 @@ func withInviteAccess(route map[string]any, spec model.Project, controller strin
 	if model.HasTrafficPolicy(spec.Endpoint) && policySubroute(route) != nil {
 		return guardPolicyRoute(route, check, pages), nil
 	}
-	guarded := append([]any{check}, route["handle"].([]any)...)
+	guarded := append([]any{check, stripAccessCredentials()}, route["handle"].([]any)...)
 	routes := []any{}
 	if pages != nil {
 		routes = append(routes, pages)
@@ -65,7 +65,7 @@ func guardPolicyRoute(route, check, pages map[string]any) map[string]any {
 	for i, raw := range rules {
 		rule := raw.(map[string]any)
 		if i < len(rules)-1 {
-			rule["handle"] = append([]any{check}, rule["handle"].([]any)...)
+			rule["handle"] = append([]any{check, stripAccessCredentials()}, rule["handle"].([]any)...)
 		}
 		out = append(out, rule)
 	}
@@ -107,4 +107,13 @@ func (r *Runtime) inviteAccessEdgeRoute(a appRecord) (map[string]any, error) {
 		return nil, err
 	}
 	return withInviteAccess(route, a.Spec, r.options.ControllerUpstream)
+}
+
+// stripAccessCredentials runs after the access check so Hostlier tokens never reach the app.
+// Other Authorization values pass through because functions and workflow APIs use their own bearer auth.
+func stripAccessCredentials() map[string]any {
+	return map[string]any{"handler": "subroute", "routes": []any{
+		map[string]any{"handle": []any{map[string]any{"handler": "headers", "request": map[string]any{"delete": []string{"Hostlier-Access-Token"}}}}},
+		map[string]any{"match": []any{map[string]any{"header_regexp": map[string]any{"Authorization": map[string]any{"pattern": `(?i)^\s*bearer\s+hla_`}}}}, "handle": []any{map[string]any{"handler": "headers", "request": map[string]any{"delete": []string{"Authorization"}}}}},
+	}}
 }

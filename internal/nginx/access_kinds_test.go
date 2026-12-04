@@ -31,7 +31,7 @@ func TestNginxGRPCEndpointAccessReturnsUnauthenticated(t *testing.T) {
 	text := renderAccess(t, model.Project{Name: "engine", Route: e.Route, Endpoint: &e, Access: inviteToken})
 	for _, want := range []string{
 		"location @hostlier_access_engine { " + grpcUnauthenticated + " }",
-		"location ^~ / { auth_request /.hostlier-access-check/engine; error_page 401 = @hostlier_access_engine; grpc_pass",
+		"location ^~ / { auth_request /.hostlier-access-check/engine; error_page 401 = @hostlier_access_engine; " + stripAccessCredentials(true) + " grpc_pass",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q in\n%s", want, text)
@@ -45,7 +45,7 @@ func TestNginxGRPCEndpointAccessReturnsUnauthenticated(t *testing.T) {
 func TestNginxGRPCPolicyGuardsOnlyAllowedMethods(t *testing.T) {
 	e := grpcPolicyEndpoint()
 	text := renderAccess(t, model.Project{Name: "engine", Route: e.Route, Endpoint: &e, Access: inviteToken})
-	if !strings.Contains(text, "location = /engine.v1.EngineService/Connect { auth_request /.hostlier-access-check/engine; error_page 401 = @hostlier_access_engine; if ($request_method != POST)") {
+	if !strings.Contains(text, "location = /engine.v1.EngineService/Connect { auth_request /.hostlier-access-check/engine; error_page 401 = @hostlier_access_engine; "+stripAccessCredentials(true)+" if ($request_method != POST)") {
 		t.Fatalf("allowed method not guarded:\n%s", text)
 	}
 	if !strings.Contains(text, "location ^~ / { default_type application/grpc; add_header grpc-status 7 always;") {

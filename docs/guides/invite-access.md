@@ -107,6 +107,10 @@ hostlier invites revoke-token web tok_0123456789abcdef
   header when `Authorization` already belongs to the app (for example a function
   with `auth.mode: bearer`). gRPC clients send `authorization` or
   `hostlier-access-token` metadata.
+- The edge removes Hostlier tokens after checking them, so your app never sees
+  them: `Hostlier-Access-Token` is always dropped, and `Authorization` is dropped
+  only when it carries an `hla_` token. Any other `Authorization` value (such as a
+  function's own bearer secret) is passed through unchanged.
 
 ### Letting invitees create their own tokens
 

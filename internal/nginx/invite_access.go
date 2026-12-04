@@ -38,7 +38,8 @@ func inviteAccessLocations(route Route, base, rendered string) (string, error) {
 
 // guardLocations prepends the access check to each location block in rendered.
 func guardLocations(rendered, guard string) string {
-	return locationOpen.ReplaceAllString(rendered, "$1 "+guard)
+	// Literal insert: guard contains nginx $variables that a regexp template would expand.
+	return locationOpen.ReplaceAllStringFunc(rendered, func(open string) string { return open + " " + guard })
 }
 
 // inviteAccessGuard renders the internal check, the unauthenticated response and, for HTTP routes,
@@ -75,5 +76,17 @@ func inviteAccessGuard(route Route, base string) (string, string, error) {
 	if !grpc {
 		head += fmt.Sprintf(" location ^~ %s { proxy_pass http://%s%s; proxy_http_version 1.1; %s proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; }\n", prefix, route.Controller, appaccess.PathPrefix, identity)
 	}
-	return head, "auth_request " + check + "; error_page 401 = " + named + ";", nil
+	return head, "auth_request " + check + "; error_page 401 = " + named + "; " + stripAccessCredentials(grpc), nil
+}
+
+// stripAccessCredentials keeps Hostlier tokens from reaching the app after auth_request has used them.
+// Other Authorization values pass through because functions and workflow APIs use their own bearer auth.
+// Every app location sets its own proxy headers, so adding these does not drop inherited ones.
+func stripAccessCredentials(grpc bool) string {
+	directive := "proxy_set_header"
+	if grpc {
+		directive = "grpc_set_header"
+	}
+	return `set $hostlier_authorization $http_authorization; if ($http_authorization ~* "^\s*bearer\s+hla_") { set $hostlier_authorization ""; } ` +
+		directive + ` Authorization $hostlier_authorization; ` + directive + ` Hostlier-Access-Token "";`
 }

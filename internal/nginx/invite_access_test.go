@@ -38,10 +38,27 @@ func TestInviteOnlyNginxRouteUsesAuthRequest(t *testing.T) {
 		"proxy_set_header X-Hostlier-App web; proxy_set_header X-Hostlier-Access-Base /app;",
 		"location @hostlier_access_web_f53b52ad { return 302 /app/.hostlier/access/?next=$request_uri; }",
 		"location ^~ /app/.hostlier/access/ { proxy_pass http://127.0.0.1:7463/.hostlier/access/;",
-		"location ^~ /app/ { auth_request /.hostlier-access-check/web_f53b52ad; error_page 401 = @hostlier_access_web_f53b52ad; proxy_pass http://hostlier_up_",
+		"location ^~ /app/ { auth_request /.hostlier-access-check/web_f53b52ad; error_page 401 = @hostlier_access_web_f53b52ad; " + stripAccessCredentials(false) + " proxy_pass http://hostlier_up_",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q in\n%s", want, text)
 		}
+	}
+}
+
+func TestInviteOnlyNginxStripsAccessTokensButKeepsOtherAuthorization(t *testing.T) {
+	text, err := inviteRender(t, &model.AccessPolicy{Mode: "invite"}, "web.example/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`if ($http_authorization ~* "^\s*bearer\s+hla_") { set $hostlier_authorization ""; }`, "proxy_set_header Authorization $hostlier_authorization;", `proxy_set_header Hostlier-Access-Token "";`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	check := text[strings.Index(text, "location = /.hostlier-access-check/"):]
+	check = check[:strings.Index(check, "}")]
+	if strings.Contains(check, "hostlier_authorization") {
+		t.Fatal("the access check itself must still receive the token")
 	}
 }
