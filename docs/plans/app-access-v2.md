@@ -1,6 +1,6 @@
 # App access v2: own email/auth config, and access in front of every workload kind
 
-Status: plan, not started. Builds on invite-only access (`docs/guides/invite-access.md`, branch `integrate/invite-on-trim`).
+Status: Part A done except A4 (Fused email app, outside this repo); Part B not started. Builds on invite-only access (`docs/guides/invite-access.md`, branch `integrate/invite-on-trim`).
 
 ## Goals
 
@@ -40,11 +40,11 @@ branding:
 - Per-app overrides stay in the app YAML (`access.sessionTTL`, later `access.from`).
 
 Tasks
-- [ ] A1 `internal/appaccess/config.go`: load and validate `app-access.yaml`; build a `emailauth.Sender` from it without the enrollment allowlist.
-- [ ] A2 Controller wiring: separate sender and rate-limit budgets for app access vs enrollment; fallback + warning.
-- [ ] A3 `hostlier-controller access-email check` (or `doctor` entry) that sends a test mail.
+- [x] A1 `internal/appaccess/config.go`: load and validate `app-access.yaml`; build a `emailauth.Sender` from it without the enrollment allowlist.
+- [x] A2 Controller wiring: separate sender and rate-limit budgets for app access vs enrollment; fallback + warning.
+- [x] A3 `hostlier-controller app-access test-email --to ADDRESS` sends a test mail.
 - [ ] A4 Fused email app: render `purpose: "app-access"` with sign-in wording and `branding.productName`.
-- [ ] A5 Docs + migration note.
+- [x] A5 Docs + migration note.
 
 ## Part B — access in front of non-browser workloads
 
@@ -97,7 +97,7 @@ Tasks
 
 ## Decisions needed
 
-- Fallback to the enrollment sender when `app-access.yaml` is missing (one release), or require it immediately?
+- Fallback to the enrollment sender when `app-access.yaml` is missing: implemented as a logged fallback; decide when to remove it.
 - Should invitees mint their own tokens from the sign-in page, or only operators via CLI?
 - Default token lifetime (proposal: 30 days, max 365) and whether non-expiring service tokens are allowed.
 - Behavior when access is removed from an app: keep invites (today) or wipe.

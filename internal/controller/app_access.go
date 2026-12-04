@@ -1,10 +1,12 @@
 package controller
 
 import (
+	"log"
 	"net/http"
 	"net/url"
 	"sort"
 	"strings"
+	"time"
 
 	"hostlier/internal/appaccess"
 	"hostlier/internal/config"
@@ -21,6 +23,14 @@ func (c *Controller) initializeAppAccess() {
 		sender = c.opts.EmailEnrollment.Sender
 	}
 	c.appAccess = appaccess.New(c.store, sender, c.store.DeriveKey("app-access-session-v1"))
+	if c.opts.AppAccess != nil {
+		c.appAccess.Configure(*c.opts.AppAccess)
+		return
+	}
+	// Transitional: existing installs sent app sign-in mail through the enrollment sender.
+	if sender != nil {
+		log.Printf("app access: %s not configured; using the email enrollment sender. This fallback will be removed; configure app access email separately.", appaccess.DefaultConfigPath)
+	}
 }
 
 // serveAppAccess answers edge checks and sign-in pages without the management lock,
@@ -43,8 +53,8 @@ func (c *Controller) checkAppAccessDelivery(spec model.Project) error {
 	if !model.InviteOnly(spec) {
 		return nil
 	}
-	if c.opts.EmailEnrollment == nil || c.opts.EmailEnrollment.Sender == nil {
-		return model.Err("ACCESS_EMAIL_UNAVAILABLE", "Invite-only access sends sign-in codes by email; configure controller email delivery (SMTP or Fused) before deploying "+spec.Name)
+	if c.appAccess == nil || c.appAccess.Sender == nil {
+		return model.Err("ACCESS_EMAIL_UNAVAILABLE", "Invite-only access sends sign-in codes by email; configure email in "+appaccess.DefaultConfigPath+" (SMTP or Fused) before deploying "+spec.Name)
 	}
 	return nil
 }
@@ -61,7 +71,7 @@ func (c *Controller) recordAppAccess(spec model.Project) error {
 	if err != nil {
 		return err
 	}
-	settings := store.AppAccessSettings{SessionTTL: config.AccessSessionTTL(spec.Access), Routes: routes}
+	settings := store.AppAccessSettings{SessionTTL: c.appSessionTTL(spec.Access), Routes: routes}
 	return c.store.SetAppAccess(spec.Name, settings, spec.Access.Invites, c.opts.Now())
 }
 
@@ -150,4 +160,15 @@ func (c *Controller) apiAppAccess(r *http.Request, p []string, actor string) (an
 		return map[string]any{"app": app, "email": email, "revoked": removed}, nil
 	}
 	return endpointNotFound()
+}
+
+// appSessionTTL prefers the app's own sessionTTL, then the controller default from app-access.yaml.
+func (c *Controller) appSessionTTL(a *model.AccessPolicy) time.Duration {
+	if a != nil && a.SessionTTL != "" {
+		return config.AccessSessionTTL(a)
+	}
+	if c.appAccess != nil && c.appAccess.Settings.SessionTTL > 0 {
+		return c.appAccess.Settings.SessionTTL
+	}
+	return config.AccessSessionTTL(a)
 }

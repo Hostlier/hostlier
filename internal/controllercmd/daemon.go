@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hostlier/internal/appaccess"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -65,11 +66,15 @@ func (s *session) runController() error {
 	if e != nil {
 		return e
 	}
+	appAccess, e := s.appAccessSettings(stateDir)
+	if e != nil {
+		return e
+	}
 	destinations, e := s.loadRecoveryDestinations()
 	if e != nil {
 		return e
 	}
-	server, e := controller.New(controller.Options{SSHAccess: &sshaccess.Provider{StateDir: stateDir}, Maintenance: newServerMaintenance(stateDir, configPath), TunnelDomain: s.flags["tunnel-domain"], TunnelURL: s.flags["tunnel-url"], ManagedCollector: true, CollectorEndpoint: os.Getenv("HOSTLIER_COLLECTOR_URL"), CollectorCAFile: os.Getenv("HOSTLIER_CA_FILE"), RecoveryDestinations: destinations, EmailEnrollment: emailEnrollment, StateDir: stateDir, Config: cfg, ConfigPath: configPath, Runtime: adapter, Hostname: hostname, LogPath: logPath, ResourceManager: manager})
+	server, e := controller.New(controller.Options{SSHAccess: &sshaccess.Provider{StateDir: stateDir}, Maintenance: newServerMaintenance(stateDir, configPath), TunnelDomain: s.flags["tunnel-domain"], TunnelURL: s.flags["tunnel-url"], ManagedCollector: true, CollectorEndpoint: os.Getenv("HOSTLIER_COLLECTOR_URL"), CollectorCAFile: os.Getenv("HOSTLIER_CA_FILE"), RecoveryDestinations: destinations, EmailEnrollment: emailEnrollment, AppAccess: appAccess, StateDir: stateDir, Config: cfg, ConfigPath: configPath, Runtime: adapter, Hostname: hostname, LogPath: logPath, ResourceManager: manager})
 	// Stop startup when the selected runtime or controller cannot be constructed.
 	if e != nil {
 		return e
@@ -219,6 +224,19 @@ func (s *session) controllerEmail(hostname string) (*emailauth.Service, error) {
 		return nil, nil
 	}
 	return emailauth.Load(path, hostname)
+}
+
+// appAccessSettings loads app-access.yaml from an explicit path, or from the installed default
+// only on installed controllers so a developer machine never picks up /etc by accident.
+func (s *session) appAccessSettings(stateDir string) (*appaccess.Settings, error) {
+	path := defaultValue(s.flags["app-access-config"], os.Getenv("HOSTLIER_APP_ACCESS_CONFIG"))
+	if path == "" && stateDir == "/var/lib/hostlier" {
+		path = appaccess.DefaultConfigPath
+	}
+	if path == "" {
+		return nil, nil
+	}
+	return appaccess.LoadSettings(path)
 }
 
 // allowedControllerBind permits remote binding only when the listener will enforce a fleet peer pin.

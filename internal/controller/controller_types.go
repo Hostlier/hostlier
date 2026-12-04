@@ -34,6 +34,8 @@ type Options struct {
 	CollectorInterval                  time.Duration
 	RecoveryDestinations               map[string]*recovery.Destination
 	EmailEnrollment                    *emailauth.Service
+	// AppAccess carries app-access.yaml; nil falls back to the enrollment sender with a warning.
+	AppAccess                          *appaccess.Settings
 	StatusInterval, StatusTimeout      time.Duration
 	PlanningTimeout                    time.Duration
 	Packages                           workflow.Runner

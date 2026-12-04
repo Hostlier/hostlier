@@ -97,6 +97,8 @@ func runLocalSetup(ctx context.Context, args []string, in io.Reader, out, errOut
 	// Only the root-owned detached unit invokes this fixed-purpose execution entry point.
 	case "maintenance-run":
 		return true, runControllerUpdate(ctx, args[1:], errOut)
+	case "app-access":
+		return true, runAppAccess(ctx, args[1:], out, errOut)
 	default:
 		return false, nil
 	}

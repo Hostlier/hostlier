@@ -84,3 +84,30 @@ func TestAppAccessCheckFailsClosedAndRevokesInstantly(t *testing.T) {
 		t.Fatal("listed invites for an app that is not invite-only")
 	}
 }
+
+func TestAppAccessUsesOwnSettingsBeforeEnrollmentFallback(t *testing.T) {
+	c := newTestController(t, t.TempDir(), &recordingRuntime{}, time.Now)
+	enrollment, own := &accessMail{}, &accessMail{}
+	c.opts.EmailEnrollment = &emailauth.Service{Sender: enrollment}
+	c.initializeAppAccess()
+	if c.appAccess.Sender != enrollment {
+		t.Fatal("missing app-access.yaml did not fall back to the enrollment sender")
+	}
+	settings := appaccess.DefaultSettings()
+	settings.Sender, settings.SessionTTL = own, 2*time.Hour
+	c.opts.AppAccess = &settings
+	c.initializeAppAccess()
+	if c.appAccess.Sender != own {
+		t.Fatal("app-access.yaml sender not preferred over enrollment")
+	}
+	if ttl := c.appSessionTTL(&model.AccessPolicy{Mode: model.AccessInvite}); ttl != 2*time.Hour {
+		t.Fatalf("controller default session TTL ignored: %s", ttl)
+	}
+	if ttl := c.appSessionTTL(&model.AccessPolicy{Mode: model.AccessInvite, SessionTTL: "30m"}); ttl != 30*time.Minute {
+		t.Fatalf("app sessionTTL should win: %s", ttl)
+	}
+	c.opts.EmailEnrollment = nil
+	if err := c.checkAppAccessDelivery(inviteProject()); err != nil {
+		t.Fatalf("own sender alone should allow invite-only deploys: %v", err)
+	}
+}

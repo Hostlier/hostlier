@@ -14,9 +14,14 @@ import (
 // Config keeps credentials out of YAML by referencing process environment or owner-only files.
 type Config struct {
 	AllowedEmails []string `yaml:"allowedEmails"`
-	Provider      string   `yaml:"provider"`
-	From          string   `yaml:"from"`
-	Fused         struct {
+	Delivery      `yaml:",inline"`
+}
+
+// Delivery selects and configures one outbound mail provider; shared by enrollment and app access.
+type Delivery struct {
+	Provider string `yaml:"provider"`
+	From     string `yaml:"from"`
+	Fused    struct {
 		EngineURL   string `yaml:"engineURL,omitempty"`
 		AppFamilyID string `yaml:"appFamilyID,omitempty"`
 		TokenEnv    string `yaml:"tokenEnv,omitempty"`
@@ -44,15 +49,16 @@ func Load(path, controller string) (*Service, error) {
 	if decoder.Decode(&config) != nil || decoder.Decode(new(any)) != io.EOF {
 		return nil, errors.New("invalid email enrollment configuration")
 	}
-	sender, err := config.sender(filepath.Dir(path))
+	sender, err := config.Sender(filepath.Dir(path))
 	if err != nil {
 		return nil, err
 	}
 	return New(config.AllowedEmails, sender, controller)
 }
 
-// sender never changes provider or falls back after invalid configuration.
-func (c Config) sender(directory string) (Sender, error) {
+// Sender builds the configured provider; it never changes provider or falls back after invalid configuration.
+// Relative credential files resolve against directory.
+func (c Delivery) Sender(directory string) (Sender, error) {
 	if c.Provider == "smtp" {
 		password, err := readCredential(directory, c.SMTP.PasswordEnv, c.SMTP.PasswordFile)
 		if err != nil {
@@ -92,6 +98,9 @@ func readCredential(directory, environment, file string) (string, error) {
 	}
 	return strings.TrimSpace(string(value)), nil
 }
+
+// PrivateFile reads security configuration with the same owner-only and size checks as enrollment.
+func PrivateFile(path string, limit int64) ([]byte, error) { return privateFile(path, limit) }
 
 // privateFile rejects symlinks, shared permissions and oversized security configuration before reading it.
 func privateFile(path string, limit int64) ([]byte, error) {

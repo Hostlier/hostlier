@@ -5,7 +5,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // ServeHTTP answers the edge check and the sign-in pages under PathPrefix.
@@ -33,7 +35,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Cross-site request refused", http.StatusForbidden)
 		return
 	}
-	page := pageData{App: app, Action: actionPrefix(base), Next: safeNext(base, rawNext(r))}
+	page := pageData{App: app, Display: s.displayName(app), Action: actionPrefix(base), Next: safeNext(base, rawNext(r)), Expires: friendlyDuration(s.Settings.CodeTTL)}
 	if r.Method == http.MethodPost {
 		page.Next = safeNext(base, r.PostFormValue("next"))
 	}
@@ -162,6 +164,7 @@ func maskEmail(email string) string {
 
 type pageData struct {
 	App, Action, Next, Token, ID, Email, Error string
+	Display, Expires                           string
 }
 
 func (s *Service) render(w http.ResponseWriter, status int, name string, data pageData) {
@@ -174,10 +177,22 @@ func (s *Service) render(w http.ResponseWriter, status int, name string, data pa
 }
 
 var pages = template.Must(template.New("").Parse(`
-{{define "head"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Sign in to {{.App}}</title>
-<style>body{font:16px/1.5 system-ui,sans-serif;background:#f6f6f4;color:#1d1d1b;display:grid;place-items:center;min-height:100vh;margin:0}main{background:#fff;border:1px solid #e2e2dd;border-radius:10px;padding:2rem;width:min(22rem,90vw)}h1{font-size:1.2rem;margin:0 0 1rem}label{display:block;font-size:.9rem;margin-bottom:.3rem}input{box-sizing:border-box;width:100%;padding:.55rem;border:1px solid #c8c8c2;border-radius:6px;font:inherit}button{margin-top:1rem;width:100%;padding:.6rem;border:0;border-radius:6px;background:#1d1d1b;color:#fff;font:inherit;cursor:pointer}p.note{color:#5a5a55;font-size:.9rem}p.error{color:#a3261b;font-size:.9rem}</style></head><body><main><h1>Sign in to {{.App}}</h1>{{if .Error}}<p class="error">{{.Error}}</p>{{end}}{{end}}
+{{define "head"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Sign in to {{.Display}}</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;background:#f6f6f4;color:#1d1d1b;display:grid;place-items:center;min-height:100vh;margin:0}main{background:#fff;border:1px solid #e2e2dd;border-radius:10px;padding:2rem;width:min(22rem,90vw)}h1{font-size:1.2rem;margin:0 0 1rem}label{display:block;font-size:.9rem;margin-bottom:.3rem}input{box-sizing:border-box;width:100%;padding:.55rem;border:1px solid #c8c8c2;border-radius:6px;font:inherit}button{margin-top:1rem;width:100%;padding:.6rem;border:0;border-radius:6px;background:#1d1d1b;color:#fff;font:inherit;cursor:pointer}p.note{color:#5a5a55;font-size:.9rem}p.error{color:#a3261b;font-size:.9rem}</style></head><body><main><h1>Sign in to {{.Display}}</h1>{{if .Error}}<p class="error">{{.Error}}</p>{{end}}{{end}}
 {{define "foot"}}</main></body></html>{{end}}
 {{define "email"}}{{template "head" .}}<p class="note">This site is invite-only. Enter the email address you were invited with and we will send you a code.</p><form method="post" action="{{.Action}}code"><input type="hidden" name="next" value="{{.Next}}"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" required autofocus><button type="submit">Send code</button></form>{{template "foot" .}}{{end}}
 {{define "link"}}{{template "head" .}}<p class="note">You were invited as <strong>{{.Email}}</strong>. We will email a code to that address to confirm it is you.</p><form method="post" action="{{.Action}}link"><input type="hidden" name="t" value="{{.Token}}"><input type="hidden" name="next" value="{{.Next}}"><button type="submit">Email me a code</button></form>{{template "foot" .}}{{end}}
-{{define "code"}}{{template "head" .}}<p class="note">If {{.Email}} is invited, a code is on its way. It expires in 10 minutes.</p><form method="post" action="{{.Action}}verify"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="next" value="{{.Next}}"><label for="code">Code</label><input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required autofocus><button type="submit">Sign in</button></form>{{template "foot" .}}{{end}}
+{{define "code"}}{{template "head" .}}<p class="note">If {{.Email}} is invited, a code is on its way. It expires in {{.Expires}}.</p><form method="post" action="{{.Action}}verify"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="next" value="{{.Next}}"><label for="code">Code</label><input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required autofocus><button type="submit">Sign in</button></form>{{template "foot" .}}{{end}}
 `))
+
+// friendlyDuration renders whole minutes or hours for the sign-in page ("10 minutes", "1 hour").
+func friendlyDuration(d time.Duration) string {
+	unit, n := "minute", int(d/time.Minute)
+	if d >= time.Hour && d%time.Hour == 0 {
+		unit, n = "hour", int(d/time.Hour)
+	}
+	if n == 1 {
+		return "1 " + unit
+	}
+	return strconv.Itoa(n) + " " + unit + "s"
+}
