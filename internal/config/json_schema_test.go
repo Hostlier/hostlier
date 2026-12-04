@@ -23,6 +23,7 @@ func TestHostlierJSONSchemaAndJSONManifestDecoding(t *testing.T) {
 			"$schema": "https://raw.githubusercontent.com/Hostlier/hostlier/main/schema/hostlier.schema.json",
 			"version": 2,
 			"name": "analytics",
+			"on": "mini-pc",
 			"swarm": "core",
 			"source": {"image": "ghcr.io/acme/analytics:1.0"},
 			"endpoint": {"exposure": "public", "port": 3000, "route": "https://analytics.apps.example.com", "protocol": "http", "websocket": true, "streaming": true},
@@ -280,6 +281,9 @@ func TestHostlierJSONSchemaAndJSONManifestDecoding(t *testing.T) {
 		`{"version":1,"name":"bad","image":"nginx:1","port":80,"binds":{"a":{"source":"/srv/a","mount":"/a"}}}`,
 		`{"version":2,"kind":"function","name":"bad","source":{"function":{"runtime":"python","entry":"app.py"}}}`,
 		`{"version":2,"kind":"workflow","name":"bad","source":{"image":"nginx:1"}}`,
+		`{"version":2,"name":"bad","on":"BAD_HOST","source":{"image":"nginx:1"}}`,
+		`{"version":2,"name":"bad","on":"identity","source":{"image":"nginx:1"}}`,
+		`{"version":3,"kind":"memory","name":"bad","on":"mini-pc","exports":{"shared":{"path":"/srv/a","protocols":["webdav"]}}}`,
 	} {
 		var raw any
 		_ = json.Unmarshal([]byte(invalidDoc), &raw)

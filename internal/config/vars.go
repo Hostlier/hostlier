@@ -227,6 +227,36 @@ func HasProjectPackages(path string) (bool, error) {
 	return false, nil
 }
 
+// ReadProjectTarget reads top-level literal name and on fields from a project manifest without expanding variables.
+func ReadProjectTarget(path string) (name, on string, err error) {
+	var tree yaml.Node
+	if err := readYAML(path, &tree); err != nil {
+		return "", "", err
+	}
+	if len(tree.Content) != 1 || tree.Content[0].Kind != yaml.MappingNode {
+		return "", "", nil
+	}
+	root := tree.Content[0]
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		key := root.Content[i].Value
+		val := root.Content[i+1]
+		if val.Kind != yaml.ScalarNode || val.Tag != "!!str" {
+			continue
+		}
+		// Skip template expressions here so normal variable expansion resolves them later.
+		if strings.Contains(val.Value, "${{") {
+			continue
+		}
+		switch key {
+		case "name":
+			name = strings.TrimSpace(val.Value)
+		case "on":
+			on = strings.TrimSpace(val.Value)
+		}
+	}
+	return name, on, nil
+}
+
 // templateSegment is either literal text or one parsed ${{ namespace.key }} expression.
 type templateSegment struct {
 	literal   string
@@ -319,13 +349,13 @@ func parseTemplateExpr(body string) (string, string, error) {
 
 // varExpander resolves optional vars declarations and expands ${{ ... }} templates across a project YAML tree.
 type varExpander struct {
-	specs           map[string]VarSpec
-	opts            VariableOptions
-	cache           map[string]VarValue
-	resolving       map[string]bool
-	usedOutsideSec  map[string]bool
-	usedInSec       map[string]bool
-	defaultDepth    int
+	specs          map[string]VarSpec
+	opts           VariableOptions
+	cache          map[string]VarValue
+	resolving      map[string]bool
+	usedOutsideSec map[string]bool
+	usedInSec      map[string]bool
+	defaultDepth   int
 }
 
 // expandProjectTemplate strips top-level vars declarations and expands all template expressions in place.

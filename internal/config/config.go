@@ -152,6 +152,10 @@ func ValidateProject(p model.Project) (model.Project, error) {
 		return p, invalid("access is not supported on kind: " + p.Kind)
 	}
 	var err error
+	p, err = validateProjectOn(p)
+	if err != nil {
+		return p, err
+	}
 	p, err = validateProjectIngress(p)
 	if err != nil {
 		return p, err

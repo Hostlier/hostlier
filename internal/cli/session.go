@@ -61,6 +61,7 @@ type session struct {
 	reader                           *bufio.Reader
 	store                            client.Store
 	cwd, serverTarget, masterProfile string
+	explicitOn                       bool
 	remote                           Requester
 	projectSecrets                   []projectSecret
 	vars                             *projectVarState
@@ -71,7 +72,7 @@ type session struct {
 
 // newSession binds parsing, streams and dependencies without network or server mutations.
 func newSession(ctx context.Context, parsed arguments, in io.Reader, out, errOut io.Writer, options Options) *session {
-	s := &session{ctx: ctx, parsed: parsed, flags: parsed.flags, in: in, out: out, errOut: errOut, options: options, interactive: options.Prompt != nil || terminal(in, errOut), reader: bufio.NewReader(in), store: client.NewStore(options.Home), cwd: options.CWD}
+	s := &session{ctx: ctx, parsed: parsed, flags: parsed.flags, explicitOn: parsed.flags["on"] != "", in: in, out: out, errOut: errOut, options: options, interactive: options.Prompt != nil || terminal(in, errOut), reader: bufio.NewReader(in), store: client.NewStore(options.Home), cwd: options.CWD}
 	s.command, s.sub, s.target = s.position(0), s.position(1), s.position(2)
 	s.format = outputFormat(parsed.flags, out)
 	aliases := map[string]string{"domain": "domains", "client": "clients"}

@@ -47,6 +47,7 @@ func RunWithOptions(ctx context.Context, args []string, in io.Reader, out, errOu
 
 // projectOrRemoteCommand lets selected package plans run before controller discovery.
 func (s *session) projectOrRemoteCommand() error {
+	s.applyProjectTargetHost()
 	// Source project commands can select an installed package without a controller profile.
 	if projectHookCommand(s.command) {
 		handled, err := s.runSelectedPackage()

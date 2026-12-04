@@ -24,6 +24,12 @@
       "pattern": "^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$",
       "description": "Lowercase identifier starting with a letter and ending with a letter or digit (1-63 chars)."
     },
+    "targetHost": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]{1,63}$",
+      "not": { "const": "identity" },
+      "description": "Default target fleet host name (or 'local' for the master controller) when CLI --on is not explicitly supplied."
+    },
     "envName": {
       "type": "string",
       "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
@@ -734,6 +740,7 @@
         "version": { "const": 2 },
         "kind": { "const": "function" },
         "name": { "$ref": "#/$defs/identifier" },
+        "on": { "$ref": "#/$defs/targetHost" },
         "swarm": { "$ref": "#/$defs/identifier", "description": "Optional K3s logical swarm grouping." },
         "workload": { "const": "service" },
         "source": { "$ref": "#/$defs/functionSource" },
@@ -790,6 +797,7 @@
         "version": { "const": 2 },
         "kind": { "const": "workflow" },
         "name": { "$ref": "#/$defs/identifier" },
+        "on": { "$ref": "#/$defs/targetHost" },
         "swarm": { "$ref": "#/$defs/identifier" },
         "source": {
           "type": "object",
@@ -819,6 +827,7 @@
         "version": { "const": 2 },
         "kind": { "const": "cron" },
         "name": { "$ref": "#/$defs/identifier" },
+        "on": { "$ref": "#/$defs/targetHost" },
         "swarm": { "$ref": "#/$defs/identifier" },
         "schedule": { "type": "string", "minLength": 1, "maxLength": 128 },
         "timeZone": { "type": "string", "maxLength": 128, "default": "Etc/UTC" },
@@ -852,6 +861,7 @@
         "version": { "const": 2 },
         "kind": { "const": "cron" },
         "name": { "$ref": "#/$defs/identifier" },
+        "on": { "$ref": "#/$defs/targetHost" },
         "swarm": { "$ref": "#/$defs/identifier" },
         "schedule": { "type": "string", "minLength": 1, "maxLength": 128 },
         "timeZone": { "type": "string", "maxLength": 128, "default": "Etc/UTC" },
@@ -871,6 +881,7 @@
         "version": { "const": 2 },
         "kind": { "const": "cron" },
         "name": { "$ref": "#/$defs/identifier" },
+        "on": { "$ref": "#/$defs/targetHost" },
         "swarm": { "$ref": "#/$defs/identifier" },
         "schedule": { "type": "string", "minLength": 1, "maxLength": 128 },
         "timeZone": { "type": "string", "maxLength": 128, "default": "Etc/UTC" },
@@ -926,6 +937,7 @@
         "vars": { "$ref": "#/$defs/vars" },
         "version": { "const": 2 },
         "name": { "$ref": "#/$defs/identifier" },
+        "on": { "$ref": "#/$defs/targetHost" },
         "swarm": { "$ref": "#/$defs/identifier", "description": "Optional K3s logical swarm grouping." },
         "workload": { "type": "string", "enum": ["service", "worker"], "default": "service", "description": "'service' (has inbound port) or 'worker' (no inbound listener, exposure none, requires health.exec)." },
         "source": { "$ref": "#/$defs/containerSource" },
@@ -1021,6 +1033,7 @@
         "vars": { "$ref": "#/$defs/vars" },
         "version": { "const": 1 },
         "name": { "$ref": "#/$defs/identifier" },
+        "on": { "$ref": "#/$defs/targetHost" },
         "swarm": { "$ref": "#/$defs/identifier" },
         "image": { "type": "string", "minLength": 1, "maxLength": 512 },
         "port": { "type": "integer", "minimum": 1, "maximum": 65535 },

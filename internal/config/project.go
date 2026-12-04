@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"hostlier/internal/fleet"
 	"hostlier/internal/model"
 )
 
@@ -91,6 +92,25 @@ func normalizeProjectRoute(p model.Project) (model.Project, error) {
 		// A root route has no nonempty prefix to strip.
 		if p.Proxy != nil && p.Proxy.StripPrefix && r.Path == "/" {
 			return p, invalid("Prefix stripping requires a non-root route path")
+		}
+	}
+	return p, nil
+}
+
+// validateProjectOn normalizes the optional default target host and rejects unsupported kinds or sidecar overrides.
+func validateProjectOn(p model.Project) (model.Project, error) {
+	p.On = strings.TrimSpace(p.On)
+	if p.On != "" {
+		if p.Kind == "memory" {
+			return p, invalid("on is not supported on kind: memory")
+		}
+		if !fleet.ValidHostName(p.On) {
+			return p, invalid("on must be 'local' or a lowercase host name with letters, digits and hyphens")
+		}
+	}
+	for _, sidecar := range p.Sidecars {
+		if strings.TrimSpace(sidecar.On) != "" {
+			return p, invalid("Sidecars inherit the application's target host")
 		}
 	}
 	return p, nil

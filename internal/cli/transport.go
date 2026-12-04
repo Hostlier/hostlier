@@ -3,14 +3,18 @@ package cli
 import (
 	"errors"
 	"net/url"
+	"path/filepath"
 	"strings"
 
 	"hostlier/internal/client"
+	"hostlier/internal/config"
+	"hostlier/internal/fleet"
 	"hostlier/internal/model"
 )
 
 // connectRemote selects an explicit socket or saved remote profile before authenticated commands.
 func (s *session) connectRemote() error {
+	s.applyProjectTargetHost()
 	s.remote = s.options.Client
 	s.serverTarget = s.flags["server"]
 	var settings client.Options
@@ -45,6 +49,77 @@ func (s *session) connectRemote() error {
 		s.serverTarget = c.Target
 	}
 	return nil
+}
+
+// applyProjectTargetHost applies an authored project's top-level `on` host when CLI --on was omitted.
+func (s *session) applyProjectTargetHost() {
+	if s.explicitOn || strings.HasPrefix(s.parsed.commandPath, "memory ") {
+		return
+	}
+	path, requiredApp := s.projectTargetSource()
+	if path == "" {
+		return
+	}
+	name, on, err := config.ReadProjectTarget(path)
+	if err != nil || on == "" || !fleet.ValidHostName(on) {
+		return
+	}
+	if requiredApp != "" && name != requiredApp {
+		return
+	}
+	if s.flags == nil {
+		s.flags = map[string]string{}
+	}
+	s.flags["on"] = on
+}
+
+// applyLoadedProjectTargetHost applies an expanded manifest's `on` field (e.g. from ${{ var.* }}) when CLI --on was omitted.
+func (s *session) applyLoadedProjectTargetHost(on string) {
+	if s.explicitOn || strings.HasPrefix(s.parsed.commandPath, "memory ") {
+		return
+	}
+	on = strings.TrimSpace(on)
+	if on == "" || !fleet.ValidHostName(on) {
+		return
+	}
+	if s.flags == nil {
+		s.flags = map[string]string{}
+	}
+	s.flags["on"] = on
+}
+
+// projectTargetSource identifies the manifest path (and optional required app name match) eligible to default --on.
+func (s *session) projectTargetSource() (string, string) {
+	switch s.command {
+	case "plan", "deploy", "update", "validate":
+		return s.projectPath(), ""
+	case "status", "logs", "start", "stop", "restart", "delete", "rollback", "scale", "usage":
+		if s.sub == "" {
+			return "", ""
+		}
+		return filepath.Join(s.cwd, defaultProjectFile(s.cwd)), s.sub
+	case "function":
+		switch s.sub {
+		case "status", "invoke", "logs", "delete":
+			if s.target == "" {
+				return "", ""
+			}
+			return filepath.Join(s.cwd, defaultProjectFile(s.cwd)), s.target
+		default:
+			return "", ""
+		}
+	case "cron":
+		if s.target == "" {
+			return "", ""
+		}
+		app, _, _ := strings.Cut(s.target, "/")
+		if app == "" {
+			return "", ""
+		}
+		return filepath.Join(s.cwd, defaultProjectFile(s.cwd)), app
+	default:
+		return "", ""
+	}
 }
 
 // request retries safe reads and writes carrying durable request identities after connection failure.

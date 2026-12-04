@@ -40,6 +40,8 @@ func (s *session) reviewDeployment(spec model.Project, revision string) error {
 	if err = s.uploadProjectSecrets(); err != nil {
 		return err
 	}
+	// Target host selection is handled by CLI fleet routing, not persisted in controller specs.
+	spec.On = ""
 	body := map[string]any{"spec": spec}
 	// Include the retained revision identity in rollback planning.
 	if s.command == "rollback" {
@@ -58,6 +60,7 @@ func (s *session) deploymentSpecFor(minion *minionDeployment) (model.Project, st
 		if err != nil {
 			return p, "", err
 		}
+		s.applyLoadedProjectTargetHost(p.On)
 		p, err = s.prepareDeploymentProject(p)
 		return p, "", err
 	}

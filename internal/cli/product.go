@@ -59,6 +59,7 @@ func (s *session) product() error {
 	if err != nil {
 		return err
 	}
+	s.applyLoadedProjectTargetHost(spec.On)
 	spec, err = s.prepareDeploymentProject(spec)
 	// Product applications use the same registry preparation and local fallback as ordinary deployments.
 	if err != nil {
@@ -69,5 +70,6 @@ func (s *session) product() error {
 	if err != nil {
 		return err
 	}
+	spec.On = ""
 	return s.reviewPlan(planFlow{path: "/v1/plans", body: map[string]any{"spec": spec}, routeSource: source, readOnly: s.sub == "plan", prompt: "Approve this exact product deployment plan? [y/N] ", staleMessage: "Server state changed. Review and approve the updated product plan."})
 }

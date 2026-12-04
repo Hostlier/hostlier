@@ -114,6 +114,8 @@ type Dependency struct {
 
 // Project is the shared .hostlier deployment contract used by CLI, controller and runtimes.
 type Project struct {
+	// On pins the default enrolled fleet host (or "local" for the master) when CLI --on is omitted.
+	On       string                  `json:"on,omitempty" yaml:"on,omitempty"`
 	Swarm    string                  `json:"swarm,omitempty" yaml:"swarm,omitempty"`
 	Kind     string                  `json:"kind,omitempty" yaml:"kind,omitempty"`
 	Schedule string                  `json:"schedule,omitempty" yaml:"schedule,omitempty"`

@@ -9,6 +9,7 @@ import (
 
 // validate checks a project file before contacting a controller.
 func (s *session) validate() error {
+	s.applyProjectTargetHost()
 	var e error
 
 	spec, e := s.readProjectInput("")

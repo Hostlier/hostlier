@@ -33,6 +33,7 @@ func (s *session) sidecar() error {
 	if err = s.uploadProjectSecrets(); err != nil {
 		return err
 	}
+	p.On = ""
 	return s.reviewPlan(planFlow{path: "/v1/plans", body: map[string]any{"spec": p}, routeSource: "existing application", prompt: "Approve this exact group deployment plan? [y/N] ", staleMessage: "Server state changed. Review and approve the updated group plan."})
 }
 
