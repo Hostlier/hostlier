@@ -19,11 +19,11 @@ func trafficPolicyLocations(route Route, scope string) (string, error) {
 	if p.Proxy != nil && p.Proxy.StripPrefix {
 		return "", fmt.Errorf("traffic policies cannot strip path prefixes")
 	}
+	var err error
 	locations, allowed := grpcPolicyLocations(p, route.Upstreams[0], route.Unavailable)
 	denial := "default_type application/grpc; add_header grpc-status 7 always; add_header grpc-message 'Blocked by Hostlier gRPC policy' always; return 200;"
 	// Ordinary HTTP permissions use HTTP 403 while native gRPC returns a trailers-only status.
 	if p.Endpoint.HTTP != nil {
-		var err error
 		locations, allowed, err = httpPolicyLocations(p, route.Upstreams[0], route.Unavailable)
 		// A failed per-route render cannot silently omit an explicitly permitted resource.
 		if err != nil {
@@ -31,11 +31,21 @@ func trafficPolicyLocations(route Route, scope string) (string, error) {
 		}
 		denial = "return 403;"
 	}
+	// Only allowed locations are guarded; denials answer the same way whether or not the caller signed in.
+	head := ""
+	if model.InviteOnly(p) {
+		var guard string
+		head, guard, err = inviteAccessGuard(route, scope)
+		if err != nil {
+			return "", err
+		}
+		locations = guardLocations(locations, guard)
+	}
 	// Exact approved resources must not collide with an exact denial at the enclosing path.
 	if scope != "/" && !slices.Contains(allowed, scope) {
 		locations += fmt.Sprintf(" location = %s { %s }\n", scope, denial)
 	}
-	return locations + fmt.Sprintf(" location ^~ %s { %s }\n", descendantPath(scope), denial), nil
+	return head + locations + fmt.Sprintf(" location ^~ %s { %s }\n", descendantPath(scope), denial), nil
 }
 
 // grpcPolicyLocations preserves protobuf paths, trailers and per-method timeout inheritance.

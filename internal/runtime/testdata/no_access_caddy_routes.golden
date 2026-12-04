@@ -1,0 +1,325 @@
+[
+ {
+  "@id": "hostlier-app-web",
+  "handle": [
+   {
+    "handler": "subroute",
+    "routes": [
+     {
+      "handle": [
+       {
+        "handler": "reverse_proxy",
+        "upstreams": [
+         {
+          "dial": "127.0.0.1:9000"
+         }
+        ]
+       }
+      ],
+      "match": [
+       {
+        "host": [
+         "web.example.test"
+        ]
+       }
+      ],
+      "terminal": true
+     }
+    ]
+   }
+  ],
+  "match": [
+   {
+    "host": [
+     "web.example.test"
+    ]
+   }
+  ],
+  "terminal": true
+ },
+ {
+  "@id": "hostlier-app-web",
+  "handle": [
+   {
+    "handler": "subroute",
+    "routes": [
+     {
+      "handle": [
+       {
+        "handler": "static_response",
+        "headers": {
+         "Location": [
+          "/app/"
+         ]
+        },
+        "status_code": 308
+       }
+      ],
+      "match": [
+       {
+        "host": [
+         "web.example.test"
+        ],
+        "path": [
+         "/app"
+        ]
+       }
+      ],
+      "terminal": true
+     },
+     {
+      "handle": [
+       {
+        "handler": "reverse_proxy",
+        "upstreams": [
+         {
+          "dial": "127.0.0.1:9000"
+         }
+        ]
+       }
+      ],
+      "match": [
+       {
+        "host": [
+         "web.example.test"
+        ],
+        "path": [
+         "/app/*"
+        ]
+       }
+      ],
+      "terminal": true
+     }
+    ]
+   }
+  ],
+  "match": [
+   {
+    "host": [
+     "web.example.test"
+    ],
+    "path": [
+     "/app",
+     "/app/*"
+    ]
+   }
+  ],
+  "terminal": true
+ },
+ {
+  "@id": "hostlier-app-fn",
+  "handle": [
+   {
+    "handler": "subroute",
+    "routes": [
+     {
+      "handle": [
+       {
+        "handler": "reverse_proxy",
+        "upstreams": [
+         {
+          "dial": "127.0.0.1:9000"
+         }
+        ]
+       }
+      ],
+      "match": [
+       {
+        "host": [
+         "fn.example.com"
+        ]
+       }
+      ],
+      "terminal": true
+     }
+    ]
+   }
+  ],
+  "match": [
+   {
+    "host": [
+     "fn.example.com"
+    ]
+   }
+  ],
+  "terminal": true
+ },
+ {
+  "@id": "hostlier-app-engine",
+  "handle": [
+   {
+    "handler": "subroute",
+    "routes": [
+     {
+      "handle": [
+       {
+        "handler": "reverse_proxy",
+        "transport": {
+         "protocol": "http",
+         "versions": [
+          "h2c"
+         ]
+        },
+        "upstreams": [
+         {
+          "dial": "127.0.0.1:9000"
+         }
+        ]
+       }
+      ],
+      "match": [
+       {
+        "host": [
+         "grpc.example.com"
+        ]
+       }
+      ],
+      "terminal": true
+     }
+    ]
+   }
+  ],
+  "match": [
+   {
+    "host": [
+     "grpc.example.com"
+    ]
+   }
+  ],
+  "terminal": true
+ },
+ {
+  "@id": "hostlier-app-engine",
+  "handle": [
+   {
+    "handler": "subroute",
+    "routes": [
+     {
+      "handle": [
+       {
+        "handler": "reverse_proxy",
+        "transport": {
+         "protocol": "http",
+         "versions": [
+          "h2c"
+         ]
+        },
+        "upstreams": [
+         {
+          "dial": "127.0.0.1:9000"
+         }
+        ]
+       }
+      ],
+      "match": [
+       {
+        "method": [
+         "POST"
+        ],
+        "path_regexp": {
+         "pattern": "^/engine\\.v1\\.EngineService/Connect$"
+        },
+        "protocol": "grpc"
+       }
+      ],
+      "terminal": true
+     },
+     {
+      "handle": [
+       {
+        "handler": "static_response",
+        "headers": {
+         "Content-Type": [
+          "application/grpc"
+         ],
+         "Grpc-Message": [
+          "Blocked by Hostlier gRPC policy"
+         ],
+         "Grpc-Status": [
+          "7"
+         ]
+        },
+        "status_code": 200
+       }
+      ],
+      "terminal": true
+     }
+    ]
+   }
+  ],
+  "match": [
+   {
+    "host": [
+     "grpc.example.com"
+    ]
+   }
+  ],
+  "terminal": true
+ },
+ {
+  "@id": "hostlier-app-api",
+  "handle": [
+   {
+    "handler": "subroute",
+    "routes": [
+     {
+      "handle": [
+       {
+        "flush_interval": -1,
+        "handler": "reverse_proxy",
+        "headers": {
+         "request": {
+          "delete": [
+           "Upgrade",
+           "Connection"
+          ]
+         }
+        },
+        "transport": {
+         "protocol": "http"
+        },
+        "upstreams": [
+         {
+          "dial": "127.0.0.1:9000"
+         }
+        ]
+       }
+      ],
+      "match": [
+       {
+        "method": [
+         "GET"
+        ],
+        "path_regexp": {
+         "pattern": "^/v1/items$"
+        }
+       }
+      ],
+      "terminal": true
+     },
+     {
+      "handle": [
+       {
+        "body": "Blocked by Hostlier HTTP policy",
+        "handler": "static_response",
+        "status_code": 403
+       }
+      ],
+      "terminal": true
+     }
+    ]
+   }
+  ],
+  "match": [
+   {
+    "host": [
+     "api.example.com"
+    ],
+    "path_regexp": {
+     "pattern": "^/v1(?:/.*)?$"
+    }
+   }
+  ],
+  "terminal": true
+ }
+]

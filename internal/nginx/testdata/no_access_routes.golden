@@ -1,0 +1,16 @@
+ location ^~ / { proxy_pass http://127.0.0.1:9000; proxy_http_version 1.1; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $connection_upgrade; proxy_buffering off; proxy_request_buffering off; proxy_read_timeout 3600s; }
+----
+ location = /app { return 308 /app/$is_args$args; }
+ location ^~ /app/ { proxy_pass http://127.0.0.1:9000; proxy_http_version 1.1; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $connection_upgrade; proxy_buffering off; proxy_request_buffering off; proxy_read_timeout 3600s; }
+----
+ location ^~ / { proxy_pass http://127.0.0.1:9000; proxy_http_version 1.1; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $connection_upgrade; proxy_buffering off; proxy_request_buffering off; proxy_read_timeout 3600s; }
+----
+ location ^~ / { grpc_pass grpc://127.0.0.1:9000; grpc_set_header Host $host; grpc_set_header X-Forwarded-Proto $scheme; grpc_set_header X-Forwarded-For $proxy_add_x_forwarded_for; grpc_read_timeout 3600s; grpc_send_timeout 3600s; grpc_socket_keepalive on; }
+----
+ location = /engine.v1.EngineService/Connect { if ($request_method != POST) { return 403; } grpc_pass grpc://127.0.0.1:9000; grpc_set_header Host $host; grpc_set_header X-Forwarded-Proto $scheme; grpc_set_header X-Forwarded-For $proxy_add_x_forwarded_for; grpc_read_timeout 3600s; grpc_send_timeout 3600s; grpc_socket_keepalive on; }
+ location ^~ / { default_type application/grpc; add_header grpc-status 7 always; add_header grpc-message 'Blocked by Hostlier gRPC policy' always; return 200; }
+----
+ location = /v1/items { if ($request_method !~ ^(GET)$) { return 403; } proxy_pass http://127.0.0.1:9000; proxy_http_version 1.1; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header Upgrade ""; proxy_set_header Connection ""; proxy_buffering off; proxy_request_buffering off; proxy_read_timeout 3600s; }
+ location = /v1 { return 403; }
+ location ^~ /v1/ { return 403; }
+----

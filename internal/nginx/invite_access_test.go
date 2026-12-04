@@ -34,11 +34,11 @@ func TestInviteOnlyNginxRouteUsesAuthRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"location = /.hostlier-access-check/web { internal; proxy_pass http://127.0.0.1:7463/.hostlier/access/check; proxy_pass_request_body off;",
+		"location = /.hostlier-access-check/web_f53b52ad { internal; proxy_pass http://127.0.0.1:7463/.hostlier/access/check; proxy_pass_request_body off;",
 		"proxy_set_header X-Hostlier-App web; proxy_set_header X-Hostlier-Access-Base /app;",
-		"location @hostlier_access_web { return 302 /app/.hostlier/access/?next=$request_uri; }",
+		"location @hostlier_access_web_f53b52ad { return 302 /app/.hostlier/access/?next=$request_uri; }",
 		"location ^~ /app/.hostlier/access/ { proxy_pass http://127.0.0.1:7463/.hostlier/access/;",
-		"location ^~ /app/ { auth_request /.hostlier-access-check/web; error_page 401 = @hostlier_access_web; proxy_pass http://hostlier_up_",
+		"location ^~ /app/ { auth_request /.hostlier-access-check/web_f53b52ad; error_page 401 = @hostlier_access_web_f53b52ad; proxy_pass http://hostlier_up_",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q in\n%s", want, text)
