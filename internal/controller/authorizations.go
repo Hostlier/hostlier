@@ -157,9 +157,9 @@ func (c *Controller) validateAuthorization(input authorizationRequest) error {
 	if device == nil || device.Revoked || device.PublicKey == "" {
 		return model.Err("INVALID_AUTHORIZATION", "Select an enrolled device with a bound public key")
 	}
-	// Reject the request before side effects: Deployment authority requires 1–20 apps, 1–100 uses, and a duration from one minute to eight hours.
+	// Keep this message in step with maxGrantDurationSeconds and maxGrantUses in access_all.go.
 	if !validAuthorizationLimits(input) {
-		return model.Err("INVALID_AUTHORIZATION", "Specify exact apps for deployment actions (or a deploy sandbox prefix), valid action names, 1–100 uses, and a duration from one minute to eight hours")
+		return model.Err("INVALID_AUTHORIZATION", "Specify 1–20 exact apps for deployment actions (or a deploy sandbox prefix), at most 20 secrets, valid action names, 1–10000 uses or --unlimited, and a duration from one minute to 365 days or --no-expiry")
 	}
 	// Reject the request before side effects: Select local or an enrolled host.
 	if err := c.validateAuthorizationHost(input.Host); err != nil {

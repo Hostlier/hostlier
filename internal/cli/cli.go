@@ -65,7 +65,7 @@ func (s *session) localController() error {
 	switch s.sub {
 	case "run": // Run the detached service entry point.
 		return s.controllerProcess()
-	case "backup", "restore": // Offline recovery owns the writer lock.
+	case "backup", "restore", "recover": // Offline recovery owns the writer lock.
 		return s.controllerProcess()
 	default: // Other controller commands use the ordinary authenticated connection.
 		return s.remoteCommand()

@@ -34,10 +34,13 @@ func (s *session) controllerArguments() []string {
 	// Boolean switches do not consume a following argument.
 	for key, value := range s.flags {
 		args = append(args, "--"+key)
-		// Restore assertions and JSON output selection are boolean switches.
-		if key != "source-stopped" && key != "json" {
+		// Boolean switches are passed bare; "--sqlite-only true" would leave a stray positional argument.
+		if !controllerBooleanFlags[key] {
 			args = append(args, value)
 		}
 	}
 	return args
 }
+
+// controllerBooleanFlags are the hostlier-controller switches that take no value.
+var controllerBooleanFlags = map[string]bool{"source-stopped": true, "json": true, "sqlite-only": true, "dry-run": true, "install-config": true}

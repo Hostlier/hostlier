@@ -13,7 +13,7 @@ import (
 // parse separates positionals and recognized flags while rejecting malformed options.
 func parse(args []string) (arguments, error) {
 	result := arguments{flags: map[string]string{}, repeated: map[string][]string{}}
-	booleans := map[string]bool{"tty": true, "sudo": true, "root": true, "sudo-revoke": true, "detect": true, "ui": true, "ssh-sudo": true, "global": true, "force": true, "yes": true, "dry-run": true, "json": true, "toon": true, "stdin": true, "token-stdin": true, "credential-stdin": true, "no-expiry": true, "unlimited": true, "request": true, "follow": true, "detach": true, "purge": true, "keep-apps": true, "help": true, "watch": true, "source-stopped": true, "sqlite-only": true, "controller": true, "all": true, "stop": true, "local": true, "upload": true, "link": true, "tokens": true}
+	booleans := map[string]bool{"tty": true, "sudo": true, "root": true, "sudo-revoke": true, "detect": true, "ui": true, "ssh-sudo": true, "global": true, "force": true, "yes": true, "dry-run": true, "json": true, "toon": true, "stdin": true, "token-stdin": true, "credential-stdin": true, "no-expiry": true, "unlimited": true, "request": true, "follow": true, "detach": true, "purge": true, "keep-apps": true, "help": true, "watch": true, "source-stopped": true, "sqlite-only": true, "install-config": true, "controller": true, "all": true, "stop": true, "local": true, "upload": true, "link": true, "tokens": true}
 	values := map[string]bool{}
 	values["request-id"] = true
 	values["dependency"] = true
