@@ -88,7 +88,7 @@ WantedBy=multi-user.target
 		"/etc/systemd/system/hostlier-k3s-firewall.service": `[Unit]
 Description=Hostlier private k3s management listeners
 Before=k3s.service
-After=network-pre.target ufw.service
+After=network-pre.target ufw.service firewalld.service
 
 [Service]
 Type=oneshot
@@ -101,11 +101,16 @@ WantedBy=multi-user.target
 		"/etc/hostlier/k3s-firewall.sh": `#!/bin/sh
 set -eu
 # Never flush chains or change policies. These rules own only private k3s ports.
-for tool in /usr/sbin/iptables /usr/sbin/ip6tables; do
+# Resolve the tools at run time: distributions install them in /usr/sbin, /usr/bin or /sbin.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+iptables=$(command -v iptables) || { echo "hostlier-k3s-firewall: iptables not found; install iptables with your distribution's package manager" >&2; exit 1; }
+ip6tables=$(command -v ip6tables) || { echo "hostlier-k3s-firewall: ip6tables not found; install iptables with your distribution's package manager" >&2; exit 1; }
+for tool in "$iptables" "$ip6tables"; do
  "$tool" -C INPUT -p tcp -m multiport --dports 6443,10250 -m comment --comment hostlier-k3s-private -j REJECT 2>/dev/null || "$tool" -I INPUT 1 -p tcp -m multiport --dports 6443,10250 -m comment --comment hostlier-k3s-private -j REJECT
  "$tool" -C INPUT -p tcp -m multiport --dports 6443,10250 -m addrtype --src-type LOCAL -m comment --comment hostlier-k3s-local -j ACCEPT 2>/dev/null || "$tool" -I INPUT 1 -p tcp -m multiport --dports 6443,10250 -m addrtype --src-type LOCAL -m comment --comment hostlier-k3s-local -j ACCEPT
 done
-/usr/sbin/iptables -C INPUT -s 10.42.0.0/16 -p tcp -m multiport --dports 6443,10250 -m comment --comment hostlier-k3s-pods -j ACCEPT 2>/dev/null || /usr/sbin/iptables -I INPUT 1 -s 10.42.0.0/16 -p tcp -m multiport --dports 6443,10250 -m comment --comment hostlier-k3s-pods -j ACCEPT
+"$iptables" -C INPUT -s 10.42.0.0/16 -p tcp -m multiport --dports 6443,10250 -m comment --comment hostlier-k3s-pods -j ACCEPT 2>/dev/null || "$iptables" -I INPUT 1 -s 10.42.0.0/16 -p tcp -m multiport --dports 6443,10250 -m comment --comment hostlier-k3s-pods -j ACCEPT
 `,
 	}
 }
