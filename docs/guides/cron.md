@@ -1,8 +1,49 @@
-# Run scheduled jobs
+# Scheduled jobs (cron)
 
-[All guides](../../GUIDE.md)
+Cron jobs run work on a schedule. A job can call an HTTP endpoint, run a command in a container, or start a Go workflow. You can declare a job on its own (`kind: cron`) or attach jobs to an existing service with a `cron:` map so they reuse the service's image and settings. Use cron for reports, syncs, cleanups and other periodic tasks.
 
-Use a standalone `kind: cron` project to run a container on a schedule on a Hostlier K3s host. Save this example as `report.hostlier`.
+## Before you start
+
+- A connected CLI with all-access permissions. Cron changes follow the controller's approval policy. See [Connect your laptop](connect.md).
+- What each target needs:
+
+| Target | Needs |
+| --- | --- |
+| `http:` | Any compute controller (not a memory controller). |
+| Container command | A K3s controller or an enrolled K3s worker (`--on HOST`). |
+| `workflow:` | A K3s controller with the workflow runtime and an installed workflow package. See [Go workflows](go-workflows.md). |
+
+## Quick start
+
+Call an API every hour. Save as `sync.hostlier`:
+
+```yaml
+version: 2
+kind: cron
+name: sync-api
+schedule: "0 * * * *"
+timeZone: Europe/London
+http:
+  method: POST
+  url: https://api.example.com/webhooks/sync
+  headers:
+    Content-Type: application/json
+    Authorization: "Bearer ${API_TOKEN}"
+  body: '{"mode":"incremental"}'
+secrets:
+  API_TOKEN: secret://billing-api-token
+```
+
+```sh
+hostlier secret set billing-api-token
+hostlier plan --file sync.hostlier
+hostlier deploy --file sync.hostlier
+hostlier cron status sync-api
+hostlier cron run-now sync-api
+hostlier cron history sync-api
+```
+
+Run a container command at 07:00 London time on weekdays:
 
 ```yaml
 version: 2
@@ -19,30 +60,140 @@ resources:
   memory: 64Mi
 ```
 
-The example runs at 07:00 London time on weekdays. Use a five-field cron expression or a Kubernetes calendar descriptor such as `@daily`. The time zone defaults to `Etc/UTC`. Swap in your image and its job command. You can use `env`, `secrets`, read-only `configs`, resource limits and requests. Each job runs to completion without a public route, persistent volume, or always-on service. Set `swarm` to an existing swarm name to register there. Omit it to use the default swarm.
+## How it works
 
-```sh
-hostlier plan --file report.hostlier
-hostlier deploy --file report.hostlier
-hostlier cron status report
-hostlier cron pause report
-hostlier cron run-now report
-hostlier cron history report
-hostlier cron logs report RUN_ID --tail 100
-hostlier cron resume report
-```
+- **Schedules.** Use a five-field cron expression or a descriptor such as `@daily` or `@weekly`. The time zone is separate (`timeZone`), and defaults to `Etc/UTC`.
+- **Deploying.** `plan` previews the schedule and pinned image or workflow digest. `deploy` enables the schedule. Deploying again updates the job and keeps its paused state and history.
+- **No overlap.** A scheduled run is skipped while the previous one is still running. A missed start is run late only if it is less than 5 minutes overdue. `run-now` starts a run even while paused, and manual runs can overlap.
+- **Container jobs** run as Kubernetes Jobs with no retries. Each runs to completion with no route, volume or always-on process. K3s keeps 3 successful and 3 failed runs and removes finished runs after 24 hours; logs are available while the run's pod exists.
+- **HTTP jobs** run inside the controller as one-step durable workflows. Header values can use `${NAME}` placeholders that are filled from the job's `secrets`. Any 2xx response is success. The request follows up to 5 redirects, never downgrades from HTTPS to HTTP, and drops custom headers when redirected to another host. Targets that resolve to private, loopback, link-local, CGNAT or other non-public addresses are refused.
+- **Workflow jobs** start a run of an installed Go workflow on each tick. The package digest is pinned at plan time. Inspect runs with `hostlier workflow status RUN_ID`.
+- **History.** Every run, whatever the target, is recorded in the controller's durable workflow journal, so `cron history` works for all three.
+- **Service jobs** (`cron:` map) reuse the service revision's image, `env`, `secrets`, managed files, resources and security settings, but run in their own pods without volumes, sidecars or a listener. They share the service's swarm. Stopping the service leaves its jobs scheduled; deleting the service deletes them.
 
-Plan previews the schedule and pinned image. Deploy uses the regular approval flow and enables a new schedule. Deploying the file again updates the schedule and preserves its paused state. A deployment or lifecycle change requires an all-access connection and follows the controller's approval policy. Use `--server PROFILE` to select a connection and `--on HOST` to select an enrolled K3s worker.
+## Properties
 
-The first cron deployment upgrades controller state to version 4. That state requires a cron-capable Hostlier controller.
+### Standalone `kind: cron`
 
-Pause stops automatic starts without interrupting jobs already running. Run-now starts the deployed revision even while paused and returns a run ID once K3s accepts the Job. Use history to check whether it succeeded and logs to read its output. K3s skips overlapping scheduled runs and may catch up an eligible missed start within five minutes. Manual runs can overlap other runs.
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `version` (required) | integer | — | `2` | |
+| `kind` (required) | string | — | `cron` | |
+| `schedule` (required) | string | — | Standard cron or descriptor, max 128 chars; no `TZ=`, no `@every` | When to run. |
+| `timeZone` | string | `Etc/UTC` | Named IANA zone, not `Local`, max 128 chars | Schedule time zone. |
+| `http` | object | — | See below | HTTP target. |
+| `source.image` / `source.container` | | — | | Container target image. |
+| `source.workflow` | object | — | See below | Workflow target. |
+| `command`, `args` | list | — | | Container command (container target only). |
+| `env`, `configs`, `security`, `shutdown` | | — | | Container target only. |
+| `resources`, `requests` | object | — | | Container and workflow targets. |
+| `secrets` | map | — | | Container and HTTP targets. |
+| `swarm` | string | default swarm | Existing swarm | Swarm to register in. |
 
-K3s keeps up to three successful and three failed runs per schedule and expires finished runs after 24 hours. Logs are available while the run's pod is retained. Use `hostlier cron delete report` to remove the schedule and its namespace, including active runs, history and mounted configuration. A Docker-backed Hostlier server needs a K3s worker or a runtime migration before it can register cron jobs.
+Choose one target. Standalone cron does not accept `port`, `route`, `endpoint(s)`, `proxy`, `health`, `replicas`, `autoscaling`, `sleepAfter`, `sidecars`, `volumes`, `dependencies`, `bindings`, `workflow`, `fused`, `exports`, `auth`, `idleTimeout`, `timeoutSeconds`, `api` or `access`.
 
-## Schedule jobs alongside a service
+### `http`
 
-Add a `cron` map to an existing service's `.hostlier` file. Each key names a job, and each job specifies a schedule and an explicit command.
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `url` (required) | string | — | `http://` or `https://`, no user info, max 2048 chars | Target URL. |
+| `method` | string | `GET` | `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD` | HTTP method. |
+| `headers` | map | — | At most 32; names letters/digits/`-` up to 128 chars; values up to 4096 chars, no newlines | Request headers. `${NAME}` is replaced from `secrets`. |
+| `body` | string | — | At most 64 KiB; not with `GET` or `HEAD` | Request body. |
+| `timeoutSeconds` | integer | `30` | 0–300 (0 means 30) | Request timeout. |
+
+### `workflow` (`source.workflow` or a service job's `workflow`)
+
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `package` (required) | string | — | Lowercase letters, digits, hyphens; not ending in `-` | Installed workflow package. |
+| `input` | any JSON | `{}` | Under 64 KiB as JSON | Input for each run. |
+| `timeoutSeconds` | integer | runtime default (1 hour) | 0–86400 | Attempt deadline. |
+| `digest` | string | set at plan time | 64 lowercase hex characters | Pinned package digest. |
+
+### Service `cron.NAME`
+
+`NAME` starts with a lowercase letter and ends with a letter or digit.
+
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `schedule` (required) | string | — | As above | When to run. |
+| `timeZone` | string | `Etc/UTC` | As above | |
+| `command` | list | — | First element nonempty | Command to run in the service image. |
+| `args` | list | — | | Arguments. |
+| `http` | object | — | As above | HTTP target. |
+| `workflow` | object | — | As above | Workflow target. |
+
+Each job declares exactly one of `command`, `http` or `workflow`. Version 1 and version 2 services both support `cron:`.
+
+## Commands
+
+| Command | Description |
+| --- | --- |
+| `hostlier cron status NAME` | Show the schedule, revision and pause state. |
+| `hostlier cron pause NAME` | Stop automatic runs. Running jobs continue. |
+| `hostlier cron resume NAME` | Resume automatic runs. |
+| `hostlier cron run-now NAME` (or `run`) | Start a run now and print its run ID. |
+| `hostlier cron history NAME` | List recent runs. |
+| `hostlier cron logs NAME RUN_ID` | Show a container run's logs. |
+| `hostlier cron delete NAME` | Remove the schedule, active runs and history. |
+
+Use `SERVICE/JOB` as `NAME` for a job declared in a service file.
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--tail N` (logs) | all | Number of log lines. |
+| `--server PROFILE` | selected profile | Controller to use. |
+| `--on HOST` | controller | Enrolled K3s worker. |
+
+`init` flags for cron (`hostlier init --kind cron` or `hostlier init --add cron --name NAME`):
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--schedule EXPR` | — | Schedule. |
+| `--time-zone ZONE` | `Etc/UTC` | Time zone. |
+| `--command JSON`, `--args JSON` | — | Container command as a JSON array. |
+| `--image`, `--context`, `--architecture` | — | Container source (standalone only; attached jobs inherit the service image). |
+| `--http-url`, `--http-method`, `--http-body`, `--timeout` | — | HTTP target. |
+| `--workflow PACKAGE`, `--workflow-input JSON` | — | Workflow target. |
+
+## Common pitfalls
+
+**Wrong version.** `INVALID_CONFIG: kind: cron requires version 2`.
+
+**Service fields on a cron job.** `Cron jobs do not accept service, routing, health or replica settings` and `Standalone cron jobs do not accept sidecars, persistent volumes, dependencies, workflows or exports`.
+
+**`TZ=` or `@every` in the schedule.** `INVALID_CONFIG: Specify a Kubernetes cron schedule and a separate timeZone`. Put the zone in `timeZone`. An unparseable expression gives `Invalid cron schedule`; a bad zone gives `Use a named time zone such as Etc/UTC or Europe/London`.
+
+**Container settings on an HTTP job.** `HTTP cron jobs do not accept container source, command, env, configs, resources or security settings`.
+
+**Body on GET.** `GET and HEAD HTTP cron requests cannot include a body`. Set `method: POST`.
+
+**Missing secret for a header.** The run fails with `missing secret NAME for HTTP cron header`. Add `NAME` to `secrets`.
+
+**Calling an internal service.** HTTP jobs refuse private and loopback targets (`HTTP cron target resolved to a non-public IP address`). Call a public route instead.
+
+**Env or secrets on a workflow job.** `Workflow cron jobs do not accept container commands, env, secrets, configs or security settings`. Pass values through `input`.
+
+**More than one target in a service job.** `Each service cron job must declare only one of command, http or workflow`. A job with none fails with `Each service cron job requires an explicit command, http or workflow`.
+
+**Cron on a worker.** `INVALID_CONFIG: cron requires an application service`.
+
+**Wrong controller.** `CONTROLLER_MODE: Standalone cron jobs require K3s`, `Service cron jobs require K3s`, `Workflow cron jobs require the K3s workflow runtime`, or `HTTP cron jobs cannot run on a memory controller`. Deploy container jobs to a K3s host with `--on HOST`, or use an HTTP target.
+
+**Logs for HTTP or workflow runs.** `cron logs` returns `WORKFLOW_LOGS`. Use `hostlier workflow status RUN_ID` or `hostlier workflow history RUN_ID`.
+
+**Access block.** `INVALID_CONFIG: access is not supported on kind: cron`.
+
+**Jobs fail after a healthy deploy.** If a service becomes healthy but its jobs cannot be reconciled, the operation reports a failure and keeps the healthy revision. Deploy again to reconcile the jobs.
+
+**Removing a job.** Remove it from the file and deploy. `hostlier cron delete SERVICE/JOB` removes it immediately, but the next deploy recreates it if it is still declared.
+
+**Controller state upgrade.** The first cron deployment upgrades controller state (to version 4 for standalone jobs, version 5 for service jobs). Older controllers cannot read it afterwards.
+
+## Advanced
+
+### Jobs attached to a service
 
 ```yaml
 version: 1
@@ -56,68 +207,23 @@ cron:
     timeZone: Europe/London
     command: ["/app/analytics", "report"]
     args: ["--daily"]
-  cleanup:
-    schedule: "@weekly"
-    command: ["/app/analytics", "cleanup"]
+  sync-billing:
+    schedule: "0 * * * *"
+    workflow:
+      package: billing-sync
+      input:
+        mode: incremental
 ```
 
-Run the same `hostlier plan` and `hostlier deploy` commands you use for the service. The plan includes the jobs and any schedules it will remove. Each job uses the service revision's pinned image, `env`, `secrets`, managed files, resource limits, and container security settings. Jobs run in their own pods, without service volumes, sidecars, or a listener. The service and its jobs share swarm membership. Both version 1 and version 2 service files support this property on K3s. Cron changes use the same all-access approval policy as standalone jobs.
+Plan and deploy the service as usual; the plan includes job changes and removals. Manage jobs with `hostlier cron status analytics/daily-report`.
 
-```sh
-hostlier cron status analytics/daily-report
-hostlier cron pause analytics/daily-report
-hostlier cron run-now analytics/daily-report
-hostlier cron history analytics/daily-report
-hostlier cron logs analytics/daily-report RUN_ID
-hostlier cron resume analytics/daily-report
-```
-
-Stopping the service leaves its schedules active. Pause a job to suspend automatic runs. Redeploying a retained job updates its template and keeps its pause state and retained history. Remove a job from the file and redeploy to remove its schedule and runs. `hostlier cron delete SERVICE/JOB` removes them immediately, and a later deploy recreates the job if it is still declared. Deleting the service removes all its jobs.
-
-## Every cron job runs as a durable workflow under the hood
-
-Hostlier automatically tracks every cron execution in its durable encrypted workflow journal (`workflow_runs` and `workflow_history` in `state.db`), so you don't need to author a custom Go workflow unless you want multi-step code checkpoints or `workflowkit.Sleep` timers.
-
-A cron job (standalone `kind: cron` or under a service's `cron:` map) can declare any of three targets:
-
-### 1. Call an HTTP / API endpoint directly (`http:`)
-
-No container image or Go workflow binary is required — the controller runs a single-step durable workflow on the schedule, expands `${SECRET_NAME}` placeholders in headers from encrypted Hostlier secrets, and blocks private/loopback/metadata IPs:
-
-```yaml
-version: 2
-kind: cron
-name: sync-api
-schedule: "0 * * * *"
-timeZone: Europe/London
-http:
-  method: POST
-  url: https://api.example.com/webhooks/sync
-  headers:
-    Content-Type: application/json
-    Authorization: "Bearer ${API_TOKEN}"
-  body: '{"mode":"incremental"}'
-  timeoutSeconds: 30
-secrets:
-  API_TOKEN: secret://billing-api-token
-```
-
-Scaffold with `hostlier init --kind cron --schedule "0 * * * *" --http-url https://api.example.com/webhooks/sync --http-method POST`, or attach under a service's `cron:` map with `http:`. HTTP crons work on K3s, Docker, and macOS control planes.
-
-### 2. Run a container command (`source.image` + `command`/`args`)
-
-Standard container crons (above) run on K3s and are automatically mirrored into `workflow_runs` (`kind: cron-container`), preserving durable run history alongside K3s pod logs.
-
-### 3. Run a custom multi-step Go workflow (`workflow:`)
-
-For multi-step Go code with mid-run checkpoints, replay, and `workflowkit.Sleep` timers, point a standalone or service cron at an installed Go workflow package (workflow pods allow outbound public internet/DNS egress while keeping inbound traffic and private/cluster networks blocked):
+### Workflow job
 
 ```yaml
 version: 2
 kind: cron
 name: sync-billing
 schedule: "0 * * * *"
-timeZone: Europe/London
 source:
   workflow:
     package: billing-sync
@@ -129,19 +235,12 @@ resources:
   memory: 256Mi
 ```
 
-Or attach a workflow job under an existing service's `cron:` map:
+Workflow pods can reach public internet and DNS but not private or cluster networks. For a workflow that also needs an HTTP API, use [`kind: workflow`](go-workflows.md) with `schedule:`.
 
-```yaml
-cron:
-  sync-billing:
-    schedule: "0 * * * *"
-    timeZone: Europe/London
-    workflow:
-      package: billing-sync
-      input:
-        mode: incremental
-```
+## Related
 
-Scaffold with `hostlier init --kind cron --schedule "0 * * * *" --workflow billing-sync` or `hostlier init --add cron --name sync-billing --schedule "0 * * * *" --workflow billing-sync`. Planning pins the installed workflow package's SHA-256 digest on the controller; each scheduled tick launches a durable workflow run with overlap protection (`Forbid`) and no per-tick interactive prompt. Manage all schedules with `hostlier cron status|pause|resume|run-now|history|logs|delete`, and inspect any durable run with `hostlier workflow runs` / `hostlier workflow status RUN_ID`.
-
-If cron reconciliation fails after the service becomes healthy, the operation reports a failure and keeps the healthy service revision. Redeploy to reconcile the jobs. The first deployment with service jobs upgrades controller state to version 5, which requires a controller that supports the service `cron` property.
+- [Functions](functions.md) — a function's `schedule:` uses an HTTP cron job.
+- [Go workflows and activities](go-workflows.md)
+- [Logs](logs.md)
+- [Swarms](swarms.md)
+- [`.hostlier` schema reference](schema.md)
