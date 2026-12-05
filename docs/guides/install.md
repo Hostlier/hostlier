@@ -27,6 +27,7 @@ Hostlier does not check the distribution name and does not run a package manager
 | Distribution family | Status |
 | --- | --- |
 | Ubuntu 24.04 and 26.04 LTS | Supported and covered by the end-to-end VM tests. |
+| Debian 13 | Full install tested on a Debian 13 VM: preflight, K3s, Caddy, firewall guards and reboot. HTTPS issuance and app deploys still need a run with real DNS. |
 | Debian 12+, Fedora, RHEL / Rocky / Alma 9+, Amazon Linux 2023, Arch, openSUSE and other systemd distributions with cgroup v2 | Supported by the installer, but **not yet covered by end-to-end tests**. Run `init --dry-run` first and report problems. |
 | RHEL / CentOS 7 and 8, Amazon Linux 2, other cgroup v1 hosts | Refused: cgroup v2 is required. |
 | Alpine, Devuan and other non-systemd distributions | Refused: systemd is required. |

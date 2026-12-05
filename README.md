@@ -8,8 +8,8 @@ Install the **Hostlier controller** on your own Linux server (or a fleet of serv
 
 Hostlier ships as two separate binaries published together on every [GitHub Release](https://github.com/Hostlier/hostlier/releases/latest):
 
-- **`hostlier-controller`** runs on your server. It sets up and manages K3s (or reuses existing Docker), provisions automatic HTTPS with Caddy (or safely coexists with existing Nginx), stores encrypted secrets and deployment state, and streams live status.
-- **`hostlier`** runs on your laptop (macOS or Linux). It initializes projects, validates `.hostlier` files, previews deployment plans, requests approval, deploys updates, and serves a local dashboard.
+- **`hostlier-controller`** runs on your server. It sets up and manages K3s, provisions automatic HTTPS with Caddy (or safely coexists with existing Nginx), stores encrypted secrets and deployment state, and streams live status.
+- **`hostlier`** runs on your laptop (macOS, Linux or Windows). It initializes projects, validates `.hostlier` files, previews deployment plans, requests approval, deploys updates, and serves a local dashboard.
 
 ## What you can run
 
@@ -25,6 +25,14 @@ Hostlier ships as two separate binaries published together on every [GitHub Rele
 ### 1. Install the controller on your server
 
 You need a Linux server (amd64 or arm64) that boots with systemd and uses cgroup v2, with DNS for your domain pointed at it and inbound TCP ports `80` and `443` open. Preflight lists any missing tools, such as `iptables`; see [server requirements](docs/guides/install.md#server-requirements).
+
+| Server | Status | What it needs |
+| --- | --- | --- |
+| Ubuntu 24.04 / 26.04 | End-to-end tested | Nothing extra |
+| Debian 13 | Install tested (K3s, Caddy, reboot) | `iptables` if your image lacks it |
+| Debian 12 | Supported, not yet end-to-end tested | `iptables` if your image lacks it |
+| Fedora, RHEL / Rocky / Alma 9+, Amazon Linux 2023, Arch | Supported, not yet end-to-end tested | `iptables-nft`; on Fedora/RHEL also SELinux permissive and firewalld ports open (preflight prints the commands) |
+| cgroup v1 systems (RHEL/CentOS 7–8, Amazon Linux 2), non-systemd distros (Alpine) | Not supported | — |
 
 Replace `apps.example.com` with your domain. Preview the installation first, then apply it:
 
