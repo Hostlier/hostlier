@@ -54,7 +54,7 @@ func (c *Controller) checkAppAccessDelivery(spec model.Project) error {
 		return nil
 	}
 	if c.appAccess == nil || c.appAccess.Sender == nil {
-		return model.Err("ACCESS_EMAIL_UNAVAILABLE", "Invite-only access sends sign-in codes by email; configure email in "+appaccess.DefaultConfigPath+" (SMTP or Fused) before deploying "+spec.Name)
+		return model.Err("ACCESS_EMAIL_UNAVAILABLE", "Invite-only access sends sign-in codes by email; configure email in "+appaccess.DefaultConfigPath+" (provider smtp, resend or plunk) before deploying "+spec.Name)
 	}
 	return nil
 }

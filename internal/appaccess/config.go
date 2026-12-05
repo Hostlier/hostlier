@@ -80,7 +80,7 @@ func LoadSettings(path string) (*Settings, error) {
 		return nil, fmt.Errorf("app access configuration %s: %w", path, err)
 	}
 	if cfg.Email.Provider == "" {
-		return nil, fmt.Errorf("app access configuration %s: email.provider is required (smtp or fused)", path)
+		return nil, fmt.Errorf("app access configuration %s: email.provider is required (smtp, resend or plunk)", path)
 	}
 	sender, err := cfg.Email.Sender(filepath.Dir(path))
 	if err != nil {
