@@ -19,6 +19,7 @@ This document is the complete, self-contained specification for Hostlier project
 | --- | --- |
 | Supported formats | YAML (`.hostlier`, `.yaml`, `.yml`), TOML (`*.toml`), JSON (`*.json`) |
 | Document size limit | 1 MiB (both raw and after `vars` template expansion) |
+| Map limits | 128 entries each for `env`, `secrets`, `volumes`, `dependencies`, `bindings` |
 | YAML restrictions | Single document only; **no YAML anchors/aliases**; max nesting depth 32; unknown fields are rejected (`KnownFields`) |
 | Editor / LLM `$schema` | Optional top-level `$schema` string (max 1024 chars), stripped locally before planning. In YAML you may also add a comment header: `# yaml-language-server: $schema=https://raw.githubusercontent.com/Hostlier/hostlier/main/schema/hostlier.schema.json` |
 
@@ -55,355 +56,392 @@ Every `.hostlier` file selects one of six manifest shapes via `version` and `kin
 
 ---
 
-## 1. Application Service or Worker (`version: 2`, no `kind`)
+## 1. Application service or worker (`version: 2`, no `kind`)
 
-### Top-level fields
+Guides: [Deploy](deploy.md) · [Endpoints](endpoints.md) · [Container deploy](container-deploy.md)
 
-| Field | Type | Required | Default / Notes |
-| --- | --- | --- | --- |
-| `$schema` | `string` | No | JSON Schema URL for editor/LLM validation |
-| `vars` | `object` | No | Deploy-time template variables (see [Variables & templating](#variables--templating-vars)) |
-| `version` | `2` | **Yes** | Must be `2` |
-| `name` | `identifier` | **Yes** | Unique app name on the target server |
-| `swarm` | `identifier` | No | Logical K3s swarm grouping |
-| `workload` | `"service" \| "worker"` | No | Default `"service"`. Workers must have `endpoint.exposure: none`, no `port`, no `cron`, and an explicit `health.exec`. |
-| `source` | `object` | **Yes*** | Exactly one of `source.image` or `source.container` (*may be omitted when supplied by a CLI `package` hook) |
-| `endpoint` | `Endpoint` | No | Single listener. Defaults to `{exposure: none}`. Do not mix contradictory `endpoint` and `endpoints`. |
-| `endpoints` | `map<id, Endpoint>` | No | 1–16 named listeners (services only). Secondary routed endpoints require explicit `route`. |
-| `primaryEndpoint` | `identifier` | No | Selects primary listener in `endpoints` (defaults to `http`, `main`, `default`, or first lexical key). Must be `public` or `internal` if any sibling endpoint is routed. |
-| `proxy` | `{stripPrefix: bool}` | No | Strips non-root route prefix before proxying. Forbidden on root routes (`/`), native gRPC, and endpoints with `http`/`grpc` traffic policies. |
-| `health` | `Health` | No | Readiness probe (`path` OR `exec`, plus `timeoutSeconds` 1–600). **Required `health.exec`** for `private` services, `worker`s, sidecars, and primary protocols other than `http`. |
-| `command` | `string[]` | No | Literal OCI entrypoint argv (max 128 items, 8192 bytes each; never shell-split) |
-| `args` | `string[]` | No | Literal OCI arguments argv (max 128 items, 8192 bytes each) |
-| `shutdown` | `{graceSeconds: int}` | No | Termination grace window `1`–`600` (default `20`) |
-| `replicas` | `int` | No | `>= 0`, default `1`. Apps with `volumes` or `binds` (primary or sidecar) are limited to `<= 1`. |
-| `sleepAfter` | `duration` | No | Idle scale-to-zero (`1s`–`720h`). Requires a single-replica, stateless, public HTTP/1 service with no sidecars and no autoscaling. |
-| `resources` | `{cpu, memory}` | No | Per-container limits. `resources.memory` is required when `security` is set. |
-| `env` | `map<envName, string>` | No | Max 128 entries, 64 KiB each. Keys cannot collide with `secrets`, `bindings`, or `workflow.bindings`. |
-| `secrets` | `map<envName, string>` | No | Max 128 entries. Values: `secret://NAME`, `$LOCAL_ENV`, `$$literal`, or literal (see [Secrets](#secrets)). |
-| `configs` | `map<id, ConfigFile>` | No | Max 32 immutable read-only files per component, 64 KiB each, 256 KiB total plaintext per group. |
-| `volumes` | `map<id, Volume>` | No | Max 128 persistent volumes (limits app to 1 replica). |
-| `binds` | `map<id, BindMount>` | No | Max 128 server-local host path bind mounts (never uploads CLI files). |
-| `networks` | `map<id, Network>` | No | Max 16 shared bridge networks (declared on owning app, never on sidecars). |
-| `security` | `ContainerSecurity` | No | Confined nonroot security profile (K3s). |
-| `dependencies` | `map<id, Dependency>` | No | Max 128 managed databases (`postgres`, `redis`, `neo4j`). |
-| `bindings` | `map<envName, string>` | No | Max 128 bindings to dependency outputs or service/sidecar URLs. |
-| `access` | `AccessPolicy` | No | Invite-only email & personal access token gating at the edge. |
-| `cron` | `map<strictId, CronEntry>` | No | Service-attached scheduled jobs (services only; forbidden on workers). |
-| `sidecars` | `map<id, Sidecar>` | No | Max 16 co-located containers sharing `127.0.0.1`. Names cannot be `app`, `files`, or `auth`. |
-| `fused` | `FusedConnection` | No | Immutable Fused Engine app binding (`FUSED_ENGINE_GRPC_URL`, `FUSED_APP_ID`, `FUSED_APP_TOKEN`, optional `FUSED_ENGINE_URL`). |
-| `workflow` | `DeploymentWorkflow` | No | Controller-side package steps executed around rollout. |
-| `package` / `packages` | `string` / `map` | No | Local CLI package hooks and authoring settings (not sent to controller). |
-| `image`, `port`, `route`, `namespaceImage`, `required` | scalar | No | Compatibility / advanced fields (`image`/`port`/`route` must match `source.image` and primary endpoint if also set). |
+### Top-level properties
 
-> **Note:** On `version: 2` services, explicit `requests` and `autoscaling` (HPA) are currently rejected by validation; those are supported on `version: 1` services (while `requests` is also accepted on `function`, `workflow`, and container/workflow `cron`).
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `version` (**required**) | int | — | `2` | Schema version. |
+| `name` (**required**) | identifier | — | `^[a-z][a-z0-9-]{0,62}$` | App name, unique on the server. |
+| `$schema` | string | — | ≤ 1024 chars | Editor/LLM JSON Schema URL; stripped before planning. |
+| `vars` | map | — | ≤ 128 variables | Deploy-time template variables. See [Variables](#variables--templating-vars). |
+| `swarm` | string | — | `^[a-z][a-z0-9-]{0,62}$` | Logical group. See [`swarm`](#swarm). |
+| `workload` | string | `service` | `service`, `worker` | Workers need `endpoint.exposure: none`, no `port`, no `cron` and an explicit `health.exec`. |
+| `source` (**required**\*) | object | — | exactly one of `image`, `container` | See [`source`](#source). \*May be supplied by a CLI `package` hook. |
+| `endpoint` | Endpoint | `{exposure: none}` | see [Endpoints](#endpoint--endpointsname) | Single listener. |
+| `endpoints` | map&lt;id, Endpoint&gt; | — | 1–16 (services only) | Named listeners. Secondary routed endpoints need an explicit `route`. |
+| `primaryEndpoint` | identifier | `http`, `main`, `default`, else first key | key of `endpoints` | Must be `public` or `internal` if a sibling endpoint is routed. |
+| `proxy.stripPrefix` | bool | `false` | — | Strips a non-root route prefix. Forbidden on `/` routes, native gRPC and endpoints with traffic policies. |
+| `health` | object | HTTP GET `/` on the app port | see [`health`](#health) | Readiness probe. |
+| `command` | string[] | image entrypoint | ≤ 128 items, ≤ 8192 bytes each | Literal argv; never shell-split. |
+| `args` | string[] | image cmd | ≤ 128 items, ≤ 8192 bytes each | Literal argv. |
+| `shutdown.graceSeconds` | int | `20` | 1–600 | Termination grace window. |
+| `replicas` | int | `1` | ≥ 0; ≤ 1 with `volumes` or `binds` | Desired replicas. |
+| `sleepAfter` | duration | — | 1s–720h | Idle scale-to-zero. See [`sleepAfter`](#sleepafter-scale-to-zero). |
+| `resources` | `{cpu, memory}` | — | CPU quantity / size | Per-container limits. `memory` required with `security`. |
+| `env` | map&lt;envName, string&gt; | — | ≤ 128 entries, ≤ 64 KiB each | Keys cannot collide with `secrets`, `bindings` or `workflow.bindings`. |
+| `secrets` | map&lt;envName, string&gt; | — | ≤ 128 entries | See [`secrets`](#secrets). |
+| `configs` | map&lt;id, ConfigFile&gt; | — | ≤ 32 per component, 64 KiB each, 256 KiB total | Read-only files. See [`configs`](#configsname). |
+| `volumes` | map&lt;id, Volume&gt; | — | ≤ 128 | Persistent volumes (limits to 1 replica). |
+| `binds` | map&lt;id, BindMount&gt; | — | ≤ 128 | Server-local host path mounts. |
+| `networks` | map&lt;id, Network&gt; | — | ≤ 16 | Shared bridge networks (not on sidecars). |
+| `security` | object | — | all-or-nothing | See [`security`](#security). |
+| `dependencies` | map&lt;id, Dependency&gt; | — | ≤ 128 | Managed `postgres`, `redis`, `neo4j`. |
+| `bindings` | map&lt;envName, string&gt; | — | ≤ 128 | Dependency outputs or service/sidecar URLs. |
+| `access` | object | — | see [`access`](#access) | Invite-only gating at the edge. |
+| `cron` | map&lt;name, CronEntry&gt; | — | services only | Attached scheduled jobs. See [Service-attached `cron`](#service-attached-cron). |
+| `sidecars` | map&lt;id, Sidecar&gt; | — | ≤ 16; not `app`, `files`, `auth` | See [`sidecars`](#sidecarsname). |
+| `fused` | object | — | see [`fused`](#fused) | Fused Engine app binding. |
+| `workflow` | object | — | 1–32 steps | Controller package steps around rollout. See [`workflow`](#workflow-deployment-steps). |
+| `package` / `packages` | string / map | — | — | Local CLI package hooks and settings; never sent to the controller. See [`packages`](#packages). |
+| `image`, `port`, `route` | scalar | — | must agree with `source.image` / primary endpoint | Compatibility shorthands. |
+
+`requests` and `autoscaling` are rejected on `version: 2` services ("Explicit resource requests currently require version 1").
+
+### `health`
+
+Guide: [Endpoints](endpoints.md)
+
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `path` | string | `/` | absolute; no spaces, `\`, `?`, `#` | HTTP GET probe on the app port. |
+| `exec` | string[] | — | argv | Command probe. **Required** for `private` services, workers, sidecars and primary protocols other than `http`. Not on version 1. |
+| `timeoutSeconds` | int | — | 0–600 | Probe timeout. |
+
+With no `health` block, Hostlier probes HTTP GET `/` on the app port.
+
+### `sleepAfter` (scale to zero)
+
+Guide: [Autoscaling and scale to zero](autoscaling.md)
+
+`sleepAfter` (1s–720h) is accepted only when the app has exactly one public HTTP endpoint (protocol `http`), one replica, no volumes, no sidecars, is not a worker, and has no `autoscaling`. Root and path routes are both allowed. Otherwise: "sleepAfter requires a single stateless HTTP service with one replica and no CPU autoscaler".
 
 ---
 
-## 2. Legacy Application Service (`version: 1`, no `kind`)
+## 2. Legacy service (`version: 1`, no `kind`)
 
-Use for simple single-container public HTTP services or when you need Kubernetes HPA CPU `autoscaling`.
+Guide: [Autoscaling and scale to zero](autoscaling.md)
 
 - **Required:** `version: 1`, `name`, `image`, `port` (1–65535).
-- **Optional:** `$schema`, `vars`, `swarm`, `route`, `proxy`, `health` (`path`, `timeoutSeconds` only — no `exec`), `replicas`, `sleepAfter`, `resources`, `requests`, `autoscaling`, `env`, `secrets`, `volumes`, `dependencies`, `bindings`, `access`, `workflow`, `fused`, `cron`.
-- **Forbidden on v1:** `source`, `workload`, `endpoint`, `endpoints`, `primaryEndpoint`, `configs`, `binds`, `networks`, `security`, `sidecars`, `command`, `args`, `shutdown`, `health.exec`.
+- **Optional:** `$schema`, `vars`, `swarm`, `route`, `proxy`, `health` (`path`, `timeoutSeconds`), `replicas`, `sleepAfter`, `resources`, `requests`, `autoscaling`, `env`, `secrets`, `volumes`, `dependencies`, `bindings`, `access`, `workflow`, `fused`, `cron`.
+- **Forbidden:** `source`, `workload`, `endpoint`, `endpoints`, `primaryEndpoint`, `configs`, `binds`, `networks`, `security`, `sidecars`, `command`, `args`, `shutdown`, `health.exec`.
 
-### `requests` and `autoscaling` (v1)
+### `requests` and `autoscaling`
+
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `requests.cpu` | CPU quantity | — | ≤ `resources.cpu` | Scheduler request. Version 1 only; needs both `requests` and `resources` CPU and memory. |
+| `requests.memory` | size | — | ≤ `resources.memory` | Scheduler request. |
+| `autoscaling.minReplicas` | int | — | 1–100 | Lower bound. |
+| `autoscaling.maxReplicas` | int | — | `minReplicas`–100 | Upper bound. |
+| `autoscaling.cpuTargetPercent` | int | — | 1–100 | HPA CPU target. |
+
+`autoscaling` requires version 1, explicit `requests` and `resources`, no volumes or sidecars, and `minReplicas ≤ replicas ≤ maxReplicas`. At deploy time the controller also requires a retained product policy (`workflow.productPolicy`); without one it fails with `PRODUCT_POLICY` "Autoscaling requires an explicit retained product policy".
 
 ```yaml
 version: 1
 name: api
 image: ghcr.io/acme/api:1.0
 port: 8080
-route: https://api.apps.example.com
 replicas: 2
-requests:
-  cpu: "0.25"
-  memory: 256Mi
-resources:
-  cpu: "1"
-  memory: 512Mi
-autoscaling:
-  minReplicas: 2       # 1..100
-  maxReplicas: 10      # minReplicas..100
-  cpuTargetPercent: 70 # 1..100
-```
-
-- `requests` requires both `cpu` and `memory` on both `requests` and `resources`, with `requests <= resources`.
-- `autoscaling` requires `version: 1`, no `volumes`/`sidecars`, explicit `requests` and `resources`, and `minReplicas <= replicas <= maxReplicas`.
-
----
-
-## 3. Serverless Function (`version: 2`, `kind: function`)
-
-Stateless single-endpoint FaaS workload scaling `0..1` via `idleGateway`.
-
-- **Required:** `version: 2`, `kind: function`, `name`, `source` (one of `source.function`, `source.image`, or `source.container`).
-- **Defaults applied automatically:**
-  - `endpoint.exposure: public`, `endpoint.port: 8080`, `endpoint.protocol: http`
-  - `idleTimeout: 5m` (bounded `1s`–`720h`; `sleepAfter` is an alias and must match if both are set)
-  - `timeoutSeconds: 30` (bounded `1`–`300`)
-  - `health.path: /healthz` (or `<FUNCTION_BASE_PATH>/healthz` / `<MINION_BASE_PATH>/healthz` when set in `env`)
-- **Optional:** `$schema`, `vars`, `swarm`, `endpoint` (public HTTP only), `port`, `route`, `proxy`, `auth`, `access`, `idleTimeout`, `sleepAfter`, `timeoutSeconds`, `schedule`, `timeZone` (requires `schedule`), `health`, `command`, `args`, `shutdown`, `resources`, `requests`, `env`, `secrets`, `configs`, `security`, `dependencies`, `bindings`, `fused`, `package`, `packages`.
-- **Forbidden:** `volumes`, `binds`, `networks`, `sidecars`, `endpoints`, `primaryEndpoint`, `autoscaling`, `cron`, `workflow`, `workload: worker`, `replicas != 1`.
-
-### `source.function`
-
-| Field | Type | Required | Values / Notes |
-| --- | --- | --- | --- |
-| `runtime` | `string` | **Yes** | `"go"` (static Go binary via `pkg/functionkit`), `"minion"` (Node 24 TS/JS handler), or `"container"` |
-| `entry` | `string` | **Yes** | Project-relative path (Go package dir or TS/JS file) for `go`/`minion`, or image/context for `container` |
-| `architecture` | `"amd64" \| "arm64"` | No | Optional target architecture |
-
-### `auth` (Function gateway authentication, verified before wake)
-
-| Field | Type | Notes |
-| --- | --- | --- |
-| `mode` | `"public" \| "bearer" \| "hmac"` | Default `"public"`. |
-| `secret` | `string` | Stored secret name or `secret://NAME`. Required for `bearer` and `hmac`; forbidden for `public`. |
-| `header` | `string` | HMAC signature header (default `X-Hostlier-Signature-256`). Only valid for `hmac`; forbidden for `public` and `bearer`. |
-
-> **Compatibility with `access`:** `access.mode: invite` cannot be combined with `auth.mode: hmac`. When combined with `auth.mode: bearer`, `access.clients` must include `token`.
-
----
-
-## 4. Durable Workflow (`version: 2`, `kind: workflow`)
-
-Consolidated durable Go workflow deployment with optional HTTPS API and/or cron schedule.
-
-- **Required:** `version: 2`, `kind: workflow`, `name`, `source.workflow`.
-- **Optional:** `$schema`, `vars`, `swarm`, `schedule`, `timeZone` (requires `schedule`), `api`, `access` (requires `api.route`; incompatible with `api.auth.mode: hmac`), `secrets`, `resources`, `requests`.
-- **Forbidden:** container `image`, `command`, `args`, `env`, `configs`, `security`, `shutdown`, `endpoint`/`endpoints`, `volumes`, `sidecars`, `dependencies`, `bindings`, `cron`, `auth`, `idleTimeout`, `timeoutSeconds`.
-
-### `source.workflow`
-
-| Field | Type | Required | Notes |
-| --- | --- | --- | --- |
-| `package` | `strictIdentifier` | **Yes** | Installed Go workflow package name |
-| `digest` | `string` | No | Optional 64-char lowercase SHA-256 hex digest pin |
-| `input` | `any` (JSON) | No | Default input object passed to scheduled runs (< 64 KiB serialized) |
-| `timeoutSeconds` | `int` | No | `1`–`86400` (default `3600`) |
-
-### `api` (Workflow HTTPS API)
-
-| Field | Type | Required | Notes |
-| --- | --- | --- | --- |
-| `route` | `string` | **Yes** | Canonical HTTPS hostname or path route |
-| `auth` | `object` | No | `{mode: "controller" \| "public" \| "bearer" \| "hmac", secret?, header?}`. Defaults to `mode: controller`. `secret` required for `bearer`/`hmac` (also pinned as `secrets.WORKFLOW_API_SECRET`). |
-| `syncWaitSeconds` | `int` | No | `0`–`60` seconds to wait synchronously before returning HTTP 202 |
-| `allowSignals` | `bool` | No | Expose signal endpoint |
-| `allowCancel` | `bool` | No | Expose cancel endpoint |
-
----
-
-## 5. Standalone Cron (`version: 2`, `kind: cron`)
-
-All standalone cron manifests require `version: 2`, `kind: cron`, `name`, `schedule` (and optional `timeZone`, `swarm`, `vars`, `$schema`), plus **exactly one** target shape:
-
-1. **Container cron:** `source` (`source.image` or `source.container`) + optional `command`, `args`, `env`, `secrets`, `configs`, `security`, `shutdown`, `resources`, `requests`.
-2. **HTTP cron:** `http` (`url`, optional `method` [`GET`\|`POST`\|`PUT`\|`PATCH`\|`DELETE`\|`HEAD`, default `GET`], `headers` [max 32], `body` [max 64 KiB; forbidden on `GET`/`HEAD`], `timeoutSeconds` [1–300, default 30]) + optional `secrets`. No container fields allowed.
-3. **Workflow cron:** `source.workflow` (`package`, optional `digest`, `input`, `timeoutSeconds`) + optional `resources`, `requests`. No container fields or `secrets` allowed.
-
-### Service-attached `cron` (inside a service manifest)
-
-Each entry under `cron.<job-name>` requires `schedule` (optional `timeZone`) and **exactly one** of:
-- `command` (non-empty argv array) + optional `args` (inherits the service's image, env, secrets, configs, security, resources)
-- `http` (`CronHTTP`)
-- `workflow` (`CronWorkflow`)
-
----
-
-## 6. Memory Export (`version: 3`, `kind: memory`)
-
-Confined host storage export managed by a Hostlier memory controller. Accepts **only** `version: 3`, `kind: memory`, `name`, `exports` (plus optional `$schema`, `vars`). All workload fields are forbidden.
-
-```yaml
-version: 3
-kind: memory
-name: team-files
-exports:
-  shared:
-    path: /srv/team-files   # canonical absolute host path on server, never "/"
-    protocols: [webdav, s3] # 1-2 unique values: webdav, s3
-    readOnly: false         # optional, default false
+requests: { cpu: "0.25", memory: 256Mi }
+resources: { cpu: "1", memory: 512Mi }
+autoscaling: { minReplicas: 2, maxReplicas: 10, cpuTargetPercent: 70 }
+workflow:
+  productPolicy: { maxReplicas: 10 }
 ```
 
 ---
 
-## Detailed object schemas
+## 3. Serverless function (`version: 2`, `kind: function`)
+
+Guide: [Functions](functions.md)
+
+Stateless single-endpoint workload scaling 0..1.
+
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `source` (**required**) | object | — | one of `function`, `image`, `container` | Code source. |
+| `source.function.runtime` | string | — | `go`, `minion`, `container` | Build runtime. |
+| `source.function.entry` | string | — | project-relative path | Go package dir or TS/JS file. |
+| `source.function.architecture` | string | controller's | `amd64`, `arm64` | Target arch. |
+| `endpoint` | Endpoint | `{exposure: public, port: 8080, protocol: http}` | must be `public` with protocol `http` | Otherwise "kind: function requires public exposure and http protocol". |
+| `idleTimeout` | duration | `5m` | 1s–720h | Idle shutdown. `sleepAfter` is an alias and must match. |
+| `timeoutSeconds` | int | `30` | 1–300 | Request timeout. |
+| `schedule` / `timeZone` | string | — / `Etc/UTC` | cron / IANA | Optional schedule; `timeZone` needs `schedule`. |
+| `health.path` | string | `/healthz` (under `FUNCTION_BASE_PATH`/`MINION_BASE_PATH` when set) | — | Probe path. |
+| `auth.mode` | string | `public` | `public`, `bearer`, `hmac` | Gateway auth checked before wake. |
+| `auth.secret` | string | — | secret name or `secret://NAME` | Required for `bearer`/`hmac`; forbidden for `public`. |
+| `auth.header` | string | `X-Hostlier-Signature-256` | — | `hmac` only. |
+
+Also accepted: `$schema`, `vars`, `swarm`, `port`, `route`, `proxy`, `access`, `command`, `args`, `shutdown`, `resources`, `requests`, `env`, `secrets`, `configs`, `security`, `dependencies`, `bindings`, `fused`, `package`, `packages`. Forbidden: `volumes`, `binds`, `networks`, `sidecars`, `endpoints`, `primaryEndpoint`, `autoscaling`, `cron`, `workflow`, `workload: worker`, `replicas` other than 1.
+
+---
+
+## 4. Durable workflow (`version: 2`, `kind: workflow`)
+
+Guide: [Go workflows](go-workflows.md)
+
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `source.workflow.package` (**required**) | identifier | — | lowercase, not ending in `-` | Installed workflow package. |
+| `source.workflow.digest` | string | — | 64-char lowercase SHA-256 hex | Version pin. |
+| `source.workflow.input` | JSON | — | < 64 KiB | Default input for scheduled runs. |
+| `source.workflow.timeoutSeconds` | int | `3600` | 1–86400 | Run timeout. |
+| `schedule` / `timeZone` | string | — / `Etc/UTC` | cron / IANA | Recurring runs. |
+| `api.route` | route | — | HTTPS route | Enables the HTTPS API. |
+| `api.auth.mode` | string | `controller` | `controller`, `public`, `bearer`, `hmac` | API authentication. |
+| `api.auth.secret` | string | — | secret name | Required for `bearer`/`hmac`. |
+| `api.auth.header` | string | — | — | `hmac` signature header. |
+| `api.syncWaitSeconds` | int | `0` | 0–60 | Wait before returning HTTP 202. |
+| `api.allowSignals` / `api.allowCancel` | bool | `false` | — | Expose signal / cancel endpoints. |
+
+Also accepted: `$schema`, `vars`, `swarm`, `access` (needs `api.route`), `secrets`, `resources`, `requests`. Forbidden: container fields (`image`, `command`, `args`, `env`, `configs`, `security`, `shutdown`), endpoints, `volumes`, `sidecars`, `dependencies`, `bindings`, `cron`, `auth`, `idleTimeout`, `timeoutSeconds`.
+
+---
+
+## 5. Standalone cron (`version: 2`, `kind: cron`)
+
+Guide: [Cron](cron.md)
+
+Requires `name`, `schedule` (optional `timeZone`, `swarm`, `vars`, `$schema`) and exactly one target:
+
+1. **Container cron:** `source.image` or `source.container`, plus optional `command`, `args`, `env`, `secrets`, `configs`, `security`, `shutdown`, `resources`, `requests`.
+2. **HTTP cron:** `http`, plus optional `secrets`. No container source, `command`, `env`, `configs`, `resources`, `requests` or `security`.
+3. **Workflow cron:** `source.workflow`, plus optional `resources`, `requests`. No `command`, `args`, `env`, `secrets`, `configs`, `security` or `shutdown`.
+
+Cron never accepts routing, health, replicas, sidecars, volumes, dependencies, `workflow` or `exports`.
+
+### `http` (cron target)
+
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `url` (**required**) | string | — | `http://` or `https://`, no credentials | Target URL. |
+| `method` | string | `GET` | `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD` | HTTP method. |
+| `headers` | map | — | ≤ 32 | Request headers. |
+| `body` | string | — | ≤ 64 KiB; not on `GET`/`HEAD` | Request body. |
+| `timeoutSeconds` | int | `0` (= 30 s) | 0–300 | Request timeout; `0` uses 30 seconds. |
+
+### Service-attached `cron`
+
+Each `cron.<job>` (name must start with a letter and end with a letter or digit) needs `schedule` (optional `timeZone`) and exactly one of `command` (+ optional `args`; inherits the service image, env, secrets, configs, security and resources), `http`, or `workflow`. Not allowed on workers, functions, workflows or memory projects.
+
+---
+
+## 6. Memory export (`version: 3`, `kind: memory`)
+
+Guide: [Memory](memory.md)
+
+Memory projects accept **only** `version`, `kind`, `name` and `exports` (plus `$schema` and `vars`, which the CLI strips first). Any other field, including `swarm`, is rejected: "Memory projects accept only version, kind, name and exports".
+
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `exports` (**required**) | map&lt;id, Export&gt; | — | 1–32 | Exported host directories. |
+| `exports.<id>.path` | string | — | canonical absolute existing host path, not `/` | Directory to export. |
+| `exports.<id>.protocols` | string[] | — | 1–2 unique: `webdav`, `s3` | Access protocols. |
+| `exports.<id>.readOnly` | bool | `false` | — | Read-only export. |
+
+---
+
+## Shared blocks
+
+### `swarm`
+
+Guide: [Swarms](swarms.md)
+
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `swarm` | string | `default` swarm | `^[a-z][a-z0-9-]{0,62}$` | Logical group for selection and listing. Sidecars cannot set it ("Sidecars inherit the application's swarm"). |
 
 ### `source`
 
-Provide **exactly one** source key:
+Guide: [Container deploy](container-deploy.md) · [Build](build.md)
 
-- `source.image`: OCI image reference (e.g. `ghcr.io/acme/app:1.0`, max 512 chars).
-- `source.container`: local build or archive:
-  - `context`: project-relative Docker build context directory (mutually exclusive with `archive`)
-  - `dockerfile`: optional Dockerfile path relative to `context` (forbidden with `archive`)
-  - `archive`: path to a prebuilt `docker save` tar archive (mutually exclusive with `context`)
-  - `architecture`: optional `"amd64"` or `"arm64"` (omitted follows the target controller)
-- `source.function`: only valid for `kind: function` (`runtime`, `entry`, optional `architecture`).
-- `source.workflow`: only valid for `kind: cron` or `kind: workflow` (`package`, optional `digest`, `input`, `timeoutSeconds`).
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `source.image` | string | — | OCI reference, ≤ 512 chars | Registry image. |
+| `source.container.context` | string | — | project-relative dir; not with `archive` | Docker build context. |
+| `source.container.dockerfile` | string | `Dockerfile` | relative to `context` | Dockerfile path. |
+| `source.container.archive` | string | — | `docker save` tar; not with `context` | Prebuilt image archive. |
+| `source.container.architecture` | string | controller's | `amd64`, `arm64` | Target arch. |
+| `source.function` | object | — | `kind: function` only | See [Functions](#3-serverless-function-version-2-kind-function). |
+| `source.workflow` | object | — | `kind: cron` / `kind: workflow` only | See [Workflows](#4-durable-workflow-version-2-kind-workflow). |
 
 ### `endpoint` / `endpoints.<name>`
 
-| Field | Type | Notes |
-| --- | --- | --- |
-| `exposure` | `"public" \| "internal" \| "private" \| "loopback" \| "none"` | **Required.** `public` = internet HTTPS; `internal` = VPN/VPC private-domain HTTPS; `private` = cluster-internal (primary endpoint only); `loopback` = `127.0.0.1` shared namespace (sidecars); `none` = no inbound port (workers). |
-| `port` | `int` (`1`–`65535`) | Required for services; forbidden for `workload: worker`. |
-| `route` | `string` | Only valid when `exposure` is `public` or `internal`. Required on secondary routed endpoints. |
-| `protocol` | `"http" \| "https" \| "h2c" \| "grpc" \| "grpcs"` | Default `"http"`. Primary protocols other than `http` require `health.exec`. (`nginx-existing` rejects `h2c` and `h3`.) |
-| `httpVersions` | `("h1" \| "h2" \| "h3")[]` | Unique client-to-edge HTTP versions. |
-| `streaming` | `bool` | Enable unbuffered streaming (SSE / Streamable HTTP / duplex). |
-| `websocket` | `bool` | Enable WebSocket upgrades (lowercase `websocket`; forbidden on `grpc`/`grpcs`). |
-| `idleTimeoutSeconds` | `int` (`1`–`86400`) | Edge proxy idle I/O timeout. |
-| `upstreamServerName` | `string` | Expected TLS SNI hostname for `https`/`grpcs` upstreams. |
-| `consumers` | `identifier[]` | Max 64 authorized caller app names (only valid with `exposure: private`; cannot include self). |
-| `http` | `HTTPPolicy` | Default-deny HTTP route allowlist (mutually exclusive with `grpc`; requires routed HTTP upstream; no `proxy.stripPrefix`). |
-| `grpc` | `GRPCPolicy` | Default-deny gRPC method allowlist (mutually exclusive with `http`; requires routed `grpc`/`grpcs` upstream; no `proxy.stripPrefix`). |
+Guide: [Endpoints](endpoints.md) · [Private domains](private-domains.md)
 
-### Traffic policies (`endpoint.http` and `endpoint.grpc`)
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `exposure` (**required**) | string | `none` (when `endpoint` omitted) | `public`, `internal`, `private`, `loopback`, `none` | `public` internet HTTPS; `internal` VPN/private-domain HTTPS; `private` cluster-internal (primary only); `loopback` `127.0.0.1` (sidecars); `none` no inbound port. |
+| `port` | int | — | 1–65535 | Required for services; forbidden on workers. |
+| `route` | route | app hostname | `public`/`internal` only | Required on secondary routed endpoints. |
+| `protocol` | string | `http` | `http`, `https`, `h2c`, `grpc`, `grpcs` | Upstream protocol. Non-`http` primaries need `health.exec`. `nginx-existing` proxy mode rejects `h2c`. |
+| `httpVersions` | string[] | — | unique `h1`, `h2`, `h3` | Client-to-edge versions (`nginx-existing` rejects `h3`). |
+| `streaming` | bool | `false` | — | Unbuffered SSE / streamable HTTP. |
+| `websocket` | bool | `false` | not on `grpc`/`grpcs` | WebSocket upgrades. |
+| `idleTimeoutSeconds` | int | — | 1–86400 | Edge idle timeout. |
+| `upstreamServerName` | string | — | hostname | TLS SNI for `https`/`grpcs` upstreams. |
+| `consumers` | identifier[] | — | ≤ 64; `private` only; not self | Allowed caller apps. |
+| `http` / `grpc` | object | — | one of them | Traffic policy. See below. |
 
-- **HTTP policy (`http.routes.<name>`):** 1–64 rules. Each rule requires:
-  - `path`: exact, case-sensitive canonical absolute path within the endpoint's route scope (no wildcards).
-  - `protocol`: `"http"` | `"websocket"` | `"sse"` | `"streamable-http"`.
-  - `methods`: 1–8 unique uppercase verbs allowed for that protocol:
-    - `http`: `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`
-    - `websocket`: `GET` (for `h1`) and/or `CONNECT` (for `h2`/`h3` extended CONNECT via Caddy 2.11.7+)
-    - `sse`: `GET`, `OPTIONS`
-    - `streamable-http`: `GET`, `POST`, `DELETE`, `OPTIONS`
-  - Optional `httpVersions` (`["h1", "h2", "h3"]`) and `idleTimeoutSeconds` (`0`–`86400`).
-  - Unlisted paths/methods return HTTP `403`. Include your `health.path` when applying an HTTP policy to a primary endpoint.
-- **gRPC policy (`grpc.services.<pkg.Service>.methods.<Method>`):** 1–32 services, 1–64 methods per service, 256 total methods per endpoint. Both service and method objects accept optional `idleTimeoutSeconds` (`0`–`86400`; inherits method → service → endpoint). Unlisted RPCs return `PERMISSION_DENIED`.
+### Traffic policies (`endpoint.http`, `endpoint.grpc`)
 
-### `access` (Visitor & token gating)
+Guide: [Traffic policies](traffic-policies.md)
 
-Available on services (v1/v2), `kind: function`, and `kind: workflow` (with `api.route`). Requires at least one routed (`public` or `internal`) endpoint.
+Policies need a routed endpoint: allowed on `public` and `internal`, rejected on `private`, `loopback` and `none` ("Traffic policies require a public or internal endpoint"). Not combinable with `proxy.stripPrefix`.
 
-```yaml
-access:
-  mode: invite                    # invite | public
-  invites:                        # optional seed list (max 500 emails); revocations persist across deploys
-    - ada@example.com
-  sessionTTL: 168h                # optional, 5m..720h, default 168h
-  clients: [browser, token]       # optional; defaults to [browser] for plain HTTP services,
-                                  # [token] for gRPC, traffic-policy endpoints, functions, and workflow APIs.
-                                  # gRPC endpoints require "token".
-```
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `http.routes` | map | — | 1–64 routes per endpoint | Default-deny HTTP allowlist; others get `403`. |
+| `http.routes.<n>.path` (**required**) | string | — | exact canonical absolute path in route scope | Matched path. |
+| `http.routes.<n>.protocol` (**required**) | string | — | `http`, `websocket`, `sse`, `streamable-http` | Transport. |
+| `http.routes.<n>.methods` (**required**) | string[] | — | 1–8 unique uppercase; `http`: GET HEAD POST PUT PATCH DELETE OPTIONS; `websocket`: GET (h1) / CONNECT (h2/h3); `sse`: GET OPTIONS; `streamable-http`: GET POST DELETE OPTIONS | Allowed verbs. |
+| `http.routes.<n>.httpVersions` | string[] | — | `h1`, `h2`, `h3` | Per-route versions. |
+| `http.routes.<n>.idleTimeoutSeconds` | int | inherits | 0–86400 | Idle timeout. |
+| `grpc.services` | map | — | 1–32 services | Default-deny RPC allowlist; others get `PERMISSION_DENIED`. |
+| `grpc.services.<svc>.methods` | map | — | 1–64 per service, 256 per endpoint | Allowed methods. |
+| `…idleTimeoutSeconds` | int | inherits method → service → endpoint | 0–86400 | Idle timeout. |
 
-When `mode: public`, `invites`, `sessionTTL`, and `clients` must be omitted.
+### `access`
+
+Guide: [Invite access](invite-access.md)
+
+Accepted on services and workers without `kind` (version 1 and 2), `kind: function` and `kind: workflow` (needs `api.route`). Rejected on `cron` and `memory` ("access is not supported on kind: …"). Needs a routed endpoint. Cannot be combined with `auth.mode: hmac` or `api.auth.mode: hmac`; with function `auth.mode: bearer`, an explicit `clients` must include `token`.
+
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `mode` | string | — | `invite`, `public` | `public` forbids the other fields. |
+| `invites` | string[] | — | ≤ 500 emails | Seed list; revocations persist across deploys. |
+| `sessionTTL` | duration | `168h` | 5m–720h | Browser session lifetime. |
+| `clients` | string[] | `[browser]` for plain HTTP; `[token]` for gRPC, traffic-policy endpoints, functions and workflow APIs | `browser`, `token` | gRPC endpoints require `token`. |
 
 ### `secrets`
 
-Values under `secrets.<ENV_NAME>` must be strings (1–65536 bytes):
+Guide: [Approvals and credentials](approvals-and-credentials.md)
+
+Values are strings of 1–65536 bytes; ≤ 128 entries.
 
 | Syntax | Behavior |
 | --- | --- |
-| `secret://NAME` | References an existing stored Hostlier secret by name (recommended). |
-| `$LOCAL_ENV` | Reads `LOCAL_ENV` from the CLI's local environment and syncs it into an encrypted app-scoped secret before planning. |
-| `$$value` | Escapes a leading `$` to store literal `$value`. |
-| `"literal"` | Syncs the literal string into an encrypted app-scoped secret before planning (avoid committing credentials to Git). |
+| `secret://NAME` | Existing stored secret (`^[A-Za-z_][A-Za-z0-9_.-]{0,127}$`). Recommended. |
+| `$LOCAL_ENV` | Reads a local env var and syncs it into an app-scoped secret. |
+| `$$value` | Literal `$value`. |
+| `literal` | Syncs the literal into an app-scoped secret (avoid committing). |
 
-### `configs.<name>` (Immutable read-only files, v2)
+### `configs.<name>`
 
-| Field | Type | Notes |
-| --- | --- | --- |
-| `mount` | `string` | **Required.** Canonical absolute container path (not `/`, `/proc/*`, `/sys/*`, `/dev/*`; cannot overlap other configs, volumes, binds, or tmpfs). |
-| `file` | `string` | Project-relative UTF-8 file snapshotted by the CLI (choose one of `file`, `content`, or `secret`). |
-| `content` | `string` | Inline UTF-8 literal content (max 64 KiB, non-secret). |
-| `secret` | `secretName` | Stored Hostlier secret mounted as a read-only file. |
-| `mode` | `int` | Optional read-only permission bits (`0444` default, e.g. `0400` or `0444`). Write/execute bits are rejected. |
+Guide: [Container security](container-security.md)
+
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `mount` (**required**) | string | — | absolute; not `/`, `/proc`, `/sys`, `/dev`; no overlap with configs, volumes, binds, tmpfs | Container path. |
+| `file` / `content` / `secret` | string | — | exactly one; `content` ≤ 64 KiB | File source. |
+| `mode` | int | `0444` | read bits only (e.g. `0400`) | Permissions. |
 
 ### `volumes.<name>`, `binds.<name>`, `networks.<name>`
 
-- **`volumes.<name>`:** `{ mount: "/data", size: "5Gi", backup?: { every: "24h", retain: 7, destination?: "s3-prod" } }`. `backup.every` must be `1h`–`744h`, `retain` `1`–`100`.
-- **`binds.<name>` (v2 apps only):** `{ source: "/srv/data", mount: "/app/data", readOnly?: true }`. `source` is an existing path on the server, never uploaded from the laptop.
-- **`networks.<name>` (v2 apps only):** `{ internal?: false, aliases: ["api"], peers: { api: "my-api", db: "my-db" } }`. Every entry in `aliases` must appear in `peers` mapped to this app's `name`.
+Guide: [Databases](databases.md) · [Backup and recovery](backup-and-recovery.md)
+
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `volumes.<n>.mount` / `.size` | string | — | absolute path / size | Persistent volume. Limits app to 1 replica. |
+| `volumes.<n>.backup` | Backup | — | see [backup](#backup) | Scheduled backups. |
+| `binds.<n>.source` / `.mount` | string | — | existing server path / container path | Host bind mount (v2 only). |
+| `binds.<n>.readOnly` | bool | `false` | — | Read-only bind. |
+| `networks.<n>.internal` | bool | `false` | — | No external egress. |
+| `networks.<n>.aliases` / `.peers` | list / map | — | every alias must map to this app in `peers` | Shared bridge network (v2 only). |
 
 ### `dependencies.<name>` and `bindings`
 
-- **`dependencies.<name>`:**
-  - `type`: `"postgres"` | `"redis"` | `"neo4j"`
-  - Provision new: `source: provision`, `storage: "2Gi"`, optional `backup` (`postgres` and `redis` only; forbidden on `neo4j`).
-  - Reuse existing: `source: existing`, `instance: "existing-db-name"` (no `storage` or `backup`).
-- **`bindings.<ENV_NAME>`:**
-  - PostgreSQL / Redis: `<dep>.url` (or `dependencies.<dep>.url`)
-  - Neo4j: `<dep>.uri`, `<dep>.username`, `<dep>.password`
-  - Peer / sidecar URLs (v2): `applications.<app-name>.url`, `sidecars.<sidecar-name>.url`
+Guide: [Databases](databases.md)
 
-### `security` (Confined nonroot container, v2 K3s)
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `type` (**required**) | string | — | `postgres`, `redis`, `neo4j` | Engine. |
+| `source` (**required**) | string | — | `provision`, `existing` | New or reused instance. |
+| `storage` | size | — | `provision` only | Disk size. |
+| `instance` | string | — | `existing` only | Existing instance name. |
+| `backup` | Backup | — | `provision` and not `neo4j` | See [backup](#backup). |
+| `bindings.<ENV>` | string | — | `<dep>.url` (postgres/redis); `<dep>.uri`/`.username`/`.password` (neo4j); `applications.<app>.url`; `sidecars.<name>.url` | Injected env values. |
 
-All of these fields are required together whenever `security` is present, and `resources.memory` must also be set:
+### `backup`
 
-```yaml
-resources:
-  cpu: "1"
-  memory: 512Mi
-security:
-  runAsUser: 1000                # nonroot UID (1..4294967294)
-  runAsGroup: 1000               # nonroot GID (1..4294967294)
-  readOnlyRootFilesystem: true   # must be true
-  noNewPrivileges: true          # must be true
-  noSwap: true                   # must be true
-  dropCapabilities: [ALL]        # must be [ALL]
-  pidsLimit: 512                 # 16..4096
-  seccompConfig: seccomp-profile # optional: name of a nonsecret entry in configs (SCMP_ACT_ERRNO JSON)
-  appArmorProfile: hostlier-app  # optional: host-installed profile starting with "hostlier-"
-  tmpfs:                         # optional: up to 4 mounts, each <= 1Gi
-    /tmp:
-      size: 256Mi
-      mode: 01777                # optional (default 0700)
-```
+Guide: [Backup and recovery](backup-and-recovery.md)
 
-### `sidecars.<name>` (v2 apps only)
+Used by `volumes.*.backup` and `dependencies.*.backup` (provisioned, non-neo4j dependencies only; existing dependencies reject it).
 
-- Max 16 sidecars; names cannot be `app`, `files`, or `auth`.
-- Sidecars share the primary's network namespace (`127.0.0.1`), must use distinct ports, must declare `exposure: loopback` or `exposure: none`, and must declare `health.exec`.
-- Sidecars inherit `swarm` and `dependencies` from the parent and cannot declare their own `sidecars`, `replicas`, `dependencies`, `networks`, `cron`, `workflow`, or `kind`.
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `every` (**required**) | duration | — | 1h–744h | Interval. |
+| `retain` (**required**) | int | — | 1–100 | Copies kept. |
+| `destination` | string | — | `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | Named backup destination. |
+
+### `security`
+
+Guide: [Container security](container-security.md)
+
+All-or-nothing: when `security` is present, every hardening field must be set as shown and `resources.memory` is required. Accepted on version 2 services/workers, functions and container cron. Rejected on version 1, `kind: workflow`, HTTP cron, workflow cron and memory.
+
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `runAsUser` (**required**) | int | — | 1–4294967294 | Nonroot UID. |
+| `runAsGroup` (**required**) | int | — | 1–4294967294 | Nonroot GID. |
+| `readOnlyRootFilesystem` (**required**) | bool | — | `true` | Read-only root. |
+| `noNewPrivileges` (**required**) | bool | — | `true` | Blocks privilege escalation. |
+| `noSwap` (**required**) | bool | — | `true` | Disables swap. |
+| `dropCapabilities` (**required**) | string[] | — | `[ALL]` | Drops all capabilities. |
+| `pidsLimit` (**required**) | int | — | 16–4096 | Process limit. |
+| `seccompConfig` | string | runtime default | name of a nonsecret `configs` entry with default-deny JSON | Custom seccomp. |
+| `appArmorProfile` | string | runtime default | installed profile starting `hostlier-` | Custom AppArmor. |
+| `tmpfs.<path>.size` | size | — | ≤ 1Gi; ≤ 4 mounts | Writable scratch. |
+| `tmpfs.<path>.mode` | int (octal) | `0700` | `0`–`01777` | Directory permissions. |
+
+### `sidecars.<name>`
+
+Guide: [Sandbox sidecars](sandbox-sidecars.md)
+
+At most 16; names cannot be `app`, `files` or `auth`. Sidecars share `127.0.0.1`, need distinct ports, `exposure: loopback` or `none`, and `health.exec`. They inherit `swarm` and `dependencies` and cannot set `swarm`, `sidecars`, `replicas`, `dependencies`, `networks`, `cron`, `workflow` or `kind`.
 
 ### `fused`
 
-Binds an immutable Fused Engine app version and execution-token secret:
+Guide: [Fused](fused.md)
 
-```yaml
-fused:
-  grpcUrl: https://engine.example.com       # https:// or grpcs:// (http/grpc only for loopback)
-  engineUrl: https://engine-api.example.com # optional HTTP(S) origin
-  appId: 550e8400-e29b-41d4-a716-446655440000
-  tokenSecret: fused-app-token              # stored Hostlier secret name
-```
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `grpcUrl` (**required**) | string | — | `https://` or `grpcs://`; `http://`/`grpc://` only for a literal loopback IP | Engine gRPC URL → `FUSED_ENGINE_GRPC_URL`. |
+| `appId` (**required**) | UUID | — | — | Engine app → `FUSED_APP_ID`. |
+| `tokenSecret` (**required**) | string | — | stored secret name | Execution token → secret `FUSED_APP_TOKEN`. |
+| `engineUrl` | string | — | `https://`; `http://` only for a literal loopback IP | HTTP origin → `FUSED_ENGINE_URL`. |
 
-Automatically injects `FUSED_ENGINE_GRPC_URL`, `FUSED_APP_ID`, optional `FUSED_ENGINE_URL` into `env`, and `FUSED_APP_TOKEN` into `secrets` (conflicts with manually set keys are rejected).
+Manually set env or secret keys that clash with the injected names are rejected. A hostname such as `localhost` does not count as loopback.
 
-### `workflow` (Deployment package workflow graph)
+### `workflow` (deployment steps)
 
-Runs 1–32 server-installed controller package steps around rollout:
+Guide: [Products and workflows](products-and-workflows.md)
 
-```yaml
-workflow:
-  product:                    # optional release metadata
-    name: billing
-    revision: "2026.12.01"
-  productPolicy:              # optional retained capacity guardrails
-    maxReplicas: 5
-    allowZero: false
-    maxCPU: 4
-    maxMemoryBytes: 4294967296
-  steps:
-    - id: migrate
-      package: db-migrator
-      phase: beforeDeploy     # optional: beforeDeploy | afterSuccess
-      # hook: project-deploy  # optional (requires phase: beforeDeploy)
-      # lifecycle: managed    # optional (only when phase is omitted)
-      needs: []               # direct predecessor step IDs
-      config:
-        target: prod
-      secrets:
-        DB_PASS: db-password
-      inputs: {}              # map of alias -> "<neededStepId>.<outputKey>"
-  bindings:                   # optional: map of ENV_NAME -> "<stepId>.<outputKey>"
-    MIGRATION_VERSION: migrate.version
-```
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `product.name` / `product.revision` | string | — | — | Release metadata. |
+| `productPolicy.maxReplicas` / `allowZero` / `maxCPU` / `maxMemoryBytes` | int / bool | — | — | Retained capacity guardrails (needed by `autoscaling`). |
+| `steps` | list | — | 1–32 | Controller package steps. |
+| `steps[].id` (**required**) | identifier | — | unique | Step ID. |
+| `steps[].package` (**required**) | identifier | — | installed package | Package to run. |
+| `steps[].phase` | string | — | `beforeDeploy`, `afterSuccess` | When the step runs. |
+| `steps[].hook` | string | — | `project-deploy` (requires `phase: beforeDeploy`) | Package entry point; the package must provide the hook (`WORKFLOW_CAPABILITY`). |
+| `steps[].lifecycle` | string | — | `managed`; only without `phase` | Managed lifecycle step. |
+| `steps[].needs` | string[] | — | step IDs | Predecessors. |
+| `steps[].config` / `secrets` / `inputs` | map | — | inputs: `"<step>.<output>"` | Step parameters. |
+| `bindings.<ENV>` | string | — | `"<step>.<output>"` | Inject step outputs as env. |
+
+### `packages`
+
+Guide: [Package project](package-project.md)
+
+`packages.<NAME>` holds local authoring settings for a package, resolved by the CLI against the package contract and never sent to the controller. Controller packages accept `config` (map), `secrets` (map of env → secret name) and `bindings` (map of env → binding).
 
 ---
 
@@ -623,6 +661,6 @@ http:
 2. **Valid `endpoint.protocol` values** are `http`, `https`, `h2c`, `grpc`, `grpcs` — there is **no** `tcp`.
 3. **Private services, workers, sidecars, and non-`http` primary endpoints require `health.exec`** (not `health.path`).
 4. **Never pass `kind: service`** — services and workers omit `kind` entirely (`version: 2` + optional `workload: service | worker`).
-5. **Do not use `requests` or `autoscaling` on `version: 2` services** — HPA autoscaling currently requires `version: 1`.
+5. **Do not use `requests` or `autoscaling` on `version: 2` services** — HPA autoscaling requires `version: 1` and a retained `workflow.productPolicy`.
 6. **Do not use `binds` or `networks` on `version: 1`** — they require `version: 2` applications.
 7. **Always validate offline** with `hostlier validate --file .hostlier` before planning or deploying.
