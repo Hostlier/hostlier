@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"hostlier/internal/client"
 	"hostlier/internal/model"
@@ -33,6 +34,9 @@ func (s *session) serverSSH() error {
 		return err
 	}
 	// Revocation uses the controller approval path, never remote sudo.
+	if s.flags["sudo-revoke"] != "" || (s.target == "revoke" && s.flags["sudo"] != "") {
+		return s.revokeShellSudo(profile, box, connection)
+	}
 	if s.target == "revoke" {
 		return s.revokeShell(profile, box, connection)
 	}
@@ -40,9 +44,17 @@ func (s *session) serverSSH() error {
 	if s.target == "configure" {
 		return s.configureShell(profile, box, connection)
 	}
-	// A missing setup connection is provisioned through the saved owner login.
-	if s.target == "enable" || connection.Destination == "" {
-		connection, err = s.enrollShell(profile, box)
+	wantSudo := s.flags["sudo"] != "" || s.flags["root"] != ""
+	sudoDuration, err := s.requestedSSHSudoDuration(wantSudo)
+	if err != nil {
+		return err
+	}
+	if wantSudo && connection.Destination != "" && !connection.Managed {
+		return model.Err("SSH_NOT_MANAGED", "--sudo and --root apply to Hostlier-managed SSH accounts; use your SSH user's sudo directly or --ssh root@HOST")
+	}
+	// A missing setup connection or expired sudo elevation is provisioned through the saved owner login.
+	if s.target == "enable" || connection.Destination == "" || (wantSudo && s.needsSudoGrant(connection)) {
+		connection, err = s.enrollShell(profile, box, wantSudo, sudoDuration)
 		if err != nil {
 			return err
 		}
@@ -61,24 +73,78 @@ func (s *session) serverSSH() error {
 
 // validateServerSSH keeps command arguments behind an explicit option boundary.
 func (s *session) validateServerSSH() error {
-	// Validate every configured value at this trust boundary.
 	for flag := range s.flags {
-		// The same SSH config and destination options work during setup and ordinary use.
 		switch flag {
-		// Keep this operation within the validated SSH contract.
-		case "server", "ssh", "ssh-config", "tty", "json", "toon":
-		// Keep this operation within the validated SSH contract.
+		case "server", "ssh", "ssh-config", "tty", "sudo", "root", "sudo-revoke", "for", "json", "toon":
 		default:
 			return model.Err("ARGUMENTS", "Unsupported SSH option --"+flag)
 		}
 	}
-	if len(s.parsed.args) > 3 || !map[string]bool{"": true, "configure": true, "enable": true, "revoke": true}[s.target] {
-		return model.Err("ARGUMENTS", "Use server ssh [--server PROFILE] -- COMMAND ARG... or server ssh configure --ssh USER@HOST")
+	if len(s.parsed.args) > 3 {
+		return model.Err("ARGUMENTS", "Use server ssh [--server PROFILE] [--root|--sudo [--for 1h]] [-- COMMAND ARG...] or server ssh configure --ssh USER@HOST")
+	}
+	wantSudo := s.flags["sudo"] != "" || s.flags["root"] != ""
+	if s.flags["for"] != "" && !wantSudo {
+		return model.Err("ARGUMENTS", "--for requires --sudo or --root")
+	}
+	if s.flags["sudo-revoke"] != "" {
+		if wantSudo || s.flags["ssh"] != "" || s.flags["ssh-config"] != "" || s.flags["tty"] != "" || s.parsed.remoteArgs != nil || (s.target != "" && s.target != "revoke") {
+			return model.Err("ARGUMENTS", "--sudo-revoke cannot be combined with connection, elevation or command options")
+		}
+		return nil
 	}
 	if s.target != "" && (s.parsed.remoteArgs != nil || s.flags["tty"] != "") {
 		return model.Err("ARGUMENTS", "SSH configuration cannot run a command or allocate a terminal")
 	}
-	return nil
+	switch s.target {
+	case "", "enable":
+		if s.flags["ssh"] != "" && wantSudo {
+			return model.Err("ARGUMENTS", "--sudo and --root apply to Hostlier-managed SSH accounts; connect directly with --ssh root@HOST instead")
+		}
+		return nil
+	case "configure":
+		if wantSudo {
+			return model.Err("ARGUMENTS", "server ssh configure cannot be combined with --sudo, --root, --for or --sudo-revoke")
+		}
+		return nil
+	case "revoke":
+		if s.flags["root"] != "" || s.flags["for"] != "" {
+			return model.Err("ARGUMENTS", "Use server ssh revoke --sudo (or --sudo-revoke) to drop sudo only, or server ssh revoke to remove SSH access")
+		}
+		return nil
+	default:
+		return model.Err("ARGUMENTS", "Use server ssh [--server PROFILE] [--root|--sudo [--for 1h]] [-- COMMAND ARG...] or server ssh configure --ssh USER@HOST")
+	}
+}
+
+// requestedSSHSudoDuration parses an optional --for duration for managed sudo elevation.
+func (s *session) requestedSSHSudoDuration(wantSudo bool) (time.Duration, error) {
+	if !wantSudo {
+		return 0, nil
+	}
+	if raw := strings.TrimSpace(s.flags["for"]); raw != "" {
+		d, err := parseDuration(raw)
+		if err != nil {
+			return 0, model.Err("ARGUMENTS", "--for must be a valid duration between 1m and 24h (e.g. 30m, 1h)")
+		}
+		if d < model.MinSSHSudoDuration || d > model.MaxSSHSudoDuration {
+			return 0, model.Err("ARGUMENTS", "SSH sudo --for must be between 1m and 24h")
+		}
+		return d, nil
+	}
+	return model.DefaultSSHSudoDuration, nil
+}
+
+// needsSudoGrant reports whether a fresh controller-approved sudo grant is needed before connecting.
+func (s *session) needsSudoGrant(connection client.SSHConnection) bool {
+	if s.flags["for"] != "" {
+		return true
+	}
+	now := time.Now()
+	if s.options.Now != nil {
+		now = s.options.Now()
+	}
+	return connection.SudoExpiresAt <= now.Add(time.Minute).UnixMilli()
 }
 
 // savedSSHConnection selects profile/box metadata without loading Hostlier credentials.
@@ -138,10 +204,18 @@ func (s *session) shellSSHArguments(c client.SSHConnection) []string {
 		args = append(args, "-p", fmt.Sprint(c.Port))
 	}
 	args = append(args, "--", c.Destination)
-	if len(s.parsed.remoteArgs) > 0 {
-		quoted := make([]string, len(s.parsed.remoteArgs))
+	remoteArgs := s.parsed.remoteArgs
+	if s.flags["root"] != "" {
+		if len(remoteArgs) == 0 {
+			remoteArgs = []string{"sudo", "-i"}
+		} else {
+			remoteArgs = append([]string{"sudo", "--"}, remoteArgs...)
+		}
+	}
+	if len(remoteArgs) > 0 {
+		quoted := make([]string, len(remoteArgs))
 		// Validate every configured value at this trust boundary.
-		for i, arg := range s.parsed.remoteArgs {
+		for i, arg := range remoteArgs {
 			quoted[i] = quoteSSHArgument(arg)
 		}
 		args = append(args, strings.Join(quoted, " "))

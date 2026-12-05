@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -19,16 +20,28 @@ import (
 	"hostlier/internal/sshidentity"
 )
 
-// enrollShell requests an approved unprivileged account through the existing controller login.
-func (s *session) enrollShell(profile, box string) (client.SSHConnection, error) {
+// connectManagedProfile connects to a direct controller profile and verifies an optional capability.
+func (s *session) connectManagedProfile(profile, feature string) error {
+	s.flags["server"] = profile
+	if err := s.connectRemote(); err != nil {
+		return err
+	}
+	if feature != "" {
+		return s.requireControllerCapability(feature)
+	}
+	return nil
+}
+
+// enrollShell requests an approved managed SSH account (optionally with temporary sudo) through the existing controller login.
+func (s *session) enrollShell(profile, box string, sudo bool, sudoDuration time.Duration) (client.SSHConnection, error) {
 	if box != "" {
 		return client.SSHConnection{}, model.Err("SSH_NOT_CONFIGURED", "For fleet boxes reuse setup SSH with server ssh configure --ssh USER@HOST; managed enrollment requires a direct controller profile")
 	}
-	s.flags["server"] = profile
-	if err := s.connectRemote(); err != nil {
-		return client.SSHConnection{}, err
+	feature := "sshAccess"
+	if sudo {
+		feature = "sshSudo"
 	}
-	if err := s.requireControllerCapability("sshAccess"); err != nil {
+	if err := s.connectManagedProfile(profile, feature); err != nil {
 		return client.SSHConnection{}, err
 	}
 	p, err := s.store.List()
@@ -44,8 +57,13 @@ func (s *session) enrollShell(profile, box string) (client.SSHConnection, error)
 	if err != nil {
 		return client.SSHConnection{}, err
 	}
+	req := model.SSHAccessRequest{PublicKey: public}
+	if sudo {
+		req.Sudo = true
+		req.SudoDurationSeconds = int64(sudoDuration / time.Second)
+	}
 	var access model.SSHAccess
-	if err = s.request("POST", "/v1/controller/ssh", model.SSHAccessRequest{PublicKey: public}, &access); err != nil {
+	if err = s.request("POST", "/v1/controller/ssh", req, &access); err != nil {
 		return client.SSHConnection{}, err
 	}
 	connection, err := shellConnection(identity, keyPath, public, access)
@@ -113,13 +131,30 @@ func createShellKey(path string) (string, error) {
 	return string(ssh.MarshalAuthorizedKey(key)), nil
 }
 
+// revokeShellSudo removes temporary sudo elevation while keeping managed unprivileged SSH access active.
+func (s *session) revokeShellSudo(profile, box string, connection client.SSHConnection) error {
+	if box != "" || !connection.Managed {
+		return model.Err("SSH_NOT_MANAGED", "Only controller-provisioned SSH sudo elevation can be revoked here")
+	}
+	if err := s.connectManagedProfile(profile, "sshSudo"); err != nil {
+		return err
+	}
+	if err := s.request("DELETE", "/v1/controller/ssh/sudo", nil, nil); err != nil {
+		return err
+	}
+	connection.SudoExpiresAt = 0
+	if err := s.store.SaveSSH(profile, "", connection); err != nil {
+		return err
+	}
+	return s.print(map[string]bool{"sudoRevoked": true})
+}
+
 // revokeShell closes managed access through the approved API without needing a working SSH login.
 func (s *session) revokeShell(profile, box string, connection client.SSHConnection) error {
 	if box != "" || !connection.Managed {
 		return model.Err("SSH_NOT_MANAGED", "Only controller-provisioned SSH access can be revoked here")
 	}
-	s.flags["server"] = profile
-	if err := s.connectRemote(); err != nil {
+	if err := s.connectManagedProfile(profile, ""); err != nil {
 		return err
 	}
 	if err := s.request("DELETE", "/v1/controller/ssh", nil, nil); err != nil {
@@ -172,7 +207,7 @@ func shellConnection(identity client.Profile, keyPath, public string, access mod
 	if net.ParseIP(host) != nil && net.ParseIP(host).To4() == nil {
 		destination = "[" + host + "]"
 	}
-	return client.SSHConnection{Destination: access.User + "@" + destination, IdentityFile: keyPath, KnownHostsFile: known, Port: access.Port, Managed: true}, nil
+	return client.SSHConnection{Destination: access.User + "@" + destination, IdentityFile: keyPath, KnownHostsFile: known, Port: access.Port, Managed: true, SudoExpiresAt: access.SudoExpiresAt}, nil
 }
 
 // writeShellHostPin atomically replaces a public host pin without following an existing file link.

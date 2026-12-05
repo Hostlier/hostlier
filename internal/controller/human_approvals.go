@@ -139,7 +139,7 @@ func (c *Controller) humanReview(request humanRequest, actor string) (json.RawMe
 		return c.controllerUpdateReview(request, actor, review)
 	}
 	// SSH provisioning review shows the actual key fingerprint and OS privilege boundary.
-	if request.Path == "/v1/controller/ssh" {
+	if request.Path == "/v1/controller/ssh" || request.Path == "/v1/controller/ssh/sudo" {
 		return c.sshAccessReview(request, actor, review)
 	}
 	parts := strings.Split(strings.Trim(request.Path, "/"), "/")

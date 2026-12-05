@@ -269,6 +269,7 @@ func (c *Controller) Listen(o ListenOptions) error {
 	c.listeners = listeners
 	c.log("Controller listeners ready", "", "info")
 	c.startManagedCollector(o)
+	c.startSSHSudoSweeper()
 	if err := c.store.Save(c.state); err != nil {
 		return err
 	}

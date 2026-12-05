@@ -10,6 +10,7 @@ type SSHConnection struct {
 	KnownHostsFile string `json:"knownHostsFile,omitempty"`
 	Port           int    `json:"port,omitempty"`
 	Managed        bool   `json:"managed,omitempty"`
+	SudoExpiresAt  int64  `json:"sudoExpiresAt,omitempty"`
 }
 
 // SaveSSH associates a previously reviewed connection with a named profile or box.

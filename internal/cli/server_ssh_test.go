@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"hostlier/internal/client"
 )
@@ -156,7 +157,13 @@ func managedSSHRequester(hostKey ssh.PublicKey) *fakeClient {
 		switch c.path {
 		// Return only the protocol result selected by this fixture.
 		case "/v1/controller/capabilities":
-			return map[string]bool{"sshAccess": true}, nil
+			return map[string]bool{"sshAccess": true, "sshSudo": true}, nil
+		// Return only the protocol result selected by this fixture.
+		case "/v1/controller/ssh/sudo":
+			if c.method == "DELETE" {
+				return map[string]bool{"sudoRevoked": true}, nil
+			}
+			return nil, fmt.Errorf("unexpected method %s on %s", c.method, c.path)
 		// Return only the protocol result selected by this fixture.
 		case "/v1/controller/ssh":
 			if c.method == "DELETE" {
@@ -171,7 +178,11 @@ func managedSSHRequester(hostKey ssh.PublicKey) *fakeClient {
 			if err != nil {
 				return nil, err
 			}
-			return model.SSHAccess{User: sshidentity.UserName("device"), Port: 2222, HostKey: string(ssh.MarshalAuthorizedKey(hostKey)), Fingerprint: fingerprint}, nil
+			res := model.SSHAccess{User: sshidentity.UserName("device"), Port: 2222, HostKey: string(ssh.MarshalAuthorizedKey(hostKey)), Fingerprint: fingerprint, Sudo: input.Sudo}
+			if d, err := input.SudoDuration(); err == nil && input.Sudo {
+				res.SudoExpiresAt = time.Now().Add(d).UnixMilli()
+			}
+			return res, nil
 		// Return only the protocol result selected by this fixture.
 		default:
 			return nil, fmt.Errorf("unexpected endpoint %s", c.path)
@@ -198,3 +209,121 @@ func checkManagedSSHFiles(t *testing.T, connection client.SSHConnection) {
 
 // validFixtureBox makes the expected fleet selection explicit in the routing fixture.
 func validFixtureBox(selection, box string) bool { return selection == "prod" || box == "box" }
+
+// TestManagedSSHSudoAndRootMode verifies opt-in temporary sudo grants, root shell command wrapping, reuse and revocation.
+func TestManagedSSHSudoAndRootMode(t *testing.T) {
+	home := t.TempDir()
+	store := client.NewStore(home)
+	if err := store.Save("prod", "https://prod.example.com", "device", "token"); err != nil {
+		t.Fatal(err)
+	}
+	hostPublic, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostKey, err := ssh.NewPublicKey(hostPublic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := managedSSHRequester(hostKey)
+
+	// Fake ssh prints the final remote command string so we can assert exact sudo wrapping.
+	bin := t.TempDir()
+	script := "#!/bin/sh\nfor arg do last=$arg; done\nprintf '%s' \"$last\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	opts := Options{Home: home, Client: f}
+
+	// 1. Enable temporary sudo for 30m and persist sudoExpiresAt.
+	if _, err := invoke([]string{"server", "ssh", "enable", "--sudo", "--for", "30m"}, "", opts); err != nil {
+		t.Fatalf("enable --sudo failed: %v", err)
+	}
+	p, err := store.List()
+	if err != nil || !p.SSH["prod"].Managed || p.SSH["prod"].SudoExpiresAt == 0 {
+		t.Fatalf("expected persisted sudoExpiresAt, got %+v err=%v", p.SSH["prod"], err)
+	}
+	grantCount := 0
+	for _, c := range f.calls {
+		if c.method == "POST" && c.path == "/v1/controller/ssh" {
+			grantCount++
+			raw, _ := json.Marshal(c.body)
+			var req model.SSHAccessRequest
+			_ = json.Unmarshal(raw, &req)
+			if !req.Sudo || req.SudoDurationSeconds != 1800 {
+				t.Fatalf("expected sudo=true duration=1800, got %+v", req)
+			}
+		}
+	}
+	if grantCount != 1 {
+		t.Fatalf("expected 1 sudo grant, got %d", grantCount)
+	}
+
+	// 2. `server ssh --root` reuses the active sudo grant without re-requesting approval and runs `sudo -i`.
+	out, err := invoke([]string{"server", "ssh", "--root"}, "", opts)
+	if err != nil {
+		t.Fatalf("server ssh --root failed: %v", err)
+	}
+	if out != "'sudo' '-i'" {
+		t.Fatalf("expected interactive root command 'sudo' '-i', got %q", out)
+	}
+
+	// 3. `server ssh --root -- id -u` wraps remote command with `sudo --`.
+	out, err = invoke([]string{"server", "ssh", "--root", "--", "id", "-u"}, "", opts)
+	if err != nil {
+		t.Fatalf("server ssh --root -- id -u failed: %v", err)
+	}
+	if out != "'sudo' '--' 'id' '-u'" {
+		t.Fatalf("expected root command 'sudo' '--' 'id' '-u', got %q", out)
+	}
+
+	// Still only 1 controller grant because the 30m window is active.
+	postCount := 0
+	for _, c := range f.calls {
+		if c.method == "POST" && c.path == "/v1/controller/ssh" {
+			postCount++
+		}
+	}
+	if postCount != 1 {
+		t.Fatalf("expected active sudo grant to be reused without extra POST, got %d", postCount)
+	}
+
+	// 4. Revoke sudo only via --sudo-revoke: keeps managed SSH connection intact and clears sudoExpiresAt.
+	if _, err := invoke([]string{"server", "ssh", "--sudo-revoke"}, "", opts); err != nil {
+		t.Fatalf("--sudo-revoke failed: %v", err)
+	}
+	p, err = store.List()
+	if err != nil || !p.SSH["prod"].Managed || p.SSH["prod"].SudoExpiresAt != 0 {
+		t.Fatalf("expected managed SSH retained with cleared sudoExpiresAt, got %+v err=%v", p.SSH["prod"], err)
+	}
+
+	// 5. After sudo revocation, `server ssh --root` requests a fresh default (1h) sudo grant.
+	if _, err := invoke([]string{"server", "ssh", "--root"}, "", opts); err != nil {
+		t.Fatalf("server ssh --root after revoke failed: %v", err)
+	}
+	postCount = 0
+	for _, c := range f.calls {
+		if c.method == "POST" && c.path == "/v1/controller/ssh" {
+			postCount++
+		}
+	}
+	if postCount != 2 {
+		t.Fatalf("expected fresh sudo grant after revoke, got %d POSTs", postCount)
+	}
+
+	// 6. Reject invalid flag combinations.
+	for _, bad := range [][]string{
+		{"server", "ssh", "--for", "1h"},
+		{"server", "ssh", "--sudo", "--for", "10s"},
+		{"server", "ssh", "--sudo", "--for", "48h"},
+		{"server", "ssh", "--root", "--ssh", "root@example.com"},
+		{"server", "ssh", "--sudo-revoke", "--root"},
+		{"server", "ssh", "configure", "--ssh", "root@example.com", "--sudo"},
+		{"server", "ssh", "revoke", "--root"},
+	} {
+		if _, err := invoke(bad, "", opts); err == nil {
+			t.Fatalf("expected invalid args %v to fail", bad)
+		}
+	}
+}

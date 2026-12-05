@@ -89,7 +89,7 @@ func (c *Controller) maintenanceAdministrator(actor string) error {
 func (c *Controller) maintenanceRead(r *http.Request, actor string, generation int64) (any, error) {
 	// Capabilities let a newer CLI explain the one-time bootstrap requirement.
 	if r.URL.Path == "/v1/controller/capabilities" {
-		return map[string]bool{"sshAccess": c.opts.SSHAccess != nil, "updates": c.opts.Maintenance != nil}, nil
+		return map[string]bool{"sshAccess": c.opts.SSHAccess != nil, "sshSudo": c.opts.SSHAccess != nil, "updates": c.opts.Maintenance != nil}, nil
 	}
 	// Embedded/test controllers cannot accidentally gain privileged execution.
 	if c.opts.Maintenance == nil {
@@ -129,8 +129,8 @@ func writeMaintenanceResult(w http.ResponseWriter, value any, err error) {
 
 // apiControllerMaintenance is reachable through the normal independent approval boundary.
 func (c *Controller) apiControllerMaintenance(r *http.Request, p []string, actor string) (any, error) {
-	// Native shell enrollment has its own owner-only approval contract.
-	if r.URL.Path == "/v1/controller/ssh" {
+	// Native shell enrollment and sudo revocation have their own owner-only approval contracts.
+	if r.URL.Path == "/v1/controller/ssh" || r.URL.Path == "/v1/controller/ssh/sudo" {
 		return c.apiSSHAccess(r, actor)
 	}
 	// No migration execution or arbitrary process launch is exposed remotely.

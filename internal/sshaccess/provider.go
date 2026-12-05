@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -20,20 +21,28 @@ import (
 
 // Provider keeps account ownership records private and outside the user's writable workspace.
 type Provider struct {
-	StateDir string
-	mu       sync.Mutex
+	StateDir   string
+	Now        func() time.Time
+	SudoersDir string
+	mu         sync.Mutex
 }
 
 // account is a durable ownership record; ambiguous or foreign accounts are never adopted.
 type account struct {
-	User      string
-	UID       int
-	PublicKey string
+	User          string
+	UID           int
+	PublicKey     string
+	SudoExpiresAt int64 `json:"SudoExpiresAt,omitempty"`
 }
 
-const homes = "/var/lib/hostlier-shells"
+const (
+	homes             = "/var/lib/hostlier-shells"
+	defaultSudoersDir = "/etc/sudoers.d"
+)
 
-// Grant creates a non-sudo user or rotates only the key of a previously owned account.
+var managedUserRE = regexp.MustCompile(`^hlssh-[0-9a-f]{16}$`)
+
+// Grant creates a managed SSH user or rotates its key, optionally enabling bounded temporary sudo.
 func (p *Provider) Grant(ctx context.Context, actor string, input model.SSHAccessRequest) (model.SSHAccess, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -41,8 +50,18 @@ func (p *Provider) Grant(ctx context.Context, actor string, input model.SSHAcces
 	if err != nil {
 		return model.SSHAccess{}, err
 	}
+	sudoDuration, err := input.SudoDuration()
+	if err != nil {
+		return model.SSHAccess{}, err
+	}
 	if err = p.prepare(); err != nil {
 		return model.SSHAccess{}, err
+	}
+	var visudo string
+	if input.Sudo {
+		if visudo, err = p.validateSudoHost(); err != nil {
+			return model.SSHAccess{}, err
+		}
 	}
 	name := sshidentity.UserName(actor)
 	hostKey, port, err := inspectSSHD(ctx, name)
@@ -61,18 +80,40 @@ func (p *Provider) Grant(ctx context.Context, actor string, input model.SSHAcces
 	if _, err = command(ctx, "/usr/sbin/usermod", "--lock", "--shell", managedLoginShell(), name); err != nil {
 		return model.SSHAccess{}, err
 	}
+	var sudoExpiresAt int64
+	if input.Sudo {
+		expires := p.now().Add(sudoDuration).UTC()
+		if err = p.installSudoers(ctx, visudo, name, expires); err != nil {
+			return model.SSHAccess{}, err
+		}
+		sudoExpiresAt = expires.UnixMilli()
+	} else if err = p.removeSudoers(name); err != nil {
+		return model.SSHAccess{}, err
+	}
 	if err = atomic(filepath.Join(home, ".ssh", "authorized_keys"), []byte("restrict,pty "+public+"\n"), 0644); err != nil {
+		if input.Sudo {
+			_ = p.removeSudoers(name)
+		}
 		return model.SSHAccess{}, err
 	}
 	a.PublicKey = public
+	a.SudoExpiresAt = sudoExpiresAt
 	if err = p.save(a); err != nil {
 		_ = os.Remove(filepath.Join(home, ".ssh", "authorized_keys"))
+		_ = p.removeSudoers(name)
 		return model.SSHAccess{}, err
 	}
-	return model.SSHAccess{User: name, Port: port, HostKey: hostKey, Fingerprint: fingerprint}, nil
+	return model.SSHAccess{
+		User:          name,
+		Port:          port,
+		HostKey:       hostKey,
+		Fingerprint:   fingerprint,
+		Sudo:          input.Sudo,
+		SudoExpiresAt: sudoExpiresAt,
+	}, nil
 }
 
-// Revoke removes login authority and terminates processes without deleting retained user data.
+// Revoke removes login authority, sudo elevation and terminates processes without deleting retained user data.
 func (p *Provider) Revoke(ctx context.Context, actor string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -91,6 +132,9 @@ func (p *Provider) Revoke(ctx context.Context, actor string) error {
 	if err = verifyAccountIdentity(ctx, a); err != nil {
 		return err
 	}
+	if err = p.clearSudoLocked(&a); err != nil {
+		return err
+	}
 	home := filepath.Join(homes, name)
 	if err = atomic(filepath.Join(home, ".ssh", "authorized_keys"), nil, 0644); err != nil {
 		return err
@@ -104,6 +148,78 @@ func (p *Provider) Revoke(ctx context.Context, actor string) error {
 		err = nil
 	}
 	return err
+}
+
+// RevokeSudo removes temporary root elevation for actor while keeping unprivileged SSH login intact.
+func (p *Provider) RevokeSudo(ctx context.Context, actor string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := p.prepare(); err != nil {
+		return err
+	}
+	name := sshidentity.UserName(actor)
+	a, err := p.read(name)
+	if os.IsNotExist(err) {
+		return p.removeSudoers(name)
+	}
+	if err != nil {
+		return err
+	}
+	if err = verifyAccountIdentity(ctx, a); err != nil {
+		return err
+	}
+	return p.clearSudoLocked(&a)
+}
+
+// SweepExpiredSudo removes any expired (or orphaned) Hostlier-managed sudoers drop-ins.
+func (p *Provider) SweepExpiredSudo(ctx context.Context, now time.Time) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	dir := filepath.Join(p.StateDir, "ssh-access")
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var firstErr error
+	nowMs := now.UnixMilli()
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		name := strings.TrimSuffix(entry.Name(), ".json")
+		if !managedUserRE.MatchString(name) {
+			continue
+		}
+		a, err := p.read(name)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if a.SudoExpiresAt > 0 && nowMs < a.SudoExpiresAt {
+			continue
+		}
+		if err := p.clearSudoLocked(&a); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// clearSudoLocked deletes a managed user's sudoers drop-in and clears persisted sudo expiry metadata.
+func (p *Provider) clearSudoLocked(a *account) error {
+	if err := p.removeSudoers(a.User); err != nil {
+		return err
+	}
+	if a.SudoExpiresAt != 0 {
+		a.SudoExpiresAt = 0
+		return p.save(*a)
+	}
+	return nil
 }
 
 // prepare refuses unsupported or unprotected installations before modifying host accounts.
@@ -207,11 +323,17 @@ func (p *Provider) save(a account) error {
 
 // atomic replaces only a controller-owned directory entry and syncs complete bytes before publication.
 func atomic(path string, data []byte, mode os.FileMode) error {
+	return atomicValidated(path, data, mode, nil)
+}
+
+// atomicValidated writes a dot-prefixed temp file, optionally validates it, and atomically publishes it.
+func atomicValidated(path string, data []byte, mode os.FileMode, validate func(string) error) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".ssh-access-*")
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
+	tmp := f.Name()
+	defer os.Remove(tmp)
 	if err = f.Chmod(mode); err == nil {
 		_, err = f.Write(data)
 	}
@@ -225,7 +347,12 @@ func atomic(path string, data []byte, mode os.FileMode) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	if err = os.Rename(f.Name(), path); err != nil {
+	if validate != nil {
+		if err = validate(tmp); err != nil {
+			return err
+		}
+	}
+	if err = os.Rename(tmp, path); err != nil {
 		return err
 	}
 	d, err := os.Open(filepath.Dir(path))
@@ -349,6 +476,93 @@ func selectLoginShell(etcShells string, hasShellsFile bool, executable func(stri
 func isExecutableFile(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0
+}
+
+// now returns the configured clock or the wall clock.
+func (p *Provider) now() time.Time {
+	if p.Now != nil {
+		return p.Now()
+	}
+	return time.Now()
+}
+
+// sudoersDir returns the configured sudoers.d directory or the Linux default.
+func (p *Provider) sudoersDir() string {
+	if p.SudoersDir != "" {
+		return p.SudoersDir
+	}
+	return defaultSudoersDir
+}
+
+// sudoersFilePath validates a managed SSH account name and returns its sudoers.d drop-in path.
+func sudoersFilePath(dir, user string) (string, error) {
+	if !managedUserRE.MatchString(user) {
+		return "", model.Err("SSH_ACCOUNT", "Invalid managed SSH account name")
+	}
+	return filepath.Join(dir, "hostlier-ssh-"+user), nil
+}
+
+// formatSudoersRule renders a minimal sudoers drop-in granting passwordless root to one managed user.
+func formatSudoersRule(user string, expires time.Time) (string, error) {
+	if !managedUserRE.MatchString(user) {
+		return "", model.Err("SSH_ACCOUNT", "Invalid managed SSH account name")
+	}
+	return fmt.Sprintf("# Managed by Hostlier (expires %s)\n%s ALL=(ALL:ALL) NOPASSWD: ALL\n", expires.UTC().Format(time.RFC3339), user), nil
+}
+
+// validateSudoHost verifies sudo, visudo and a root-protected sudoers.d directory before granting elevation.
+func (p *Provider) validateSudoHost() (string, error) {
+	if findExecutable("/usr/bin/sudo", "/bin/sudo") == "" {
+		return "", model.Err("SSH_SUDO_UNAVAILABLE", "sudo is not installed on this server")
+	}
+	visudo := findExecutable("/usr/sbin/visudo", "/usr/bin/visudo")
+	if visudo == "" {
+		return "", model.Err("SSH_SUDO_UNAVAILABLE", "visudo is not installed on this server")
+	}
+	if err := protectedDirectory(p.sudoersDir()); err != nil {
+		return "", model.Err("SSH_SUDO_UNAVAILABLE", "Protected /etc/sudoers.d directory is required for sudo access")
+	}
+	return visudo, nil
+}
+
+// installSudoers validates a temporary sudoers drop-in with visudo before atomically publishing it.
+func (p *Provider) installSudoers(ctx context.Context, visudo, user string, expires time.Time) error {
+	target, err := sudoersFilePath(p.sudoersDir(), user)
+	if err != nil {
+		return err
+	}
+	rule, err := formatSudoersRule(user, expires)
+	if err != nil {
+		return err
+	}
+	return atomicValidated(target, []byte(rule), 0440, func(tmp string) error {
+		if _, err := command(ctx, visudo, "-cf", tmp); err != nil {
+			return model.Err("SSH_SUDO_UNAVAILABLE", "Sudoers validation failed")
+		}
+		return nil
+	})
+}
+
+// removeSudoers deletes a managed user's sudoers.d drop-in if present.
+func (p *Provider) removeSudoers(user string) error {
+	target, err := sudoersFilePath(p.sudoersDir(), user)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// findExecutable returns the first existing executable path from candidates.
+func findExecutable(candidates ...string) string {
+	for _, candidate := range candidates {
+		if isExecutableFile(candidate) {
+			return candidate
+		}
+	}
+	return ""
 }
 
 // verifyAccountIdentity prevents revocation from killing a replacement or foreign Linux identity.
