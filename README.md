@@ -44,7 +44,7 @@ The script downloads the matching release archive for your server architecture (
 
 ### 2. Install the CLI on your laptop
 
-Works on macOS (Apple Silicon and Intel) and Linux (`amd64` and `arm64`):
+**macOS** (Apple Silicon and Intel) and **Linux** (`amd64` and `arm64`):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Hostlier/hostlier/main/scripts/install-cli.sh | sh
@@ -52,7 +52,15 @@ curl -fsSL https://raw.githubusercontent.com/Hostlier/hostlier/main/scripts/inst
 
 The script downloads the matching CLI archive from [GitHub Releases](https://github.com/Hostlier/hostlier/releases/latest), verifies its SHA-256 checksum, installs `hostlier` (with its companion files) under `~/.local/share/hostlier`, and links it to `~/.local/bin/hostlier`.
 
-Both install scripts accept `--version vX.Y.Z` to pin a specific release tag.
+**Windows** (10 21H2+ or 11): install natively from PowerShell, no administrator rights needed:
+
+```powershell
+irm https://raw.githubusercontent.com/Hostlier/hostlier/main/scripts/install-cli.ps1 | iex
+```
+
+This installs `hostlier.exe` to `%LOCALAPPDATA%\Programs\Hostlier` and adds it to your `PATH`. You can also use the Linux command above inside WSL 2. Windows support is new; see [Use Hostlier from Windows](docs/guides/windows.md) for requirements and limits.
+
+Both install scripts accept `--version vX.Y.Z` to pin a specific release tag (`-Version` in PowerShell).
 
 ### 3. Connect and deploy your first app
 
