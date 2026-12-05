@@ -1,17 +1,40 @@
 # Automatic cleanup
 
-The controller checks for abandoned artifacts at startup and every minute. Image uploads that have been idle for one hour are eligible for removal. Appending a chunk or replaying a verified chunk renews the upload lease, so interrupted uploads can resume within that window.
+The controller removes leftover upload files and unused cached images on its own, so disk use doesn't grow with every deployment. There is nothing to configure or run; this guide explains what is removed and when.
 
-Unfinished package binary uploads expire after 24 hours of inactivity, even if no further uploads arrive. Successful chunk retries and verified installation previews renew that lease. Installed package executables are stored separately and are never removed by upload cleanup. Staging cleanup also runs when the runtime does not support image-cache eviction.
+## Before you start
 
-Committed artifacts also receive a one-hour grace period. After that, their receipts, archive files, and exact Hostlier image-cache entries can be removed when no application, retained revision, unexpired deployment plan, or unfinished operation references them. Sidecar images are included. Shared archives remain while any retained receipt needs them. Failed and completed operation history alone does not retain artifacts indefinitely.
+Nothing. Cleanup runs on every controller.
 
-Docker deployment rollback immediately attempts to remove failed candidate containers, their network anchor, and an empty application network. Cleanup uses its own deadline even if the deployment timed out. A durable cleanup journal records the exact resources before rollback, allowing the controller to retry after daemon failures or a restart. Active or retained containers are protected; ownership labels are checked before deleting containers or networks. Networks with connected consumers are preserved.
+## Quick start
 
-Image-cache eviction retries until it succeeds. Docker eviction never forces removal of an in-use image. Artifact expiry also supports the K3s image cache; the failed workload journal described above is specific to Docker.
+No commands. To see what cleanup did, read the controller log:
 
-Successfully uploading and verifying an image again cancels its earlier pending eviction. Failed verification preserves that cleanup intent.
+```sh
+hostlier controller logs --tail 50
+```
 
-Cleanup preserves volumes, backups, unrelated images and containers, and unknown files. Invalid artifact metadata prevents artifact deletion until the inventory can be read safely. This is targeted reclamation, not a host-wide Docker prune.
+## How it works
 
-Controller logs report reclaimed file and byte counts, completed failed-workload cleanup groups, and whether cleanup remains pending for retry. Cleanup does not require a CLI command.
+- **Schedule.** Cleanup runs at startup and every minute.
+- **Image uploads** idle for **one hour** are removed. Each new or replayed verified chunk renews the lease, so an interrupted upload can resume within that hour.
+- **Package binary uploads** idle for **24 hours** are removed. Installed package executables are never touched.
+- **Committed images** get a one-hour grace period. After that, their receipts, archive files and exact Hostlier image-cache entries (in K3s containerd) are removed once nothing references them: no app, retained revision, unexpired plan or unfinished operation. Sidecar images count. Deleted apps don't hold images.
+- **Re-uploading** an image cancels its pending eviction.
+- **Retries.** Failed evictions are retried until they succeed.
+
+Cleanup never touches volumes, backups, unrelated images or containers, or unknown files. It is not a host-wide prune. If artifact metadata can't be read safely, no artifacts are deleted until it can.
+
+## Common pitfalls
+
+**Rollback targets keep their images.** Retained revisions protect their images, so disk isn't freed until you delete or purge the app.
+
+**Paused uploads expire.** Resume an interrupted upload within an hour (24 hours for package binaries), or it starts over.
+
+**Data isn't cleaned up.** Deleting an app keeps its data. Use `hostlier delete APP --purge` to remove it. See [App lifecycle](app-lifecycle.md).
+
+## Related
+
+- [App lifecycle](app-lifecycle.md)
+- [Deploy local containers](container-deploy.md)
+- [Diagnostics: doctor, telemetry, hosts](diagnostics.md)
