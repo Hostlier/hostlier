@@ -78,6 +78,8 @@ After 10 minutes with no requests the service stops. The next request waits whil
 - **Pausing.** Manual `scale`, `stop`, `restart`, `rollback` or a replacement deployment pauses the autoscaler before changing anything. A later deploy that includes `autoscaling` is the approval to resume.
 - **Self-protection.** Hostlier pauses the autoscaler if the metrics API is unavailable for 5 minutes, if someone changes or removes the HPA outside Hostlier, or if the target deployment changes unexpectedly.
 - **While Hostlier is down** the HPA keeps working on its own. Behavior with missing metrics then follows Kubernetes.
+- **Approval activates it.** Editing the file or running `hostlier plan` does nothing; autoscaling starts only from an approved `deploy` or `product deploy`. An app you set to 0 replicas is never woken by the autoscaler.
+- **Status.** `hostlier status APP` shows approved initial/manual replicas separately from live desired/ready counts, the HPA conditions, `lastScaleTime`, and the last 64 autoscaling lifecycle events.
 - **Capacity review.** The plan reports the maximum capacity (`maxReplicas` × limits). During a replacement, the current app counts as `maxReplicas` for overlap estimates.
 
 ### Idle sleep

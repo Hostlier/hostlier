@@ -67,6 +67,7 @@ hostlier workflow list example
 - **Resources outlive runs.** Deployment steps keep the plan, apply and inspect protocol. Resources they create stay after the deployment finishes and are retained on ordinary app deletion.
 - **Policy is sticky.** `product.policy` is stored with the app. Later deployments, scaling and rollbacks are checked against it, even if a later request omits it. A new policy takes effect only through a reviewed deployment that satisfies both the old and new limits.
 - **Hooks.** A step with `phase: beforeDeploy` runs before the app starts; `phase: afterSuccess` runs once after the app is ready and the route has switched. Hook keys are `STEP@PLAN_ID`.
+- **Hooks run once per deployment.** Repeating a request for the same accepted operation does not rerun a hook's effects; each new approved deployment runs its hooks again. After-success hooks cannot feed startup steps or app bindings.
 - **History.** Deployment runs and application workflow runs share one journal. Operation receipts include `workflowRunId`; `hostlier workflow runs`, `status` and `history` show both kinds.
 
 ## Properties
@@ -167,7 +168,7 @@ Declare `product.secrets: [admin]`, map `secretInputs.connection: admin` on the 
 
 - Go: build a `pkg/product.Definition` and call `product.Compose` to get a `workflow.Spec`.
 - Go workflow SDK: `workflowkit.BuildWorkflow` with a `Deployment` section. See [Go workflows](go-workflows.md).
-- Node hosting SDK: `exportHostlierProduct(template, options)` emits a product document.
+- Node hosting SDK: `exportHostlierProduct(template, options)` emits a JSON product document for `hostlier product plan|deploy --file`. It supports `kind: container` with a public URL policy, public env/input bindings, resource limits, one data volume, and PostgreSQL `provision`/`database` dependencies. It rejects private URL policies, other kinds, runtime options, storage-class overrides, custom database images or passwords, and secret values passed through `inputs` (use `secretRefs`).
 
 ### Package protocol
 
