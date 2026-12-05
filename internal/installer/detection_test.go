@@ -188,7 +188,7 @@ func TestDetectionRecognizesResidualConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Presence must be detected even without package, binary or running-service evidence.
-	if !detectComponent(context.Background(), "unused-test-service", nil, nil, []string{path}) {
+	if !detectComponent(context.Background(), "unused-test-service", nil, []string{path}) {
 		t.Fatal("existing configuration ignored")
 	}
 	o := resolveDetectedOptions(Options{}, nil, hostDetection{Nginx: true})

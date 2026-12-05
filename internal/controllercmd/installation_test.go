@@ -74,13 +74,13 @@ func TestInitApprovalGates(t *testing.T) {
 
 // TestInitHumanPreflight shows the actionable blockers before any proposed host changes.
 func TestInitHumanPreflight(t *testing.T) {
-	plan := installer.Plan{Options: installer.Options{Domain: "example.test", ControllerHostname: "hostlier.example.test", Runtime: "docker", Proxy: "nginx-existing"}, Errors: []string{"Only Ubuntu 24.04 LTS amd64 or arm64 is supported.", "hostname hostlier.example.test is already served"}, Changes: []string{"Add Hostlier Nginx include"}, Warnings: []string{"Check DNS"}, Fingerprint: "reviewed-plan"}
+	plan := installer.Plan{Options: installer.Options{Domain: "example.test", ControllerHostname: "hostlier.example.test", Runtime: "docker", Proxy: "nginx-existing"}, Errors: []string{"Missing required tools: iptables, ip6tables.", "hostname hostlier.example.test is already served"}, Changes: []string{"Add Hostlier Nginx include"}, Warnings: []string{"Check DNS"}, Fingerprint: "reviewed-plan", Snapshot: installer.Snapshot{Distro: "fedora", DistroVersion: "43"}}
 	deps := initDependencies{executable: filepath.Join(t.TempDir(), "hostlier-controller"), inspect: func(context.Context, installer.Options) (installer.Plan, error) { return plan, nil }}
 	var out bytes.Buffer
 	err := runInit(context.Background(), []string{"--yes"}, strings.NewReader(""), &out, io.Discard, deps)
 	assertInitError(t, err, "INSTALL_PREFLIGHT")
 	text := out.String()
-	for _, want := range []string{"Installation blocked", "Controller: https://hostlier.example.test", "Errors to resolve:", "Only Ubuntu 24.04", "hostname hostlier.example.test", "Proposed changes:", "Warnings:", "Plan fingerprint: reviewed-plan"} {
+	for _, want := range []string{"Installation blocked", "Controller: https://hostlier.example.test", "Host: fedora 43", "Errors to resolve:", "Missing required tools: iptables", "hostname hostlier.example.test", "Proposed changes:", "Warnings:", "Plan fingerprint: reviewed-plan"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q in %q", want, text)
 		}

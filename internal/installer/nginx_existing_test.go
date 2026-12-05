@@ -13,6 +13,9 @@ func TestExistingNginxInstallationPreservesExternalServices(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertNoExternalUnits(t, assets)
+	if assets.CaddyUnit != "" {
+		t.Fatal("nginx-existing rendered a Caddy unit")
+	}
 	if !strings.Contains(assets.Service, "--proxy nginx-existing") {
 		t.Fatal(assets.Service)
 	}
@@ -34,8 +37,6 @@ func TestExistingNginxInstallationPreservesExternalServices(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"apt-get update",
-		"apt-get install -y --no-remove --no-install-recommends logrotate ca-certificates iptables",
 		"systemctl daemon-reload",
 		"systemctl enable --now k3s.service",
 		"systemctl is-active nginx.service",

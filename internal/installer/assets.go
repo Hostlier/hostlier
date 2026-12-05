@@ -14,7 +14,7 @@ import (
 
 // Assets groups generated configuration files for one reviewed installation.
 type Assets struct {
-	Service, Logrotate, Config, Caddy, CaddyService                                      string
+	Service, Logrotate, Config, Caddy, CaddyService, CaddyUnit                           string
 	Nginx, NginxService, NginxRenewalService, NginxRenewalTimer, NginxCertificateService string
 }
 
@@ -87,7 +87,7 @@ ExecStart=%s run --resume --environ --config /etc/hostlier/caddy.json
 ExecReload=
 ExecReload=%s reload --config /var/lib/caddy/.config/caddy/autosave.json
 ReadWritePaths=/var/lib/caddy
-`, model.CaddyBinaryPath, model.CaddyBinaryPath)}
+`, model.CaddyBinaryPath, model.CaddyBinaryPath), CaddyUnit: caddyUnit()}
 	var loginError error
 	a, loginError = dockerLoginAssets(o, a)
 	// A login source must be safe before emitting any service unit.
@@ -99,6 +99,36 @@ ReadWritePaths=/var/lib/caddy
 	data, e := json.MarshalIndent(caddy, "", "  ")
 	a.Caddy = string(data)
 	return installationProxyAssets(o, a, e)
+}
+
+// caddyUnit is the Hostlier-owned Caddy service. It mirrors the upstream Caddy
+// package unit so that earlier Ubuntu installs, whose package unit it shadows,
+// keep the same account, state directory and capabilities.
+func caddyUnit() string {
+	return fmt.Sprintf(`[Unit]
+Description=Caddy (Hostlier edge)
+Documentation=https://caddyserver.com/docs/
+After=network.target network-online.target
+Requires=network-online.target
+
+[Service]
+Type=notify
+User=caddy
+Group=caddy
+Environment=XDG_CONFIG_HOME=/var/lib/caddy/.config XDG_DATA_HOME=/var/lib/caddy/.local/share
+StateDirectory=caddy
+ExecStart=%s run --resume --environ --config /etc/hostlier/caddy.json
+ExecReload=%s reload --config /var/lib/caddy/.config/caddy/autosave.json
+TimeoutStopSec=5s
+LimitNOFILE=1048576
+LimitNPROC=512
+PrivateTmp=true
+ProtectSystem=full
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target
+`, model.CaddyBinaryPath, model.CaddyBinaryPath)
 }
 
 // installationProxyAssets chooses the independently reviewed edge configuration.

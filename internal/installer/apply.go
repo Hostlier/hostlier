@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -31,7 +32,7 @@ func validateApprovedInstallation(ctx context.Context, p Plan, o ApplyOptions) e
 	}
 	// Only the supported privileged Linux execution environment may apply a plan.
 	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
-		return model.Err("UNSUPPORTED_INSTALLATION", "Apply only as root on a supported Ubuntu server")
+		return model.Err("UNSUPPORTED_INSTALLATION", "Apply only as root on a supported Linux server")
 	}
 	// Reject edits to any fingerprinted installation field.
 	if fingerprint(p) != p.Fingerprint {
@@ -52,6 +53,7 @@ func validateApprovedInstallation(ctx context.Context, p Plan, o ApplyOptions) e
 // installationRunner owns an approved installation and its durable progress.
 type installationRunner struct {
 	runOverride         func(string, ...string) error
+	userExists          func() bool
 	caddyBinaryOverride func(context.Context, bool) error
 	ctx                 context.Context
 	plan                Plan
@@ -73,9 +75,10 @@ func (a *installationRunner) prepare() error {
 	if err := os.MkdirAll(p.StateDir, 0700); err != nil {
 		return err
 	}
-	// Record approved ownership before a new Caddy package can start its default service.
-	if p.Proxy == "caddy" && !p.Snapshot.Caddy.Installed {
-		a.progress.OwnedCaddy = p.Proxy == "caddy"
+	// Record approved ownership before the Caddy account, binary or unit is created.
+	// Inspection has already refused any Caddy that Hostlier does not own.
+	if p.Proxy == "caddy" {
+		a.progress.OwnedCaddy = true
 	}
 	return a.persist()
 }
@@ -98,7 +101,6 @@ func (a *installationRunner) run(file string, args ...string) error {
 	stepCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(stepCtx, file, args...)
-	cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_MODE=l")
 	// Hide command output that could include sensitive configuration while retaining the failing executable.
 	if e := cmd.Run(); e != nil {
 		return model.Err("INSTALL_STEP_FAILED", "Installation command failed: "+file+"; progress retained for retry")
@@ -162,39 +164,52 @@ func (a *installationRunner) report(step, status string) {
 	}
 }
 
-// packages installs only missing approved packages and cluster firewall tools.
+// packages provisions Hostlier-owned edge dependencies. It never runs a
+// distribution package manager: preflight has already checked the host tools.
+// The stage keeps its name so recorded progress from earlier installs still matches.
 func (a *installationRunner) packages() error {
-	return a.installPackages()
+	p := a.plan
+	if p.Proxy != "caddy" {
+		return nil
+	}
+	if !p.Snapshot.CaddyUser {
+		if err := a.createCaddyUser(); err != nil {
+			return err
+		}
+	}
+	owned := p.Snapshot.Installation != nil && p.Snapshot.Installation.OwnedCaddy
+	if a.caddyBinaryOverride != nil {
+		return a.caddyBinaryOverride(a.ctx, owned)
+	}
+	return installCaddyBinary(a.ctx, owned)
 }
 
-// installPackages provisions dependencies only when Hostlier owns the selected infrastructure.
-func (a *installationRunner) installPackages() error {
-	p := a.plan
-	run := a.run
-
-	packages := []string{"iptables"}
-	// Reuse an existing supported Caddy package.
-	if p.Proxy == "caddy" && !p.Snapshot.Caddy.Installed {
-		packages = append(packages, "caddy="+caddyPackageVersion(p))
+// createCaddyUser adds the caddy system account used by the Caddy unit; a
+// pre-existing caddy group is reused.
+func (a *installationRunner) createCaddyUser() error {
+	exists := a.userExists
+	if exists == nil {
+		exists = caddyUserExists
 	}
-	// Avoid package-manager mutations when all required packages already exist.
-	if len(packages) > 0 {
-		// Refresh package metadata before installing exact supported versions.
-		if e := run("apt-get", "update"); e != nil {
-			return e
-		}
-		if e := run("apt-get", append([]string{"install", "-y", "--no-remove", "--no-install-recommends", "logrotate", "ca-certificates"}, packages...)...); e != nil {
-			return e
-		}
+	// A retry after a partial failure may find the account already created.
+	if exists() {
+		return nil
 	}
-	if p.Proxy == "caddy" {
-		owned := p.Snapshot.Installation != nil && p.Snapshot.Installation.OwnedCaddy
-		if a.caddyBinaryOverride != nil {
-			return a.caddyBinaryOverride(a.ctx, owned)
-		}
-		return installCaddyBinary(a.ctx, owned)
+	useradd := findTool("useradd")
+	if useradd == "" {
+		useradd = "useradd"
 	}
-	return nil
+	shell := findTool("nologin")
+	if shell == "" {
+		shell = "/bin/false"
+	}
+	group := []string{"--user-group"}
+	if _, err := user.LookupGroup("caddy"); err == nil {
+		group = []string{"--gid", "caddy"}
+	}
+	args := append([]string{"--system"}, group...)
+	args = append(args, "--home-dir", "/var/lib/caddy", "--no-create-home", "--shell", shell, "--comment", "Caddy web server", "caddy")
+	return a.run(useradd, args...)
 }
 
 // configuration commits approved configuration assets and the controller executable.

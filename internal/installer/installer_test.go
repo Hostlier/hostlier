@@ -57,6 +57,11 @@ func TestAssets(t *testing.T) {
 		}
 	}
 	// Require private Caddy administration, resumed edge state and bounded log retention.
+	for _, part := range []string{"User=caddy", "Group=caddy", "StateDirectory=caddy", "ExecStart=/usr/local/bin/hostlier-caddy run --resume", "AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE", "WantedBy=multi-user.target"} {
+		if !strings.Contains(assets.CaddyUnit, part) {
+			t.Error("missing Caddy unit option", part)
+		}
+	}
 	if !strings.Contains(assets.Caddy, "127.0.0.1:2019") || !strings.Contains(assets.CaddyService, "--resume") || !strings.Contains(assets.CaddyService, "reload --config /var/lib/caddy/.config/caddy/autosave.json") || !strings.Contains(assets.CaddyService, "/usr/local/bin/hostlier-caddy") || !strings.Contains(assets.Logrotate, "rotate 7") {
 		t.Fatal("missing persistence or rotation")
 	}
@@ -92,40 +97,15 @@ func TestUnsupportedHostPreview(t *testing.T) {
 	}
 }
 
-// TestUbuntu2604PlatformBoundary keeps both supported LTS releases and CPU targets explicit.
-func TestUbuntu2604PlatformBoundary(t *testing.T) {
-	resolute := "ID=ubuntu\nVERSION_ID=\"26.04\"\n"
-	noble := "ID=ubuntu\nVERSION_ID=\"24.04\"\n"
-	k3s := Options{Runtime: "k3s"}
-	if problem := platformProblem(resolute, "linux", "amd64", k3s); problem != "" {
-		t.Fatal("26.04 rejected k3s", problem)
-	}
-	if problem := platformProblem(resolute, "linux", "arm64", k3s); problem != "" {
-		t.Fatal("26.04 arm64 rejected k3s", problem)
-	}
-	if problem := platformProblem(noble, "linux", "amd64", k3s); problem != "" {
-		t.Fatal(problem)
-	}
-	for _, tc := range []struct{ release, goos, goarch string }{
-		{"ID=ubuntu\nVERSION_ID=\"22.04\"\n", "linux", "amd64"},
-		{resolute, "linux", "riscv64"},
-		{resolute, "darwin", "amd64"},
-		{"ID=debian\nVERSION_ID=\"26.04\"\n", "linux", "amd64"},
-	} {
-		if problem := platformProblem(tc.release, tc.goos, tc.goarch, k3s); problem == "" {
-			t.Fatalf("unsupported platform accepted: %+v", tc)
-		}
-	}
-}
-
-// TestUbuntu2604PackageSelection binds preview and install commands to Resolute pins.
-func TestUbuntu2604PackageSelection(t *testing.T) {
-	p := Plan{Options: Options{Runtime: "k3s", Proxy: "caddy"}, Snapshot: Snapshot{UbuntuVersion: "26.04"}}
-	if caddyPackageVersion(p) != CaddyVersion2604 {
-		t.Fatal("26.04 selected a 24.04 package pin")
-	}
+// TestPackagesStageRunsNoPackageManager creates the caddy account and installs only the pinned Caddy binary.
+func TestPackagesStageRunsNoPackageManager(t *testing.T) {
+	p := Plan{Options: Options{Runtime: "k3s", Proxy: "caddy"}}
 	var commands []string
-	a := installationRunner{ctx: context.Background(), plan: p, caddyBinaryOverride: func(context.Context, bool) error { return nil }, runOverride: func(file string, args ...string) error {
+	var ownedArgument *bool
+	a := installationRunner{ctx: context.Background(), plan: p, userExists: func() bool { return false }, caddyBinaryOverride: func(_ context.Context, owned bool) error {
+		ownedArgument = &owned
+		return nil
+	}, runOverride: func(file string, args ...string) error {
 		commands = append(commands, file+" "+strings.Join(args, " "))
 		return nil
 	}}
@@ -133,11 +113,16 @@ func TestUbuntu2604PackageSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(commands, "\n")
-	if !strings.Contains(joined, "caddy="+CaddyVersion2604) {
-		t.Fatalf("missing caddy=%s from %s", CaddyVersion2604, joined)
+	for _, manager := range []string{"apt", "dpkg", "dnf", "yum", "pacman", "zypper"} {
+		if strings.Contains(joined, manager) {
+			t.Fatalf("package manager %s invoked: %s", manager, joined)
+		}
 	}
-	if strings.Contains(joined, CaddyVersion) || strings.Contains(joined, "docker.io") {
-		t.Fatal("unexpected package pin used on 26.04", joined)
+	if len(commands) != 1 || !strings.Contains(commands[0], "useradd --system") || !strings.HasSuffix(commands[0], " caddy") || !strings.Contains(commands[0], "--home-dir /var/lib/caddy") {
+		t.Fatalf("expected only the caddy system account to be created: %v", commands)
+	}
+	if ownedArgument == nil || *ownedArgument {
+		t.Fatal("fresh installation must install the pinned Caddy binary without claiming an existing one")
 	}
 }
 
@@ -202,6 +187,10 @@ func TestK3sAssetsPrivateAndPinned(t *testing.T) {
 	// The management guard must preserve unrelated rules and host policies.
 	if strings.Contains(firewall, " -F") || strings.Contains(firewall, " -P") {
 		t.Fatal("firewall resets unrelated policy")
+	}
+	// The guard resolves the tools at run time instead of assuming the Debian /usr/sbin layout.
+	if strings.Contains(firewall, "/usr/sbin/iptables") || !strings.Contains(firewall, "command -v iptables") || !strings.Contains(firewall, "command -v ip6tables") {
+		t.Fatal("firewall guard hard-codes iptables paths", firewall)
 	}
 }
 

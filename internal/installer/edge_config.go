@@ -11,12 +11,18 @@ func (a *installationRunner) edgeConfiguration() error {
 	if err := a.caddyConfiguration(); err != nil {
 		return err
 	}
-	for path, data := range map[string]string{"/etc/systemd/system/hostlier.service": a.assets.Service, "/etc/logrotate.d/hostlier": a.assets.Logrotate} {
-		if err := atomic(path, []byte(data), 0644); err != nil {
-			return err
-		}
+	if err := atomic("/etc/systemd/system/hostlier.service", []byte(a.assets.Service), 0644); err != nil {
+		return err
 	}
-	return nil
+	return a.logRotation()
+}
+
+// logRotation writes the controller log policy only where logrotate is installed.
+func (a *installationRunner) logRotation() error {
+	if !a.plan.Snapshot.Logrotate {
+		return nil
+	}
+	return atomic("/etc/logrotate.d/hostlier", []byte(a.assets.Logrotate), 0644)
 }
 
 // caddyConfiguration preserves the default edge's existing ownership behavior.
@@ -27,12 +33,12 @@ func (a *installationRunner) caddyConfiguration() error {
 			return err
 		}
 	}
+	// The full unit replaces the distribution package's unit, which fresh installs
+	// no longer have; earlier Ubuntu installs get an equivalent unit that shadows it.
+	if err := atomic("/etc/systemd/system/caddy.service", []byte(a.assets.CaddyUnit), 0644); err != nil {
+		return err
+	}
 	return atomic("/etc/systemd/system/caddy.service.d/hostlier.conf", []byte(a.assets.CaddyService), 0644)
-}
-
-// selectedPackage selects compatibility pins only for packages the plan intends to use.
-func selectedPackage(o Options, name string) bool {
-	return name == "Caddy" && o.Proxy == "caddy"
 }
 
 // inspectProxyMigration preserves the recorded edge identity across repeated initialization.

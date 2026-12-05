@@ -5,28 +5,34 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 
 	"hostlier/internal/model"
 )
 
-// inspectPackages records installed Ubuntu Caddy package version.
-func inspectPackages(ctx context.Context, p *Plan) {
-	p.Snapshot.Caddy = component(ctx, "caddy")
+// inspectCaddyBinary records any Caddy executable found on the host.
+func inspectCaddyBinary(ctx context.Context, p *Plan) {
+	p.Snapshot.Caddy = binaryComponent(ctx, "caddy")
 }
 
-// inspectExternalPackages flags untracked binaries that package installation must not replace.
-func inspectExternalPackages(ctx context.Context, p *Plan) {
-	// Detect externally installed Caddy before proposing package ownership.
-	if p.Proxy == "caddy" && !p.Snapshot.Caddy.Installed {
-		// Require explicit review before adopting an untracked edge binary.
-		if _, found := exec.LookPath("caddy"); found == nil {
-			p.Errors = append(p.Errors, "An externally installed Caddy binary requires a separately reviewed integration.")
+// inspectExistingCaddy refuses any Caddy that Hostlier did not install. An
+// installation record that owns Caddy (including earlier Ubuntu installs that
+// used the distribution package) keeps its edge.
+func inspectExistingCaddy(ctx context.Context, p *Plan) {
+	if p.Proxy != "caddy" || ownedCaddyInstallation(p) {
+		return
+	}
+	if c := p.Snapshot.Caddy; c.Installed {
+		version := c.Version
+		if version == "" {
+			version = "of unknown version"
 		}
+		p.Errors = append(p.Errors, fmt.Sprintf("Caddy (%s) is already installed at %s and was not installed by Hostlier. Hostlier never takes over an existing Caddy: remove it and its caddy.service with your package manager, or install Hostlier on a server without Caddy.", version, c.Path))
+	}
+	if state, ok := command(ctx, "systemctl", "show", "caddy.service", "--property=LoadState", "--value"); ok && state != "" && state != "not-found" {
+		p.Errors = append(p.Errors, "A caddy.service unit already exists and was not created by Hostlier. Hostlier never takes over an existing Caddy: disable it with 'systemctl disable --now caddy.service' and remove its unit file, or install Hostlier on a server without Caddy.")
 	}
 }
 
@@ -35,17 +41,11 @@ func inspectSystemd(ctx context.Context, p *Plan) {
 	systemd, ok := command(ctx, "systemctl", "is-system-running")
 	// Accept only systemd states in which installation services can be managed.
 	if !ok && systemd != "degraded" && systemd != "starting" {
-		p.Errors = append(p.Errors, "systemd must be running.")
-	}
-}
-
-// inspectPackageVersions flags installed versions outside the supported runtime pins.
-func inspectPackageVersions(ctx context.Context, p *Plan) {
-	o := p.Options
-	c := p.Snapshot.Caddy
-	expected := caddyPackageVersion(*p)
-	if c.Installed && c.Version != expected && selectedPackage(o, "Caddy") {
-		p.Errors = append(p.Errors, fmt.Sprintf("Existing Caddy %s is unsupported; expected %s.", c.Version, expected))
+		state := systemd
+		if state == "" {
+			state = "unavailable"
+		}
+		p.Errors = append(p.Errors, "systemd must be running (systemctl is-system-running reports "+state+"). Resolve the reported state, for example with 'systemctl --failed', then rerun init.")
 	}
 }
 
@@ -93,7 +93,7 @@ func inspectUnownedAssets(ctx context.Context, p *Plan) {
 	// Without recorded ownership, existing installation assets require review.
 	if p.Snapshot.Installation == nil {
 		// Inspect every asset that would otherwise be replaced.
-		for _, path := range []string{"/etc/hostlier/caddy.json", "/etc/systemd/system/hostlier.service", "/etc/systemd/system/caddy.service.d/hostlier.conf", model.CaddyBinaryPath} {
+		for _, path := range []string{"/etc/hostlier/caddy.json", "/etc/systemd/system/hostlier.service", "/etc/systemd/system/caddy.service", "/etc/systemd/system/caddy.service.d/hostlier.conf", model.CaddyBinaryPath} {
 			// Refuse silent adoption of an existing service or edge configuration.
 			if _, statErr := os.Stat(path); statErr == nil {
 				p.Errors = append(p.Errors, "Existing unowned installation asset requires review: "+path)
@@ -145,10 +145,20 @@ func inspectEdgeOwnership(ctx context.Context, p *Plan) {
 	inspectCaddyOwnership(p)
 }
 
-// inspectFirewall records active UFW web rules or inspects independent ingress views.
+// inspectFirewall records active UFW web rules, verifies firewalld, or inspects independent ingress views.
 func inspectFirewall(ctx context.Context, p *Plan) {
 	ufw, ufwOK := command(ctx, "ufw", "status")
 	p.Snapshot.Firewall = "none"
+	if !(ufwOK && strings.Contains(ufw, "Status: active")) && firewalldActive(ctx, command) {
+		p.Snapshot.Firewall = "firewalld"
+		if problem := firewalldProblem(ctx, command); problem != "" {
+			p.Errors = append(p.Errors, problem)
+			return
+		}
+		p.Warnings = append(p.Warnings, "firewalld stays operator-managed; it already allows TCP 80/443 and the K3s networks 10.42.0.0/16 and 10.43.0.0/16 in the trusted zone.")
+		inspectPacketFiltering(ctx, p)
+		return
+	}
 	// Propose scoped web allow rules only when UFW is active.
 	if ufwOK && strings.Contains(ufw, "Status: active") {
 		p.Snapshot.Firewall = "ufw"
@@ -165,44 +175,20 @@ func inspectFirewall(ctx context.Context, p *Plan) {
 }
 
 // inspectPlatform rejects unsupported hosts before installation approval.
-func inspectPlatform(p *Plan) {
+func inspectPlatform(ctx context.Context, p *Plan) {
 	o := p.Options
 
-	release := read("/etc/os-release")
-	p.Snapshot.UbuntuVersion = ubuntuVersion(release)
-	// Reject unreviewed distributions and architectures before package installation.
-	if problem := platformProblem(release, runtime.GOOS, runtime.GOARCH, o); problem != "" {
-		p.Errors = append(p.Errors, problem)
-	}
+	// The distribution is recorded for display and diagnostics only.
+	p.Snapshot.Distro, p.Snapshot.DistroVersion = osRelease(read("/etc/os-release"))
+	p.Errors = append(p.Errors, platformProblems(observeHost(ctx))...)
 	// Preview the missing privilege requirement instead of attempting mutations.
 	if os.Geteuid() != 0 {
-		p.Errors = append(p.Errors, "Run init as root on the target server.")
+		p.Errors = append(p.Errors, "Run init as root on the target server (for example with sudo).")
 	}
 	// An unsupported runtime cannot reach service or package activation.
 	if o.Runtime != "k3s" {
 		p.Errors = append(p.Errors, "Unsupported installation runtime; only k3s is supported.")
 	}
-}
-
-// ubuntuVersion reads the supported version identifier without trusting display names.
-func ubuntuVersion(release string) string {
-	for _, version := range []string{"24.04", "26.04"} {
-		if regexp.MustCompile(`(?m)^VERSION_ID="?` + regexp.QuoteMeta(version) + `"?$`).MatchString(release) {
-			return version
-		}
-	}
-	return ""
-}
-
-// platformProblem accepts only reviewed Ubuntu LTS releases and CPU architectures.
-func platformProblem(release, goos, goarch string, options Options) string {
-	if goos != "linux" || goarch != "amd64" && goarch != "arm64" || !regexp.MustCompile(`(?m)^ID=ubuntu$`).MatchString(release) {
-		return "Only Ubuntu 24.04 LTS or Ubuntu 26.04 LTS on amd64 or arm64 is supported."
-	}
-	if ubuntuVersion(release) != "" {
-		return ""
-	}
-	return "Only Ubuntu 24.04 LTS or Ubuntu 26.04 LTS on amd64 or arm64 is supported."
 }
 
 // describeInstallation renders the inspected changes for interactive approval.
@@ -222,6 +208,10 @@ func describeInstallation(p *Plan) {
 // inspectPacketFiltering cross-checks nft and both textual compatibility views.
 func inspectPacketFiltering(ctx context.Context, p *Plan) {
 	nft, nftOK := command(ctx, "nft", "-j", "list", "ruleset")
+	// A verified firewalld keeps its own table; every other table is still inspected.
+	if p.Snapshot.Firewall == "firewalld" && nftOK {
+		nft = string(withoutNFTTable([]byte(nft), "", "firewalld"))
+	}
 	iptables, iptablesOK := firewallView(ctx, "iptables")
 	ip6tables, ip6tablesOK := firewallView(ctx, "ip6tables")
 	ownedCluster := ownedK3sInstallation(p)
@@ -234,7 +224,7 @@ func inspectPacketFiltering(ctx context.Context, p *Plan) {
 	nftBlocks, nftErr := nftInputFiltering([]byte(nft), verifiedCluster)
 	// Any blocking or undecodable ingress view requires a separately reviewed firewall.
 	if nftOK && (nftErr != nil || nftBlocks) || ipv4Blocks || ipv6Blocks {
-		p.Errors = append(p.Errors, "Unsupported active nftables/iptables firewall; configure reviewed web rules before retrying.")
+		p.Errors = append(p.Errors, "An active nftables/iptables firewall restricts inbound traffic, and Hostlier only manages UFW (or verifies firewalld). Allow inbound TCP 80 and 443 and remove other INPUT restrictions, or manage the firewall with UFW, then rerun init.")
 	}
 }
 
@@ -255,10 +245,6 @@ func inspectCaddyOwnership(p *Plan) {
 			p.Errors = append(p.Errors, "To reuse existing Nginx, rerun init with --proxy nginx-existing; otherwise free TCP 80/443 for Caddy.")
 		}
 	}
-	// Do not replace an unowned Caddy configuration containing user content.
-	if p.Snapshot.Caddy.Installed && !owned && strings.TrimSpace(read("/etc/caddy/Caddyfile")) != "" {
-		p.Errors = append(p.Errors, "Existing Caddy configuration cannot be safely adopted automatically.")
-	}
 }
 
 // describeCaddyInstallation renders shared runtime actions and the default edge preview.
@@ -267,17 +253,16 @@ func describeCaddyInstallation(p *Plan) {
 	o := p.Options
 	p.Changes = append(p.Changes, describeRuntimeChoice(p))
 
-	// Describe whether the Caddy Ubuntu package will be installed or reused.
-	verb := "Install"
-	if p.Snapshot.Caddy.Installed {
-		verb = "Reuse"
+	// Caddy runs from the pinned Hostlier binary under its own system account.
+	if !p.Snapshot.CaddyUser {
+		p.Changes = append(p.Changes, "Create the caddy system user and group for the Caddy service")
 	}
-	p.Changes = append(p.Changes, fmt.Sprintf("%s Caddy %s from Ubuntu archive", verb, caddyPackageVersion(*p)))
+	p.Changes = append(p.Changes, "Write Hostlier-owned /etc/systemd/system/caddy.service running "+model.CaddyBinaryPath+" with state in /var/lib/caddy")
 	// Expose cluster networking, firewall and storage limitations in the approval preview.
 	if o.Runtime == "k3s" {
 		p.Changes = append(p.Changes, "Disable Traefik/ServiceLB; single-node host-gw networking; restrict NodePorts to 127/8", "Persist owned IPv4/IPv6 TCP6443/10250 management firewall guards; permit host-local and 10.42/16 pod sources, preserve SSH and unrelated rules", "Start k3s.service and hostlier-k3s-firewall.service at boot; local-path PVC requested capacity has no enforced quota")
 	}
-	p.Changes = append(p.Changes, "Create protected "+o.StateDir+", /etc/hostlier and /var/log/hostlier", "Configure HTTPS controller "+o.ControllerHostname+" with private loopback administration", "Install "+o.Executable+" and enable hostlier.service and caddy.service; start only Hostlier-managed runtimes", "Write /var/log/hostlier/hostlier.log with bounded rotation")
+	p.Changes = append(p.Changes, "Create protected "+o.StateDir+", /etc/hostlier and /var/log/hostlier", "Configure HTTPS controller "+o.ControllerHostname+" with private loopback administration", "Install "+o.Executable+" and enable hostlier.service and caddy.service; start only Hostlier-managed runtimes", describeLogRotation(p))
 	// Disclose the extra scoped pod rules required for an active UFW firewall.
 	if o.Runtime == "k3s" && p.Snapshot.Firewall == "ufw" {
 		p.Changes = append(p.Changes, "Allow UFW cni0 host/forward traffic scoped to pod CIDR 10.42.0.0/16; Kubernetes NetworkPolicy isolates workloads")
@@ -293,7 +278,17 @@ func describeCaddyInstallation(p *Plan) {
 	}
 }
 
-// ownedCaddyInstallation requires retained ownership of a supported Caddy package.
+// ownedCaddyInstallation requires recorded Hostlier ownership of the Caddy edge.
+// Records from Ubuntu installs that used the distribution package stay owned;
+// their edge already runs the pinned Hostlier binary through caddy.service.
 func ownedCaddyInstallation(p *Plan) bool {
-	return p.Snapshot.Installation != nil && p.Snapshot.Installation.OwnedCaddy && p.Snapshot.Caddy.Installed && p.Snapshot.Caddy.Version == caddyPackageVersion(*p)
+	return p.Snapshot.Installation != nil && p.Snapshot.Installation.OwnedCaddy
+}
+
+// describeLogRotation reports whether the controller log is rotated.
+func describeLogRotation(p *Plan) string {
+	if p.Snapshot.Logrotate {
+		return "Write /var/log/hostlier/hostlier.log with bounded rotation through /etc/logrotate.d/hostlier"
+	}
+	return "Write /var/log/hostlier/hostlier.log without rotation (logrotate is not installed)"
 }

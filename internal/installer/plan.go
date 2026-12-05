@@ -23,10 +23,11 @@ type Options struct {
 	Executable         string              `json:"executable"`
 }
 
-// Component describes a package or binary observed during inspection.
+// Component describes a binary observed during inspection.
 type Component struct {
 	Installed bool   `json:"installed"`
 	Version   string `json:"version"`
+	Path      string `json:"path,omitempty"`
 }
 
 // Installation records approved ownership and completed stages for safe retries.
@@ -47,7 +48,11 @@ type Installation struct {
 
 // Snapshot captures host conditions that must remain unchanged after approval.
 type Snapshot struct {
-	UbuntuVersion       string        `json:"ubuntuVersion,omitempty"`
+	// Distro and DistroVersion are ID and VERSION_ID from /etc/os-release, for display and diagnostics only.
+	Distro              string        `json:"distro,omitempty"`
+	DistroVersion       string        `json:"distroVersion,omitempty"`
+	CaddyUser           bool          `json:"caddyUser,omitempty"`
+	Logrotate           bool          `json:"logrotate"`
 	DetectedNginx       bool          `json:"detectedNginx"`
 	ExistingNginxDigest string        `json:"existingNginxDigest,omitempty"`
 	CollectorDigest     string        `json:"collectorDigest"`

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -47,7 +46,7 @@ func detectInstallation(ctx context.Context, requested Options) (Options, hostDe
 	detected := hostDetection{}
 	// Local client machines do not supply evidence about the intended Linux installation target.
 	if runtime.GOOS == "linux" {
-		detected.Nginx = detectComponent(ctx, "nginx", []string{"nginx"}, []string{"nginx", "nginx-core", "nginx-full"}, []string{"/etc/nginx/nginx.conf"})
+		detected.Nginx = detectComponent(ctx, "nginx", []string{"nginx"}, []string{"/etc/nginx/nginx.conf", "/usr/sbin/nginx", "/usr/bin/nginx", "/usr/local/sbin/nginx", "/usr/local/nginx/sbin/nginx"})
 	}
 	resolved := resolveDetectedOptions(requested, installed, detected)
 	// Apply ownership policy before touching credentials or rendering service assets.
@@ -148,7 +147,7 @@ func readInstallation(stateDir string) (*Installation, error) {
 }
 
 // detectComponent recognizes stopped services and residual configuration as well as running binaries.
-func detectComponent(ctx context.Context, service string, binaries, packages, paths []string) bool {
+func detectComponent(ctx context.Context, service string, binaries, paths []string) bool {
 	// Configuration or storage left by an installation still belongs to the operator.
 	for _, path := range paths {
 		// Permission errors are also evidence; they must not authorize replacement.
@@ -156,17 +155,10 @@ func detectComponent(ctx context.Context, service string, binaries, packages, pa
 			return true
 		}
 	}
-	// A non-distribution binary is still an existing installation.
+	// Any installed binary, packaged or not, is still an existing installation.
 	for _, binary := range binaries {
 		// Compatibility is verified later against the actual daemon and service.
-		if _, err := exec.LookPath(binary); err == nil {
-			return true
-		}
-	}
-	// Package evidence covers installations whose executables are outside the current PATH.
-	for _, name := range packages {
-		// Even an inactive installed package prevents automatic replacement.
-		if component(ctx, name).Installed {
+		if findTool(binary) != "" {
 			return true
 		}
 	}
@@ -223,12 +215,12 @@ func detectedProxy(installed *Installation, nginx bool) string {
 
 // inspectHostInfrastructure validates each selected component through its own ownership boundary.
 func inspectHostInfrastructure(ctx context.Context, p *Plan) {
-	inspectPackages(ctx, p)
+	inspectCaddyBinary(ctx, p)
 	inspectSystemd(ctx, p)
 	inspectInstallationRecord(ctx, p)
+	inspectRequirements(ctx, p)
 	inspectUnownedAssets(ctx, p)
-	inspectExternalPackages(ctx, p)
-	inspectPackageVersions(ctx, p)
+	inspectExistingCaddy(ctx, p)
 	inspectExternalK3s(ctx, p)
 	inspectK3sVersion(ctx, p)
 	// The proxy choice is independent of the runtime being installed.

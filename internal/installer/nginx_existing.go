@@ -14,7 +14,7 @@ import (
 func sharedNginxAssets(o Options, a Assets) (Assets, error) {
 	a.Service = strings.ReplaceAll(a.Service, "caddy.service", "nginx.service")
 	a.Service = strings.Replace(a.Service, " --runtime ", " --proxy nginx-existing --runtime ", 1)
-	a.Caddy, a.CaddyService = "", ""
+	a.Caddy, a.CaddyService, a.CaddyUnit = "", "", ""
 	service, timer, err := edge.SharedRenewalAssets(edge.SharedOptions{})
 	a.NginxRenewalService, a.NginxRenewalTimer = service, timer
 	if err != nil {
@@ -34,10 +34,14 @@ func inspectSharedInfrastructure(ctx context.Context, p *Plan) {
 	}
 	// This first integration supports the distribution master with its standard main configuration.
 	if !standardNginxService(ctx) {
-		p.Errors = append(p.Errors, "nginx-existing requires system nginx.service running /usr/sbin/nginx with /etc/nginx/nginx.conf and no custom prefix")
+		execStart, _ := command(ctx, "systemctl", "show", "nginx.service", "--property=ExecStart", "--value")
+		if execStart == "" {
+			execStart = "unavailable"
+		}
+		p.Errors = append(p.Errors, "nginx-existing supports the standard Debian/Ubuntu and Fedora/RHEL nginx layout only: nginx.service must run /usr/sbin/nginx with /etc/nginx/nginx.conf and no -p prefix. This host's nginx.service ExecStart is "+execStart+". Other layouts (for example Arch's /usr/bin/nginx or a custom-built nginx) are not supported yet; use --proxy caddy on a server without nginx instead.")
 	}
 	if !existingCertbotAvailable(ctx, command, os.Readlink) { // Require compatible existing services without installing or replacing them.
-		p.Errors = append(p.Errors, "Install Certbot before using nginx-existing; Hostlier will not change existing packages")
+		p.Errors = append(p.Errors, "nginx-existing needs Certbot at /usr/bin/certbot (a distribution package or the certbot snap linked there). Install it with your distribution's package manager (for example apt install certbot, or dnf install certbot from EPEL on RHEL-family systems), then rerun init; Hostlier does not install packages.")
 	}
 	digest, err := edge.InspectShared(ctx, edge.SharedOptions{}, []string{p.ControllerHostname})
 	if err != nil { // Require compatible existing services without installing or replacing them.
@@ -104,14 +108,14 @@ func describeSharedInstallation(p *Plan) {
 		"Issue new Hostlier certificates through a dedicated per-host systemd job so Snap Certbot can run while hostlier.service keeps its protections",
 		"Read optional existing certificate references from /etc/hostlier/nginx-existing-tls.json without copying or renewing their keys",
 		"Install "+p.Executable+", protected controller state and hostlier.service; expose controller at https://"+p.ControllerHostname,
-		"Preserve operator-managed packages, service definitions and host firewall rules; install missing Hostlier runtime dependencies")
+		"Preserve operator-managed packages, service definitions and host firewall rules; install no packages",
+		describeLogRotation(p))
 }
 
 // sharedNginxConfiguration writes only Hostlier's service and renewal assets.
 func (a *installationRunner) sharedNginxConfiguration() error {
 	files := map[string]string{
 		"/etc/systemd/system/hostlier.service":                      a.assets.Service,
-		"/etc/logrotate.d/hostlier":                                 a.assets.Logrotate,
 		"/etc/systemd/system/hostlier-nginx-existing-renew.service": a.assets.NginxRenewalService,
 		"/etc/systemd/system/hostlier-nginx-existing-renew.timer":   a.assets.NginxRenewalTimer,
 		"/etc/systemd/system/hostlier-nginx-existing-cert@.service": a.assets.NginxCertificateService,
@@ -121,7 +125,7 @@ func (a *installationRunner) sharedNginxConfiguration() error {
 			return err
 		}
 	}
-	return nil
+	return a.logRotation()
 }
 
 // sharedNginxServices starts only Hostlier units and never enables, stops or restarts external services.

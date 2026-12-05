@@ -105,6 +105,12 @@ func writeInstallationPlan(out io.Writer, plan installer.Plan, jsonOutput bool) 
 	if _, err := fmt.Fprintf(out, "Hostlier controller installation: %s\nController: https://%s\nDomain: %s\nRuntime: %s\nProxy: %s\n", status, plan.ControllerHostname, plan.Domain, plan.Runtime, plan.Proxy); err != nil {
 		return err
 	}
+	// The distribution is informational; support depends on the checked requirements.
+	if plan.Snapshot.Distro != "" {
+		if _, err := fmt.Fprintf(out, "Host: %s\n", strings.TrimSpace(plan.Snapshot.Distro+" "+plan.Snapshot.DistroVersion)); err != nil {
+			return err
+		}
+	}
 	for _, section := range []struct {
 		label string
 		items []string

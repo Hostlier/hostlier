@@ -15,17 +15,6 @@ import (
 	"hostlier/internal/fleet"
 )
 
-const CaddyVersion = "2.6.2-6ubuntu0.24.04.3"
-const CaddyVersion2604 = "2.6.2-14"
-
-// caddyPackageVersion selects the reviewed Ubuntu archive pin for this host.
-func caddyPackageVersion(p Plan) string {
-	if p.Snapshot.UbuntuVersion == "26.04" {
-		return CaddyVersion2604
-	}
-	return CaddyVersion
-}
-
 // command bounds read-only host inspection and returns captured output with success status.
 func command(ctx context.Context, file string, args ...string) (string, bool) {
 	probe, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -37,10 +26,20 @@ func command(ctx context.Context, file string, args ...string) (string, bool) {
 // read supplies optional host-file text; missing files are represented as empty content.
 func read(path string) string { data, _ := os.ReadFile(path); return string(data) }
 
-// component inspects Ubuntu package installation and version without changing packages.
-func component(ctx context.Context, name string) Component {
-	v, ok := command(ctx, "dpkg-query", "-W", "-f=${Version}", name)
-	return Component{Installed: ok && v != "", Version: v}
+// binaryComponent finds an executable on PATH or in the standard system
+// directories and records the first field of its "version" output.
+func binaryComponent(ctx context.Context, name string) Component {
+	path := findTool(name)
+	if path == "" {
+		return Component{}
+	}
+	version := ""
+	if out, ok := command(ctx, path, "version"); ok {
+		if fields := strings.Fields(out); len(fields) > 0 {
+			version = fields[0]
+		}
+	}
+	return Component{Installed: true, Version: version, Path: path}
 }
 
 // occupied checks whether a public TCP port can be exclusively bound.
@@ -77,7 +76,7 @@ func Inspect(ctx context.Context, o Options) (Plan, error) {
 	}
 	p := Plan{Options: o, Changes: []string{}, Warnings: []string{"DNS and upstream firewall/NAT must permit public TCP 80 and 443; local setup cannot prove external reachability."}, Errors: []string{}, Snapshot: Snapshot{Rules: []int{}, Ports: []bool{}}}
 	p.Snapshot.DetectedNginx = detected.Nginx
-	inspectPlatform(&p)
+	inspectPlatform(ctx, &p)
 	// Run Linux-specific probes only on the supported OS family.
 	if runtime.GOOS == "linux" {
 		inspectHostInfrastructure(ctx, &p)
