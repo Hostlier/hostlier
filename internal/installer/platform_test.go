@@ -208,3 +208,22 @@ func TestLogRotationIsOptional(t *testing.T) {
 		t.Fatal("missing logrotate must not fail installation:", err)
 	}
 }
+
+// TestFirewalldQueryIgnoresZoneAdvisory reproduces Rocky 9, where firewall-cmd prints
+// a default-zone advisory on stdout before "yes" when no interface is in that zone.
+func TestFirewalldQueryIgnoresZoneAdvisory(t *testing.T) {
+	advisory := "You're performing an operation over default zone ('public'),\nbut your connections/interfaces are in zone 'trusted' (see --get-active-zones)\nYou most likely need to use --zone=trusted option.\n\n"
+	run := func(_ context.Context, name string, args ...string) (string, bool) {
+		switch args[len(args)-1] {
+		case "--query-service=http", "--query-service=https", "--query-source=10.42.0.0/16", "--query-source=10.43.0.0/16":
+			return advisory + "yes", true
+		}
+		return advisory + "no", false
+	}
+	if problem := firewalldProblem(context.Background(), run); problem != "" {
+		t.Fatalf("allowed services rejected because of the zone advisory: %s", problem)
+	}
+	if answeredYes("yes", false) || answeredYes(advisory+"no", true) {
+		t.Fatal("answeredYes must require both exit status 0 and a final yes")
+	}
+}

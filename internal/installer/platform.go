@@ -192,10 +192,11 @@ func inspectRequirements(ctx context.Context, p *Plan) {
 	if p.Proxy == "caddy" {
 		p.Snapshot.CaddyUser = caddyUserExists()
 	}
-	p.Snapshot.Logrotate = fileExists("/etc/logrotate.d")
+	// Other packages create /etc/logrotate.d, so the directory alone does not mean anything rotates logs.
+	p.Snapshot.Logrotate = fileExists("/etc/logrotate.d") && findTool("logrotate") != ""
 	p.Errors = append(p.Errors, requirementProblems(p.Runtime, p.Proxy == "caddy" && !p.Snapshot.CaddyUser, findTool, fileExists)...)
 	if !p.Snapshot.Logrotate {
-		p.Warnings = append(p.Warnings, "logrotate is not installed (/etc/logrotate.d is missing), so /var/log/hostlier/hostlier.log will not be rotated. Install logrotate with your distribution's package manager and rerun init to add rotation.")
+		p.Warnings = append(p.Warnings, "logrotate is not installed, so /var/log/hostlier/hostlier.log will not be rotated. Install logrotate with your distribution's package manager and rerun init to add rotation.")
 	}
 }
 
@@ -224,11 +225,11 @@ func firewalldActive(ctx context.Context, run func(context.Context, string, ...s
 func firewalldProblem(ctx context.Context, run func(context.Context, string, ...string) (string, bool)) string {
 	var fixes []string
 	for _, rule := range firewalldRules {
-		if out, ok := run(ctx, "firewall-cmd", rule.Query...); ok && out == "yes" {
+		if out, ok := run(ctx, "firewall-cmd", rule.Query...); answeredYes(out, ok) {
 			continue
 		}
 		if rule.Alternate != nil {
-			if out, ok := run(ctx, "firewall-cmd", rule.Alternate...); ok && out == "yes" {
+			if out, ok := run(ctx, "firewall-cmd", rule.Alternate...); answeredYes(out, ok) {
 				continue
 			}
 		}
@@ -277,4 +278,11 @@ func withoutNFTTable(raw []byte, family, table string) []byte {
 		return raw
 	}
 	return filtered
+}
+
+// answeredYes reads a firewall-cmd --query result. firewall-cmd can print a
+// zone advisory on stdout before the answer, so only the last line counts.
+func answeredYes(out string, ok bool) bool {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	return ok && strings.TrimSpace(lines[len(lines)-1]) == "yes"
 }
