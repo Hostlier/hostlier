@@ -1,74 +1,121 @@
 # Connect your laptop
 
-[All guides](../../GUIDE.md)
+`hostlier connect` links the CLI on your laptop to a controller over HTTPS and saves the connection as a named profile. You run it once per controller, and again whenever the credential expires or you need different permissions. After that, every command uses the selected profile.
 
-Run `hostlier` on your laptop and `hostlier-controller` on the VPS. The CLI uses HTTPS; the controller's Unix socket is only for administration on the server itself.
+## Before you start
 
-## One connection command
+- A controller installed and reachable over HTTPS. See [Install on your server](install.md).
+- The `hostlier` CLI on your laptop.
+- For a brand-new controller with no owner yet: SSH access to the server as root or a user with passwordless sudo.
 
-Connect using the controller’s HTTPS URL.
+## Quick start
 
 ```sh
-hostlier connect https://hostlier.apps.example.com
+hostlier connect https://hostlier.apps.example.com --name production
 ```
 
-The first unnamed profile is called `default`. Further unnamed connections to different controllers use names derived from their hostnames. Use `--name production` for a chosen profile name. An SSH destination such as `hostlier connect admin@box.example.com` adds a box to the selected master. [Fleet setup](install.md#add-a-box-to-a-master-controller)
+1. A browser page opens. Compare the device fingerprint with the one in your terminal.
+2. Approve with your owner passkey. Leave every permission field blank for full access with no expiry.
+3. The CLI finishes and selects `production`.
 
-The default flow opens a browser review page. Compare the device fingerprint and approve with your enrolled owner passkey. Leave every permission field blank for all access, no expiry and unlimited uses. To restrict access, enter application names, lifetime and maximum deployments, plus any allowed secret names. The CLI completes automatically and selects the new profile. For restricted connections, if a secret does not exist yet, explicitly allow its name for creation as well as use. All-access connections can create and update secrets without preselecting names. Older controllers may still ask for a one-time code.
+Check it works:
 
-If the controller has no owner yet, this same command asks for your SSH destination (`USER@HOST` or a saved SSH config alias). The CLI uses your existing SSH credentials to run the standalone controller's bootstrap command, then opens a one-time enrollment link. Create your owner passkey; the browser continues to the pending CLI scope review. No `hostlier` CLI installation is required on the VPS.
+```sh
+hostlier status
+```
 
-You can supply the SSH destination upfront:
+**First connection to a new server.** If the controller has no owner yet, the same command asks for an SSH destination (`USER@HOST` or an SSH config alias). The CLI runs the controller's bootstrap command over your existing SSH login, then opens a one-time link where you create your owner passkey. You don't need the `hostlier` CLI on the server. To give the SSH details up front:
 
 ```sh
 hostlier connect https://hostlier.apps.example.com --name production --ssh admin@vps --ssh-sudo
 ```
 
-`root` is not required. The account needs access to the controller's protected administration socket; use explicit `--ssh-sudo` for passwordless sudo. SSH aliases can specify user, identity, port and jump host in your normal SSH config. Use `--ssh-config FILE` for a different config and `--ssh-socket PATH` only for a nonstandard remote socket. Both controller and laptop CLI must include SSH bootstrap support. The running service must be reachable by HTTPS before setup.
+## How it works
 
-SSH host verification remains enabled. For a new SSH host, the native SSH client displays its fingerprint and asks you to confirm it. Verify the fingerprint through your hosting provider or another trusted channel before accepting. Hostlier never answers this prompt for you, and a changed host key is still rejected. No separate SSH login is needed just to establish host trust. SSH agent forwarding is disabled. The CLI validates the returned enrollment link against the requested HTTPS origin and device request. SSH options are not stored in your profile and are not needed for later connections once an owner exists.
+- **Profiles.** Each connection is a profile stored in `~/.hostlier` (or `$HOSTLIER_HOME`) with owner-only file permissions. The first unnamed profile is called `default`; later unnamed ones are named after the controller hostname.
+- **Selection.** The last connected profile is selected. Commands use it until you choose another with `hostlier server use`. `--server NAME` overrides it for one command.
+- **Renewal.** `hostlier connect production` (or just `hostlier connect` for the selected profile) renews using the saved URL and authentication method. The old profile stays until the new authentication succeeds.
+- **Restricted access.** In the browser review you can limit the connection to app names, a lifetime, a maximum number of deployments and allowed secret names. For a secret that doesn't exist yet, allow its name for creation as well as use. Full-access connections can create and update any secret.
+- **TLS.** Certificate verification is always on. `HOSTLIER_CA_FILE` adds a trusted private CA without disabling verification.
+- **SSH trust.** SSH host verification stays on. For a new host, your SSH client shows its fingerprint; verify it through your provider before accepting. Hostlier never answers the prompt for you, disables agent forwarding and doesn't store SSH options in the profile.
 
-See [initial owner setup](controller-access.md#enroll-the-first-passkey) for the trust boundary. Merely opening the public controller page does not grant access.
+## Commands
 
-Renew the same connection when its credential expires or its scope needs changing:
+### `hostlier connect`
 
-```sh
-hostlier connect production
+```text
+connect https://CONTROLLER [--name PROFILE] [--credential-stdin]
+connect USER@HOST
+connect [PROFILE]
 ```
 
-Omit the name to renew the selected server. Repeating the original URL with the same `--name` also renews that profile. `hostlier reauth production` and the `hostlier server connect` / `hostlier server reauth` spellings are compatibility aliases for the same workflow.
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--name PROFILE` | `default`, then derived from hostname | Profile name for a new connection. |
+| `--ssh USER@HOST` | prompt | SSH destination for first-owner setup. |
+| `--ssh-sudo` | off | Use passwordless sudo on the server for setup. |
+| `--ssh-config FILE` | your SSH config | Alternate SSH config file. |
+| `--ssh-socket PATH` | standard socket | Nonstandard remote admin socket. |
+| `--auth METHOD` | saved method, else `browser` | `browser`, `email`, `request` or `token`. See Advanced. |
+| `--credential-stdin` | off | Import a pre-issued scoped CLI or SDK credential from stdin. |
+| `--json` | off | Machine-readable output. |
 
-Renewal uses the saved URL and authentication method without needing the old token. It keeps the existing profile until fresh authentication succeeds. A named renewal preserves the currently selected server. An existing profile cannot be silently redirected to a different controller URL; choose a different profile name for another controller.
+`connect USER@HOST` (an SSH destination) installs and enrolls another box with the selected master. See [Install on your server](install.md#add-more-servers).
 
-## Select a connection for commands
+`hostlier reauth [PROFILE]`, `hostlier server connect` and `hostlier server reauth` are aliases for renewal.
 
-```sh
-hostlier server list              # saved profiles and the current selection
-hostlier server list production   # boxes enrolled with this master
-hostlier server use production/box
-hostlier status                   # workload status on box
-hostlier server use production    # back to the master itself
-```
+### Profile and server selection
 
-`server use box` selects an enrolled box on the current master. A saved profile name takes precedence over a box of the same name. Use `MASTER/BOX` to make the destination explicit. Selection persists between commands without authenticating again. Fleet and access administration remain on the master. For one command, `--on BOX` overrides the workload target, and `--server PROFILE` targets that master directly. An explicit administration socket uses its own local controller.
+| Command | Description |
+| --- | --- |
+| `hostlier server list` | Saved profiles and the current selection. |
+| `hostlier server list MASTER` | Boxes enrolled with that master. |
+| `hostlier server use PROFILE` | Select a saved profile. |
+| `hostlier server use [MASTER/]BOX` | Select an enrolled box for workload commands. |
+| `hostlier disconnect [--server NAME]` | Remove a local profile. |
 
-HTTPS certificate verification is mandatory. `HOSTLIER_CA_FILE` adds a trusted private/test CA without disabling verification. Profiles and credentials use owner-only files under `~/.hostlier`, or `HOSTLIER_HOME`. `hostlier disconnect NAME` removes a local profile; it does not revoke the server credential or stop applications. Do not disconnect to renew an expired credential.
+Workload commands accept `--server PROFILE` to target a master directly and `--on BOX` to target an enrolled box for one command.
 
-## Advanced authentication compatibility
+## Common pitfalls
 
-Browser approval is the default. Installations already using another method use the same `connect` command and can select it explicitly:
+**New controller, no name.** `ARGUMENTS: Use hostlier connect URL --name NAME for a new controller` or `PROFILE_NAME: Supply --name for this controller`. Add `--name`.
+
+**Profile already points elsewhere.** `PROFILE_EXISTS: Profile belongs to another controller; choose a different --name`. A profile can't be silently redirected to another URL.
+
+**Unknown profile.** `PROFILE_UNKNOWN: No matching server profile; run hostlier connect https://CONTROLLER --name NAME`.
+
+**Two selectors.** `ARGUMENTS: Use hostlier connect [URL | PROFILE]; choose only one profile selector`. Don't combine a positional profile with `--server`.
+
+**Unrelated flags.** Workload flags such as `--on` fail with `ARGUMENTS: Unsupported connection option --on; run hostlier connect --help`.
+
+**Disconnect isn't renewal.** `hostlier disconnect` removes only the local profile. It doesn't revoke the server credential or stop apps. To renew an expired credential, run `hostlier connect PROFILE`.
+
+**`root` isn't required for SSH setup.** The SSH account needs access to the controller's admin socket. Use `--ssh-sudo` for passwordless sudo.
+
+**Restricted connections can't set secrets they weren't granted.** The CLI never broadens a grant. Renew with the right app and secret scope.
+
+## Advanced
+
+### Other authentication methods
+
+Browser approval is the default. Installations that use another method pick it with `--auth`:
 
 | Method | Options | Requirements |
-|---|---|---|
-| Browser | `--auth browser` | An owner passkey or administrator approval of the pending connection request |
-| Email | `--auth email --email owner@example.com` | Configured email delivery and an allowed address; email enrollment alone does not grant deployment authority |
-| Administrator request | `--auth request` | A trusted administrator approves the legacy enrollment request |
-| One-time token | `--auth token --token-stdin` | A fresh administrator-issued token supplied through protected stdin |
+| --- | --- | --- |
+| Browser | `--auth browser` | Owner passkey, or an administrator approves the pending request. |
+| Email | `--auth email --email owner@example.com` | Configured email delivery and an allowed address. Email alone doesn't grant deployment authority. |
+| Administrator request | `--auth request` | A trusted administrator approves the legacy enrollment request. |
+| One-time token | `--auth token --token-stdin` | A fresh administrator-issued token on stdin. |
 
-The method and email identity are remembered after successful connection. For token-based renewal, explicitly supply `--token-stdin` again with a fresh token. Tokens, email codes and private keys are never stored as authentication preferences. Profiles saved by older CLI versions have no recorded method and keep the browser default; select the intended method once when renewing them.
+The method and email are saved after success. Token renewal needs a fresh `--token-stdin` each time. Conflicting methods are rejected before contacting the controller, and a failed method never falls back to another. The legacy spellings `--email`, `--request` and `--token-stdin` still work.
 
-Legacy `--email`, `--request`, and `--token-stdin` spellings remain supported. They are inputs to the same connection workflow, not additional connection commands. Conflicting methods are rejected before contacting a controller, and authentication failure never falls back to a different method. To switch methods, specify `--auth METHOD`; the saved method changes only after successful authentication. These methods retain their existing authority boundaries; consolidating the CLI does not broaden access.
+### Scoped credentials for other devices and agents
 
-For administrator setup, scope enforcement and revocation, see [Controller access](controller-access.md). Next: [Deploy an application](deploy.md).
+`hostlier token` creates a scoped CLI token or API key in one owner-approved step. Pipe it into `hostlier connect https://CONTROLLER --name PROFILE --credential-stdin` on another device. See [Approvals, devices and credentials](approvals-and-credentials.md).
 
-The [fresh-VM fleet test](../../test/e2e/VM_TESTS.md#fleet-handoff-on-fresh-vms) exercises SSH installation, laptop selection, and moving an installed box between masters.
+## Related
+
+- [Install on your server](install.md)
+- [Initialize an app](init.md)
+- [Controller access](controller-access.md)
+- [Approvals, devices and credentials](approvals-and-credentials.md)

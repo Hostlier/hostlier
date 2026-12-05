@@ -1,16 +1,36 @@
-# Scale and monitor applications
+# Scale and monitor
 
-[All guides](../../GUIDE.md)
+Change how much CPU, memory and how many replicas an app gets, put idle HTTP apps to sleep, and watch what they use. This guide covers manual scaling and monitoring; for automatic replica scaling see [Autoscaling](autoscaling.md).
 
-## Monitor
+## Before you start
 
-Run `hostlier ui --server production` for a loopback dashboard with a simple application overview. Open a deployed app for its own Overview, Metrics, Logs, Activity, Resources and Settings. Controller settings remain separate; management changes use copyable CLI commands and the existing approval flow. The printed URL contains a local browser session capability; controller credentials stay in the CLI. See [the observatory architecture and limits](../observatory.md).
+- A [connected laptop](connect.md) and a [deployed app](deploy.md).
+- Multiple replicas need a stateless app (no `volumes`).
 
-The CLI follows progress and reconnects automatically. After exiting or using `--detach`, run `hostlier operation ID --watch` to reattach. See [streaming details](../../STREAMING.md).
+## Quick start
 
-## Sleep an idle HTTP service
+```sh
+hostlier scale analytics --cpu 2 --memory 2Gi
+hostlier scale analytics --replicas 3
+hostlier usage analytics
+hostlier ui
+```
 
-Set `sleepAfter` in the service’s `.hostlier` file and deploy it. This example permits Hostlier to run one replica on demand and stop it after ten minutes without active requests.
+Each `scale` shows a plan and asks you to approve it.
+
+## How it works
+
+### Manual scaling
+
+- `scale` changes only CPU, memory and replica count. Omitted flags keep their current values. Your local `.hostlier` isn't changed, so the next `deploy` applies the file's values again.
+- CPU and memory are per replica. Scaling allocates existing server capacity; it doesn't resize the server or storage.
+- Stateless apps start new ready capacity before traffic switches and the old capacity stops. Apps with volumes use a short stop/start window.
+- `--replicas 0` withdraws traffic and stops capacity. The route stays reserved (requests get HTTP 503), data is kept, and it stays at zero across reboots until you scale up. There is no automatic wake.
+- Manual scale turns off `sleepAfter` and [autoscaling](autoscaling.md). Deploy your config again to restore them.
+
+### Sleep an idle HTTP service
+
+Set `sleepAfter` and deploy:
 
 ```yaml
 version: 1
@@ -21,23 +41,71 @@ route: analytics.example.com
 sleepAfter: 10m
 ```
 
-The timer runs from the last completed request. Open streams and WebSockets keep the service awake. The first request after sleep waits for readiness and is then forwarded with its original method, path, and body. Concurrent requests share the same wake-up. A cold start has a 90-second runtime transition budget. If startup fails, the waiting request receives HTTP 503 and a later request can retry. Use `hostlier status analytics --json` to inspect `runtimeStatus.idleSleeping`.
+- The timer runs from the last completed request. Open streams and WebSockets keep the app awake.
+- The first request after sleep waits for readiness and is then forwarded once with its original method, path and body. Concurrent requests share the same wake-up.
+- A cold start has a 90-second budget. If it fails, the waiting request gets HTTP 503 and a later request retries.
+- Only public HTTP requests count as activity. Private traffic, background jobs and schedules don't.
+- `hostlier status analytics --json` shows `runtimeStatus.idleSleeping`.
 
-Idle scaling supports Docker and k3s services with one stateless replica and one public HTTP endpoint at the root of its hostname. Set a duration from `1s` to `720h`. Choose an app whose work is driven by requests on that route, since private traffic, background jobs, and scheduled work do not count as activity. The controller and VPS keep running while the workload sleeps. Manual scaling or rollback revokes idle scaling. Deploy the config again to restore it.
+### Monitor
 
-The [fresh k3s VM test](../../test/e2e/VM_TESTS.md#fleet-handoff-on-fresh-vms) verifies the first POST is delivered once both before and after a controller restart at zero replicas.
+- `hostlier ui` opens a local dashboard. Each app has Overview, Metrics, Logs, Activity, Resources and Settings. Changes are shown as CLI commands to copy; they go through normal approval. The printed URL holds a local browser session; controller credentials stay in the CLI.
+- `hostlier usage APP` shows observed consumption.
+- Hostlier installs a minimal OpenTelemetry collector on each node automatically. See [Diagnostics](diagnostics.md).
 
-## Scale
+## Properties
 
-Hostlier automatically installs its minimal OpenTelemetry collector once per Docker host or Linux k3s node. Release bundles include the image assets, and the controller manages credentials, authenticated image pulls, and repair. See [collector setup](../telemetry-collectors.md) and the [minimal build](../../collector/README.md).
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `resources.cpu` | string | unlimited | `0.001`–`1024`, millicore steps | CPU limit per replica. |
+| `resources.memory` | string | unlimited | Positive quantity, e.g. `512Mi` | Memory limit per replica. |
+| `replicas` | integer | `1` | ≥ 0; max 1 with volumes | Desired replicas. |
+| `sleepAfter` | duration | — | `1s`–`720h`; see pitfalls | Sleep after this long without requests. |
 
-```sh
-hostlier scale analytics --cpu 2 --memory 2Gi
-hostlier scale analytics --replicas 3    # k3s, stateless services
-hostlier scale analytics --replicas 0
-hostlier usage analytics
-```
+## Commands
 
-Omitted flags preserve current server settings. Every scale needs interactive approval and follows progress automatically; local files stay unchanged. Docker supports zero or one instance. k3s supports multiple stateless replicas; local volume workloads remain single-replica. These commands change application allocation on existing capacity, not server size or storage capacity.
+| Command | Description |
+| --- | --- |
+| `hostlier scale APP [--replicas N] [--cpu CORES] [--memory SIZE]` | Change capacity. Supply at least one flag. |
+| `hostlier usage APP` | Observed resource use. |
+| `hostlier ui [--port PORT]` | Local dashboard. |
+| `hostlier operation ID --watch` | Reattach to a scale operation. |
 
-Stateless replacements become ready before traffic switches and the previous workload stops. Volume-backed updates use a stop/start maintenance window. Scale-to-zero reserves the route with HTTP 503 and retains data; it stays stopped across reboot until another approved scale. CPU/memory values apply per replica. See [usage measurements](../runtime-usage.md) for observed consumption and unavailable metrics.
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--replicas N` | current | Nonnegative integer. |
+| `--cpu CORES` | current | CPU per replica. |
+| `--memory SIZE` | current | Memory per replica. |
+| `--server NAME` | selected profile | Target controller. |
+| `--port PORT` (`ui`) | automatic | Local dashboard port. |
+
+## Common pitfalls
+
+**No flags.** `ARGUMENTS: Usage: scale APP --cpu CORES --memory SIZE --replicas COUNT (supply at least one)`.
+
+**Bad replica count.** `ARGUMENTS: Replicas must be a nonnegative integer`.
+
+**Replicas with volumes.** `INVALID_CONFIG: Persistent volumes support only one replica`.
+
+**CPU format.** `INVALID_CONFIG: CPU must be 0.001 to 1024 cores in increments of 0.001`.
+
+**Deleted or unknown app.** `NOT_FOUND: Application not found`.
+
+**Scale can't change anything else.** `INVALID_SCALE: Scale may change only CPU, memory, requests and replicas`. Use `deploy` for other changes.
+
+**`sleepAfter` rejected.** `INVALID_CONFIG: sleepAfter requires a single stateless HTTP service with one replica and no CPU autoscaler`. The app must be a public HTTP service with one endpoint, one replica, no volumes, no sidecars, not a worker and no `autoscaling`. Path routes are allowed.
+
+**`sleepAfter` out of range.** `INVALID_CONFIG: sleepAfter must be a duration between 1s and 720h`.
+
+**Scale and rollback cancel sleep.** Manual scale and rollback clear `sleepAfter`. Deploy again to restore it.
+
+## Advanced
+
+- Automatic replica scaling with `autoscaling` and `requests`: [Autoscaling](autoscaling.md).
+- Collector setup and metrics queries: [Diagnostics](diagnostics.md).
+
+## Related
+
+- [App lifecycle](app-lifecycle.md)
+- [Autoscaling](autoscaling.md)
+- [Logs](logs.md)
