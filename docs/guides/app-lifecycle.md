@@ -5,7 +5,7 @@ Once an app is deployed you can list it, check its status, stop and start it, re
 ## Before you start
 
 - A [connected laptop](connect.md) and at least one [deployed app](deploy.md).
-- Your connection needs the matching permission if it's restricted (`apps.start`, `apps.stop`, `apps.restart`, `apps.rollback`, `apps.remove`, `apps.purge`). See [Controller access](controller-access.md#action-permissions).
+- Your connection needs the matching permission if it's restricted (`apps.start`, `apps.stop`, `apps.restart`, `apps.rollback`, `apps.remove`, `apps.purge`). See [Approvals, devices and credentials](approvals-and-credentials.md#how-it-works).
 
 ## Quick start
 
