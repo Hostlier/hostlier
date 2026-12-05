@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -198,7 +199,7 @@ func (s *session) shellSSHArguments(c client.SSHConnection) []string {
 		args = append(args, "-i", c.IdentityFile, "-o", "IdentitiesOnly=yes")
 	}
 	if c.KnownHostsFile != "" {
-		args = append(args, "-o", "UserKnownHostsFile="+c.KnownHostsFile, "-o", "GlobalKnownHostsFile=/dev/null")
+		args = append(args, "-o", "UserKnownHostsFile="+c.KnownHostsFile, "-o", "GlobalKnownHostsFile="+os.DevNull)
 	}
 	if c.Port != 0 {
 		args = append(args, "-p", fmt.Sprint(c.Port))

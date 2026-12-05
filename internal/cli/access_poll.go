@@ -88,6 +88,15 @@ func openSystemBrowser(address string) error {
 	// Linux delegates to the desktop URL handler when available.
 	case "linux":
 		return exec.CommandContext(ctx, "xdg-open", address).Run()
+	// Windows hands the URL to the default browser; only web URLs are passed, because the
+	// same handler would also launch local files and programs.
+	case "windows":
+		parsed, err := url.Parse(address)
+		// Anything other than an absolute web address stays a manual step.
+		if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
+			break
+		}
+		return exec.CommandContext(ctx, "rundll32.exe", "url.dll,FileProtocolHandler", parsed.String()).Run()
 	}
 	return model.Err("BROWSER", "Open the review URL in your browser")
 }

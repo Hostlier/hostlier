@@ -14,7 +14,7 @@ Guides are ordered from what you need on day one to what you need for unusual or
 ## 1. Get started
 
 1. [Install on your server](install.md)
-2. [Connect your laptop](connect.md)
+2. [Connect your laptop](connect.md) ([from Windows](windows.md))
 3. [Initialize an app](init.md)
 4. [Deploy and update](deploy.md)
 5. [Domains and routes](domains.md)

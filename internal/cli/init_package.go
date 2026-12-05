@@ -33,7 +33,7 @@ func (s *session) localPackageRunner(name string) (packageexec.Runner, error) {
 
 // localInstallation is shared by install, inventory, describe and hook execution.
 func (s *session) localInstallation() packageexec.Runner {
-	return packageexec.Runner{Directory: filepath.Join(defaultValue(s.flags["state-dir"], "/var/lib/hostlier"), "packages")}
+	return packageexec.Runner{Directory: filepath.Join(defaultValue(s.flags["state-dir"], defaultLocalStateDir()), "packages")}
 }
 
 // initPackage uses a single executable snapshot throughout project initialization.

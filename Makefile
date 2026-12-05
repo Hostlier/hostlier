@@ -1,4 +1,4 @@
-.PHONY: build cli controller ui-build test test-race linux clean quality check packages packages-linux
+.PHONY: build cli controller ui-build test test-race linux windows clean quality check packages packages-linux
 # Frontend source changes regenerate checked-in assets; ordinary Go builds need no Node runtime.
 ui-build:
 	cd ui && npm ci --no-audit --no-fund && npm run build
@@ -22,6 +22,11 @@ linux:
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o dist/hostlier-controller-linux-amd64 ./cmd/hostlier-controller
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o dist/hostlier-linux-arm64 ./cmd/hostlier
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o dist/hostlier-controller-linux-arm64 ./cmd/hostlier-controller
+# The CLI cross-compiles for Windows; the controller remains Linux-only.
+windows:
+	mkdir -p dist
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o dist/hostlier-windows-amd64.exe ./cmd/hostlier
+	CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o dist/hostlier-windows-arm64.exe ./cmd/hostlier
 clean:
 	rm -rf dist
 

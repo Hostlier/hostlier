@@ -5,7 +5,7 @@ Deploy an image you build on your laptop, a `docker save` archive, or a registry
 ## Before you start
 
 - A [connected laptop](connect.md).
-- For local builds: Docker with Buildx, or standalone BuildKit with `buildctl`.
+- For local builds: Docker with Buildx, or standalone BuildKit with `buildctl`. On Windows, see [Do I need Docker?](windows.md#do-i-need-docker).
 - A version 2 `.hostlier` for `source.container`. Registry images also work in version 1 with top-level `image`.
 
 ## Quick start

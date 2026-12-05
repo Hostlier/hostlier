@@ -16,6 +16,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 	"hostlier/internal/client"
+	"hostlier/internal/fsguard"
 	"hostlier/internal/model"
 	"hostlier/internal/sshidentity"
 )
@@ -80,7 +81,9 @@ func (s *session) enrollShell(profile, box string, sudo bool, sudoDuration time.
 func shellPublicKey(path string) (string, error) {
 	info, err := os.Lstat(path)
 	if err == nil {
-		if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		private, err := fsguard.OwnerOnly(path, info)
+		// Group, other or (on Windows) non-owner access means the key may have leaked.
+		if err != nil || !info.Mode().IsRegular() || !private {
 			return "", model.Err("SSH_KEY", "SSH private key must be a private regular file")
 		}
 		raw, err := os.ReadFile(path)
@@ -111,6 +114,12 @@ func createShellKey(path string) (string, error) {
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
+		return "", err
+	}
+	// Windows ignores the mode above, so restrict access before any secret bytes are written.
+	if err = fsguard.RestrictToOwner(path, false); err != nil {
+		f.Close()
+		os.Remove(path)
 		return "", err
 	}
 	_, err = f.Write(pem.EncodeToMemory(block))
@@ -179,7 +188,7 @@ func (s *session) shellIdentityPath(identity client.Profile) (string, error) {
 	if !info.IsDir() {
 		return "", model.Err("SSH_KEY", "SSH key directory cannot be a symlink")
 	}
-	if err := os.Chmod(dir, 0700); err != nil {
+	if err := fsguard.RestrictToOwner(dir, true); err != nil {
 		return "", err
 	}
 	return filepath.Join(dir, fmt.Sprintf("%x", sha256.Sum256([]byte(identity.URL+"|"+identity.ClientID)))), nil

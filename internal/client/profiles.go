@@ -2,6 +2,7 @@ package client
 
 import (
 	"encoding/json"
+	"hostlier/internal/fsguard"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,7 +64,7 @@ func (s Store) write(name string, value any) error {
 		return e
 	}
 	// Correct existing directory permissions before placing sensitive data there.
-	if e := os.Chmod(s.Home, 0700); e != nil {
+	if e := fsguard.RestrictToOwner(s.Home, true); e != nil {
 		return e
 	}
 	data, e := json.MarshalIndent(value, "", "  ")

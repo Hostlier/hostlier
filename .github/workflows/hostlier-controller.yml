@@ -283,9 +283,60 @@ jobs:
           retention-days: 14
           compression-level: 0
 
+  cli-windows:
+    name: CLI artifact / windows / ${{ matrix.arch }}
+    if: github.event_name != 'workflow_dispatch' || inputs.environment_check == 'none'
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: '1.27.3'
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.21.0'
+          cache: npm
+          cache-dependency-path: packages/minion/package-lock.json
+      - name: Vet the Windows CLI
+        env:
+          GOOS: windows
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: '0'
+        run: go vet ./cmd/hostlier ./internal/fsguard ./internal/packageexec
+      - name: Build and verify the CLI archive
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          ./scripts/package-cli.sh windows "$TARGET_ARCH"
+          archive="hostlier-cli-windows-${TARGET_ARCH}.zip"
+          (cd dist/releases && sha256sum -c "${archive}.sha256")
+          unzip -Z1 "dist/releases/$archive" > "$RUNNER_TEMP/cli-contents.txt"
+          grep -Fx 'hostlier.exe' "$RUNNER_TEMP/cli-contents.txt"
+          grep -Fx 'packages/minion.exe' "$RUNNER_TEMP/cli-contents.txt"
+          grep -E '^minion/fused-minion-[0-9].*\.tgz$' "$RUNNER_TEMP/cli-contents.txt"
+      - name: Upload CLI and checksum
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: hostlier-cli-windows-${{ matrix.arch }}
+          path: |
+            dist/releases/hostlier-cli-windows-${{ matrix.arch }}.zip
+            dist/releases/hostlier-cli-windows-${{ matrix.arch }}.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
   publish:
     name: Publish verified CLI and controller release
-    needs: [controller, cli]
+    needs: [controller, cli, cli-windows]
     if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'Hostlier/hostlier'
     runs-on: ubuntu-24.04
     permissions:
@@ -310,6 +361,8 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name hostlier-cli-linux-arm64 --dir release-assets
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name hostlier-cli-darwin-amd64 --dir release-assets
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name hostlier-cli-darwin-arm64 --dir release-assets
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name hostlier-cli-windows-amd64 --dir release-assets
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name hostlier-cli-windows-arm64 --dir release-assets
       - name: Verify release checksums
         run: |
           cd release-assets
@@ -321,6 +374,8 @@ jobs:
           sha256sum -c hostlier-cli-linux-arm64.tar.gz.sha256
           sha256sum -c hostlier-cli-darwin-amd64.tar.gz.sha256
           sha256sum -c hostlier-cli-darwin-arm64.tar.gz.sha256
+          sha256sum -c hostlier-cli-windows-amd64.zip.sha256
+          sha256sum -c hostlier-cli-windows-arm64.zip.sha256
       - name: Publish a tagged GitHub Release
         run: |
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo 'Expected a vMAJOR.MINOR.PATCH tag'; exit 1; }
@@ -330,4 +385,6 @@ jobs:
             release-assets/hostlier-controller-darwin-* \
             release-assets/hostlier-cli-*.tar.gz \
             release-assets/hostlier-cli-*.tar.gz.sha256 \
+            release-assets/hostlier-cli-windows-*.zip \
+            release-assets/hostlier-cli-windows-*.zip.sha256 \
             --repo "$GITHUB_REPOSITORY" --verify-tag --latest --generate-notes

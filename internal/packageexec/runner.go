@@ -8,13 +8,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hostlier/internal/fsguard"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"syscall"
 	"time"
 
 	"hostlier/pkg/packagekit"
@@ -101,16 +101,10 @@ func (r Runner) invoke(ctx context.Context, req workflow.Request, expected strin
 	}
 	command := exec.CommandContext(ctx, path, entry)
 	// Isolate child processes in their own process group so timeouts terminate grandchildren too.
-	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	command.Cancel = func() error {
-		err := syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
-		if errors.Is(err, syscall.ESRCH) {
-			return os.ErrProcessDone
-		}
-		return err
-	}
+	// Isolate the child's process tree so cancellation also stops grandchildren.
+	isolateProcessTree(command)
 	// Point HOME to the ephemeral snapshot directory so package runtimes cannot poison r.Directory.
-	command.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C", "HOME=" + filepath.Dir(path)}
+	command.Env = append([]string{"PATH=" + systemPath()}, isolatedEnvironment(filepath.Dir(path))...)
 	command.Stdin = bytes.NewReader(data)
 	command.Stderr = io.Discard
 	command.WaitDelay = time.Second
@@ -195,13 +189,13 @@ func (r Runner) packagePath(name string) (string, error) {
 	}
 	directory, err := os.Lstat(r.Directory)
 	// A writable or redirected installation directory invalidates all contained packages.
-	if err != nil || !directory.IsDir() || directory.Mode().Perm()&0022 != 0 {
+	if err != nil || !directory.IsDir() || !protected(r.Directory, directory, fsguard.Contents) {
 		return "", errors.New("unsafe package directory")
 	}
 	path := filepath.Join(r.Directory, name)
 	info, err := os.Lstat(path)
 	// Only ordinary executable files writable by their owner are trusted installations.
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Mode().Perm()&0111 == 0 {
+	if err != nil || !info.Mode().IsRegular() || !protected(path, info, fsguard.Contents) || !fsguard.Executable(info) {
 		return "", errors.New("package is missing or unsafe")
 	}
 	return path, nil
@@ -232,7 +226,7 @@ func (r Runner) readPackage(name string) ([]byte, error) {
 func (r Runner) stage(data []byte) (string, func(), error) {
 	// Failed staging has no remaining files to remove.
 	noop := func() {}
-	file, err := os.CreateTemp(r.Directory, ".run-")
+	file, err := os.CreateTemp(r.Directory, stagedExecutablePattern)
 	// Temporary copies stay in the protected installation directory.
 	if err != nil {
 		return "", noop, errors.New("cannot stage package")

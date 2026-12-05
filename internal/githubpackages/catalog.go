@@ -109,14 +109,16 @@ func catalogIdentity(candidate asset) (string, packageexec.Platform, bool) {
 	if candidate.ID <= 0 || candidate.Size <= 0 || candidate.Size > packageexec.MaxBinaryBytes {
 		return "", packageexec.Platform{}, false
 	}
-	parts := strings.Split(candidate.Name, "-")
+	base, exe := strings.CutSuffix(candidate.Name, ".exe")
+	parts := strings.Split(base, "-")
 	// The prefix and final two components identify the package release naming contract.
 	if len(parts) < 4 || parts[0] != "hostlier" {
 		return "", packageexec.Platform{}, false
 	}
 	target := packageexec.Platform{OS: parts[len(parts)-2], Arch: parts[len(parts)-1]}
 	name := strings.Join(parts[1:len(parts)-2], "-")
-	return name, target, packageexec.ValidName(name) && supported(target)
+	// Windows assets must end in .exe and no other platform's may, matching the installer's lookup.
+	return name, target, packageexec.ValidName(name) && supported(target) && exe == (target.OS == "windows")
 }
 
 // catalogCandidate rejects ambiguous names and assets without install-time integrity evidence.

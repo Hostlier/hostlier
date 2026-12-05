@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"hostlier/internal/fsguard"
 	"io"
 	"os"
 	"path/filepath"
@@ -41,7 +42,7 @@ func (r Runner) Install(name, source string) (Installation, error) {
 func sourceBinary(path string) ([]byte, error) {
 	info, err := os.Lstat(path)
 	// Administrator-selected input cannot redirect through a symlink or shared writable file.
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Mode().Perm()&0111 == 0 {
+	if err != nil || !info.Mode().IsRegular() || !protected(path, info, fsguard.Contents) || !fsguard.Executable(info) {
 		return nil, errors.New("missing or unsafe package binary")
 	}
 	file, err := os.Open(path)
@@ -69,7 +70,13 @@ func prepareDirectory(path string) error {
 	if err = checkAncestry(absolute, true); err != nil {
 		return err
 	}
-	return os.MkdirAll(absolute, 0700)
+	_, statErr := os.Lstat(absolute)
+	// Only a directory created here is restricted; an existing one was already validated above.
+	if err = os.MkdirAll(absolute, 0700); err != nil || statErr == nil {
+		return err
+	}
+	// Windows ignores the mode above, so new package storage is closed to other users explicitly.
+	return fsguard.RestrictToOwner(absolute, true)
 }
 
 // checkAncestry rejects redirected directories and shared writable installation paths.
@@ -79,8 +86,13 @@ func checkAncestry(path string, private bool) error {
 	if os.IsNotExist(err) {
 		return checkAncestry(filepath.Dir(path), false)
 	}
+	scope := fsguard.Ancestor
+	// The installation directory itself must be closed to others; its parents may be sticky.
+	if private {
+		scope = fsguard.Contents
+	}
 	// Sticky ancestors permit private temporary test installations without replaceable parent entries.
-	if err != nil || !info.IsDir() || (info.Mode().Perm()&0022 != 0 && (private || info.Mode()&os.ModeSticky == 0)) {
+	if err != nil || !info.IsDir() || !protected(path, info, scope) {
 		return errors.New("unsafe package installation path")
 	}
 	// Filesystem root terminates ancestry validation.

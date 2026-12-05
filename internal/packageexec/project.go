@@ -13,7 +13,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"hostlier/pkg/packagekit"
@@ -202,16 +201,8 @@ func (h *ProjectHooks) invoke(ctx context.Context, hook string, req, out any, ti
 	defer cancel()
 	cmd := exec.CommandContext(ctx, h.path, hook)
 	// A native hook may launch npm, a compiler or another packager. Cancel the entire build on timeout.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	// Use the child process group created above, never the CLI process group.
-	cmd.Cancel = func() error {
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		// The process group can already have exited when cancellation arrives.
-		if errors.Is(err, syscall.ESRCH) {
-			return os.ErrProcessDone
-		}
-		return err
-	}
+	// Isolate the child's process tree so cancellation also stops grandchildren.
+	isolateProcessTree(cmd)
 	cmd.Dir = h.root
 	cmd.Env = h.environment(hook)
 	cmd.Stdin = bytes.NewReader(data)
@@ -233,10 +224,10 @@ func (h *ProjectHooks) invoke(ctx context.Context, hook string, req, out any, ti
 
 // environment separates local tool discovery from opt-in build credentials.
 func (h *ProjectHooks) environment(hook string) []string {
-	env := []string{"LANG=C", "HOME=" + filepath.Dir(h.path)}
+	env := isolatedEnvironment(filepath.Dir(h.path))
 	// The init contract uses only the basic system tools shipped on the host.
 	if hook == "init" {
-		return append(env, "PATH=/usr/local/bin:/usr/bin:/bin")
+		return append(env, "PATH="+systemPath())
 	}
 	// Build tools must be discoverable on the user's machine. Never search a relative PATH entry.
 	var paths []string
@@ -274,7 +265,7 @@ func (h *ProjectHooks) declaredEnvironment() []string {
 			continue
 		}
 		// A declared value cannot replace the runtime isolation settings.
-		if key == "" || strings.ContainsAny(key, "=\x00") || slices.Contains([]string{"HOME", "LANG", "PATH", "HOSTLIER_CLI"}, key) {
+		if key == "" || strings.ContainsAny(key, "=\x00") || reservedEnvironment(key) {
 			continue
 		}
 		value, set := projectEnvValue(key)

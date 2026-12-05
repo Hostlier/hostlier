@@ -7,10 +7,8 @@ import (
 	"errors"
 	"hostlier/pkg/workflow"
 	"io"
-	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
 	"time"
 )
 
@@ -29,15 +27,9 @@ func (r Runner) describeSnapshot(ctx context.Context, path, name string) (workfl
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, path, "describe")
-	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	command.Cancel = func() error {
-		err := syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
-		if errors.Is(err, syscall.ESRCH) {
-			return os.ErrProcessDone
-		}
-		return err
-	}
-	command.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C", "HOME=" + filepath.Dir(path)}
+	// Isolate the child's process tree so cancellation also stops grandchildren.
+	isolateProcessTree(command)
+	command.Env = append([]string{"PATH=" + systemPath()}, isolatedEnvironment(filepath.Dir(path))...)
 	command.Stderr = io.Discard
 	command.WaitDelay = time.Second
 	output := &limitedOutput{limit: 1048576}

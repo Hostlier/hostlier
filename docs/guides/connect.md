@@ -5,7 +5,7 @@
 ## Before you start
 
 - A controller installed and reachable over HTTPS. See [Install on your server](install.md).
-- The `hostlier` CLI on your laptop, which must run macOS or Linux (Windows is not supported).
+- The `hostlier` CLI on your laptop, running macOS, Linux or Windows (see [Use Hostlier from Windows](windows.md)).
 - For a brand-new controller with no owner yet: SSH access to the server as root or a user with passwordless sudo.
 
 ## Quick start

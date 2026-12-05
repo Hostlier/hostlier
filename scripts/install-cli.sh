@@ -125,6 +125,7 @@ fi
 case "$(uname -s)" in
   Darwin) os=darwin ;;
   Linux) os=linux ;;
+  MINGW*|MSYS*|CYGWIN*) die "on Windows, use install-cli.ps1 in PowerShell, or run this script inside WSL" ;;
   *) die "unsupported operating system: $(uname -s) (supported: macOS, Linux)" ;;
 esac
 

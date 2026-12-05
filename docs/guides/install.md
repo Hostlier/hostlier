@@ -5,7 +5,7 @@ Install the Hostlier controller on an Ubuntu server so it can run your apps. The
 ## Before you start
 
 - An Ubuntu **24.04 LTS** or **26.04 LTS** server on **amd64** or **arm64**, with systemd running and root access (`sudo`).
-- A laptop running **macOS or Linux** for the `hostlier` CLI. **Windows is not supported** for the CLI or the controller.
+- A laptop running **macOS, Linux or Windows** for the `hostlier` CLI. On Windows, install natively with `install-cli.ps1` or use WSL 2; see [Use Hostlier from Windows](windows.md). The controller always runs on Ubuntu.
 - A domain for your apps, such as `apps.example.com`. Point DNS for the controller hostname (`hostlier.apps.example.com` by default) and your app hostnames at the server. A wildcard record such as `*.apps.example.com` is easiest. See [Domains and routes](domains.md).
 - Inbound TCP **80** and **443** open in your provider's firewall. Hostlier does not manage provider firewalls or DNS.
 
@@ -102,7 +102,7 @@ The updater checks the release asset URLs, GitHub's SHA-256 digests and the `.sh
 
 ## Common pitfalls
 
-**Installing the CLI on Windows.** Not supported. `install-cli.sh` stops with "unsupported operating system … (supported: macOS, Linux)", and there is no Windows build. WSL is untested.
+**Installing the CLI on Windows.** `install-cli.sh` is for macOS, Linux and WSL; in Git Bash or MSYS it stops and points you to `install-cli.ps1`. See [Use Hostlier from Windows](windows.md).
 
 **Unsupported OS or CPU.** Preflight stops with "Only Ubuntu 24.04 LTS or Ubuntu 26.04 LTS on amd64 or arm64 is supported." Use a supported image.
 

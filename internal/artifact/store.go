@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -230,18 +229,21 @@ func verifyImageReceipt(path string, receipt Result) (string, error) {
 
 // checkAvailableSpace preserves a system reserve without imposing an image byte cap.
 func (s Store) checkAvailableSpace(additional int64) error {
-	var stat syscall.Statfs_t
-	if err := syscall.Statfs(s.Root, &stat); err != nil {
+	blocks, available, size, err := filesystemSpace(s.Root)
+	// An unreadable filesystem cannot prove space for a new image.
+	if err != nil {
 		return err
 	}
-	if stat.Bsize <= 0 {
+	// Zero-sized blocks mean the filesystem did not report usable capacity.
+	if size <= 0 {
 		return model.Err("ARTIFACT_SPACE", "Artifact filesystem capacity is unavailable")
 	}
-	blockSize := uint64(stat.Bsize)
+	blockSize := uint64(size)
 	// Leave at least 256 MiB or five percent of the filesystem for other services.
-	reserve := max((uint64(256<<20)+blockSize-1)/blockSize, uint64(stat.Blocks)/20)
+	reserve := max((uint64(256<<20)+blockSize-1)/blockSize, blocks/20)
 	needed := (uint64(additional) + blockSize - 1) / blockSize
-	if uint64(stat.Bavail) < reserve+needed {
+	// Refuse images that would eat into the reserve.
+	if available < reserve+needed {
 		return model.Err("ARTIFACT_SPACE", "Not enough free disk space to retain the image and system reserve")
 	}
 	return nil

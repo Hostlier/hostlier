@@ -94,7 +94,7 @@ func validateCatalogLocation(a CatalogArtifact) error {
 
 // supportedCatalogArtifact matches the native executable formats validated by the installer.
 func supportedCatalogArtifact(a CatalogArtifact) bool {
-	return (a.OS == "linux" || a.OS == "darwin") && (a.Arch == "amd64" || a.Arch == "arm64")
+	return (a.OS == "linux" || a.OS == "darwin" || a.OS == "windows") && (a.Arch == "amd64" || a.Arch == "arm64")
 }
 
 // safeCatalogPath accepts a literal relative Git-tree path without traversal or Git expression syntax.

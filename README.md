@@ -92,7 +92,7 @@ The CLI and Cloud SDKs communicate with the controller over gRPC (`HTTP/2`). Whe
 
 ## Documentation
 
-Hostlier runs on Ubuntu 24.04/26.04 servers (amd64 or arm64), and its CLI on macOS or Linux. Windows is not supported.
+Hostlier runs on Ubuntu 24.04/26.04 servers (amd64 or arm64), and its CLI on macOS, Linux or Windows ([details](docs/guides/windows.md)).
 
 All guides, ordered from first steps to advanced setups: **[docs/guides](docs/guides/README.md)**.
 

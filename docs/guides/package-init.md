@@ -5,7 +5,7 @@ A package `init` hook writes a new project for the user: `hostlier init --packag
 ## Before you start
 
 - The package is installed **locally** on the CLI machine: `hostlier package install NAME --file BINARY --local`, or the catalog install with `--local` ([project package hooks](package-project.md)).
-- Local packages live in `/var/lib/hostlier/packages/NAME`; `--state-dir DIR` searches only `DIR/packages/NAME`.
+- Local packages live in `/var/lib/hostlier/packages/NAME` (`%ProgramData%\Hostlier\packages\NAME` on Windows); `--state-dir DIR` searches only `DIR/packages/NAME`.
 - The package's v1 `describe` capability lists `"hooks":["init"]`.
 
 ## Quick start

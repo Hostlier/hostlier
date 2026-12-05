@@ -55,12 +55,16 @@ func (c *Client) Package(ctx context.Context, repository, version, name string, 
 
 // supported keeps executable targets aligned with native formats verified by the installer.
 func supported(target packageexec.Platform) bool {
-	return (target.OS == "linux" || target.OS == "darwin") && (target.Arch == "amd64" || target.Arch == "arm64")
+	return (target.OS == "linux" || target.OS == "darwin" || target.OS == "windows") && (target.Arch == "amd64" || target.Arch == "arm64")
 }
 
 // releasePackage validates the selected asset, checksum and native header without executing it.
 func (c *Client) releasePackage(ctx context.Context, repository, name string, target packageexec.Platform, metadata release) (Download, error) {
 	filename := "hostlier-" + name + "-" + target.OS + "-" + target.Arch
+	// Windows release assets carry the conventional executable extension.
+	if target.OS == "windows" {
+		filename += ".exe"
+	}
 	selected, err := findAsset(metadata.Assets, filename)
 	// Missing architecture-specific artifacts require a matching release from the publisher.
 	if err != nil {
