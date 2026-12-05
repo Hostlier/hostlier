@@ -18,7 +18,7 @@ Hostlier is a standalone Go module (`hostlier`, Go 1.27.3 or later). The CLI and
 | `pkg/workflow`, `packages/engines`, `packages/providers` | Workflow contract, native scoped database access, and direct optional provider adapters |
 | `pkg/packagekit`, `pkg/product` | Bounded optional package lifecycle protocol, contract tests and local product composition |
 | `internal/nginx` | Owned Nginx configuration, certificate issuance/renewal and validated reloads |
-| `internal/installer` | Read-only installation inspection and approval-scoped Ubuntu/systemd/firewall setup |
+| `internal/installer` | Read-only installation inspection and approval-scoped systemd Linux/firewall setup |
 | `test/e2e` | Opt-in real Docker/Caddy lifecycle checks |
 | `internal/quality`, `cmd/quality` | Dependency-free complexity and comment coverage gate, including test functions and closures |
 | `packages/database` | Shared offline dependency validation, strict decoding and preview contracts |

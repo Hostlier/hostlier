@@ -4,13 +4,13 @@ set -eu
 
 usage() {
   cat <<'EOF'
-Install or upgrade the Hostlier controller on Ubuntu Linux or macOS.
+Install or upgrade the Hostlier controller on a systemd Linux server or macOS.
 
 Usage:
   install-controller.sh [script options] [-- <hostlier-controller init flags>]
 
 Examples:
-  # Ubuntu server (preview first, then apply):
+  # Linux server (preview first, then apply):
   curl -fsSL https://raw.githubusercontent.com/Hostlier/hostlier/main/scripts/install-controller.sh \
     | sudo sh -s -- --domain apps.example.com --dry-run
   curl -fsSL https://raw.githubusercontent.com/Hostlier/hostlier/main/scripts/install-controller.sh \

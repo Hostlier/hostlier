@@ -33,7 +33,7 @@ Do not edit the generated include manually. Hostlier detects changes to its reco
 
 ## Supported existing setup
 
-- Ubuntu 24.04 or 26.04 LTS, amd64 or arm64, with systemd. Missing packages use pins for the selected Ubuntu release.
+- A systemd Linux server on amd64 or arm64 that meets the [server requirements](guides/install.md#server-requirements). Hostlier installs no packages; preflight reports missing tools. Only the standard Debian/Ubuntu and Fedora/RHEL nginx layout (`/usr/sbin/nginx`, `/etc/nginx/nginx.conf`, `conf.d` include) is supported; coexistence has been tested end to end on Ubuntu only.
 - When reusing Nginx: a running host-installed `/usr/sbin/nginx` managed by `nginx.service`, using `/etc/nginx/nginx.conf` without a custom `-p` prefix. A unit may supply that same config path through `-c` or an expanded environment variable when the running master confirms it. Containerized Nginx is outside this first version.
 - An existing `include /etc/nginx/conf.d/*.conf;` directly inside the main `http` block. Hostlier never inserts it into the user's configuration.
 - An explicit `default_server` for existing wildcard IPv4 listeners on ports 80 and 443. This prevents a new include from changing the existing default site. Preflight reports incompatible layouts without changing them.

@@ -6,7 +6,7 @@ Build the `hostlier` CLI and the `hostlier-controller` server executable from so
 
 - Go 1.27.3 or newer (from `go.mod`).
 - Node.js only if you change the dashboard UI (`make ui-build`) or develop Minion apps (Node.js 24+). Ordinary Go builds use the checked-in UI assets.
-- Linux servers: supported Ubuntu with systemd. The CLI also builds and runs on macOS.
+- Linux servers: any supported systemd Linux server (see [server requirements](install.md#server-requirements)). The CLI also builds and runs on macOS.
 
 ## Quick start
 

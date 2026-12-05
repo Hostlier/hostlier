@@ -2,7 +2,7 @@
 
 **Hostlier is a self-hosted deployment platform for servers you control.**
 
-Install the **Hostlier controller** on your own Ubuntu server (or a fleet of servers) and deploy from your laptop with the **Hostlier CLI**. Hostlier handles the runtime, automatic HTTPS, secrets, databases, cron jobs, and rollbacks — with an explicit **plan → approve → deploy** workflow for every change.
+Install the **Hostlier controller** on your own Linux server (or a fleet of servers) and deploy from your laptop with the **Hostlier CLI**. Hostlier handles the runtime, automatic HTTPS, secrets, databases, cron jobs, and rollbacks — with an explicit **plan → approve → deploy** workflow for every change.
 
 ## How it works
 
@@ -18,13 +18,13 @@ Hostlier ships as two separate binaries published together on every [GitHub Rele
 - **Automatic HTTPS & domains** — managed TLS certificates with Caddy, or automatic reuse of an existing Nginx + Certbot setup.
 - **Databases & storage** — optional packages for PostgreSQL, Redis, and Neo4j with credential bindings and scheduled backups.
 - **Cron jobs & durable workflows** — standalone scheduled tasks and checkpointed Go workflows.
-- **Multi-server fleets** — enroll additional Ubuntu servers over SSH and manage them from one CLI.
+- **Multi-server fleets** — enroll additional Linux servers over SSH and manage them from one CLI.
 
 ## Quick start
 
 ### 1. Install the controller on your server
 
-You need an Ubuntu 24.04 or 26.04 LTS server with DNS for your domain pointed at it and inbound TCP ports `80` and `443` open.
+You need a Linux server (amd64 or arm64) that boots with systemd and uses cgroup v2, with DNS for your domain pointed at it and inbound TCP ports `80` and `443` open. Preflight lists any missing tools, such as `iptables`; see [server requirements](docs/guides/install.md#server-requirements).
 
 Replace `apps.example.com` with your domain. Preview the installation first, then apply it:
 
@@ -100,7 +100,7 @@ The CLI and Cloud SDKs communicate with the controller over gRPC (`HTTP/2`). Whe
 
 ## Documentation
 
-Hostlier runs on Ubuntu 24.04/26.04 servers (amd64 or arm64), and its CLI on macOS, Linux or Windows ([details](docs/guides/windows.md)).
+Hostlier runs on systemd Linux servers (amd64 or arm64) with cgroup v2, and its CLI on macOS, Linux or Windows ([details](docs/guides/windows.md)). Ubuntu 24.04 and 26.04 are covered by end-to-end tests; Debian, Fedora, RHEL-family, Amazon Linux, Arch and other systemd distributions are supported by the installer but not yet covered by end-to-end tests ([requirements](docs/guides/install.md#server-requirements)).
 
 All guides, ordered from first steps to advanced setups: **[docs/guides](docs/guides/README.md)**.
 

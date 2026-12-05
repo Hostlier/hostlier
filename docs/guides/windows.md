@@ -1,6 +1,6 @@
 # Use Hostlier from Windows
 
-The `hostlier` CLI runs on Windows natively (`hostlier.exe`) or through **WSL 2**, where it is the normal Linux CLI. Both are new: CI builds and vets the Windows CLI, but neither path has been through the end-to-end tests yet. The controller always runs on an Ubuntu server; nothing about the server changes.
+The `hostlier` CLI runs on Windows natively (`hostlier.exe`) or through **WSL 2**, where it is the normal Linux CLI. Both are new: CI builds and vets the Windows CLI, but neither path has been through the end-to-end tests yet. The controller always runs on a Linux server; nothing about the server changes.
 
 ## Before you start
 

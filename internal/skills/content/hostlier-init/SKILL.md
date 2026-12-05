@@ -41,4 +41,4 @@ Hostlier sidecars share a network namespace: use distinct ports and review local
 
 Useful overrides: `--name NAME`, `--port PORT`, `--route DOMAIN`, `--architecture amd64|arm64`, `--context DIR`, or `--image IMAGE`. The default target is amd64, not the laptop architecture. Without a route, deployment retains the normal domain-selection workflow. Run `hostlier validate --file PATH` against each resulting config, complete any reported build/setup steps, then use the ordinary reviewed `hostlier deploy --file PATH` flow.
 
-Server setup is a separate command: `hostlier-controller init --domain DOMAIN --dry-run`, followed by a reviewed installation on the intended supported Ubuntu host. The `hostlier` CLI contains no server installer.
+Server setup is a separate command: `hostlier-controller init --domain DOMAIN --dry-run`, followed by a reviewed installation on the intended systemd Linux host. The `hostlier` CLI contains no server installer.
