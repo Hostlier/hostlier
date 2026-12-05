@@ -98,13 +98,13 @@ Sessions survive controller restarts; unused codes do not. Apps without `access`
 
 | Property | Type | Default | Allowed values / limits | Description |
 | --- | --- | --- | --- | --- |
-| `email.provider` (required) | string | — | `smtp`, `fused` | Sender. |
+| `email.provider` (required) | string | — | `smtp`, `resend`, `plunk` | Sender. `resend` and `plunk` are delivered through Fused and need `email.fused`; anything else fails with "choose resend, plunk or smtp". |
 | `email.from` | string | — | address with optional name | From header. |
 | `email.smtp.host`, `port` | string | — | — | SMTP server. |
 | `email.smtp.mode` | string | — | `tls`, `starttls` | Transport security. |
 | `email.smtp.username` | string | — | — | SMTP login. |
 | `email.smtp.passwordFile` / `passwordEnv` | string | — | file relative to this file, or env var | SMTP password. |
-| `email.fused` | object | — | `engineURL`, `appFamilyID`, `tokenEnv` or `tokenFile` | Send through Fused. |
+| `email.fused` | object | — | `engineURL`, `appFamilyID`, `tokenEnv` or `tokenFile` | Fused connection used by the `resend` and `plunk` providers. |
 | `defaults.sessionTTL` | duration | `168h` | `5m`–`720h` | Default session; an app's `access.sessionTTL` wins. |
 | `defaults.codeTTL` | duration | `10m` | `1m`–`1h` | Code lifetime. |
 | `defaults.codeAttempts` | integer | `5` | 1–10 | Wrong code attempts allowed. |
