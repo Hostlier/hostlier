@@ -1,48 +1,73 @@
-# Install coding-agent skills
+# Coding-agent skills
 
-[All guides](../../GUIDE.md)
+The Hostlier CLI ships a `SKILL.md` guide for each top-level command. Installing them lets coding agents such as Codex and Claude Code learn how to deploy and operate Hostlier apps, while still going through your normal plan approval. Use this when an agent works in your app repository.
 
-The CLI embeds a standalone `SKILL.md` guide for each top-level command. No source checkout, network, controller connection or provider package is required to inspect or install them.
+## Before you start
+
+- The Hostlier CLI. No network, controller connection or source checkout is needed; all `skills` commands work offline.
+
+## Quick start
 
 ```sh
 hostlier skills list
-hostlier skills show schema      # Complete .hostlier schema reference
 hostlier skills show deploy
-hostlier skills install deploy   # Only the deploy skill
-hostlier skills install          # Every bundled skill
+hostlier skills install                  # every skill into .agents/skills
+hostlier skills install --target claude  # into .claude/skills
 ```
 
-For the full `.hostlier` specification and machine-readable JSON Schema (`https://raw.githubusercontent.com/Hostlier/hostlier/main/schema/hostlier.schema.json`), see the [`.hostlier` schema reference](schema.md), run `hostlier schema` to print the raw JSON Schema offline, or run `hostlier skills show schema` for the concise guide.
+Each skill lands at `SKILLS_ROOT/hostlier-COMMAND/SKILL.md`.
 
-The selector is usually a top-level command such as `deploy`, `resource`, or `sidecar`. The `minion` skill covers Hostlier’s Minion product: local installation, preparation, development, packaging, and Fused integration. Run `hostlier minion` for its local commands and `hostlier skills show minion` for the complete guide. Commands with subcommands include their workflows in one skill. The `domain` and `client` aliases and full names such as `hostlier-deploy` are also accepted. Omitting the selector installs all skills; there is no `--all` flag.
+## How it works
 
-Installation defaults to `.agents/skills/hostlier-COMMAND/SKILL.md` under the current directory. Supported targets follow the documented [Codex skill locations](https://learn.chatgpt.com/docs/build-skills) and [Claude Code skill locations](https://code.claude.com/docs/en/skills):
+- **Selectors.** A selector is usually a top-level command, such as `deploy`, `resource`, `sidecar` or `minion`. Aliases `domain` and `client`, and full names such as `hostlier-deploy`, also work. `schema` gives the complete `.hostlier` reference. Omit the selector to install everything.
+- **Targets.**
 
 | Target | Project default | With `--global` |
 | --- | --- | --- |
 | `codex` (default) | `.agents/skills` | `~/.agents/skills` |
 | `claude` | `.claude/skills` | `~/.claude/skills` |
 
-```sh
-hostlier skills install --target claude
-hostlier skills install resource --target codex --global
-hostlier skills install --output ./agent-skills --dry-run
-hostlier skills install deploy --force
-```
+- **Safe writes.** All destinations are checked for conflicts before anything is written. Identical files are left alone. Each file is replaced atomically; if an I/O error stops a run partway, run it again. Only the selected `SKILL.md` files are replaced; other files in the folder stay. Symlinked skill folders or files are refused.
+- **No new permissions.** Skills do not change agent permissions or authorize deployments.
+- **Agent-friendly output.** In a terminal Hostlier prints text. When output is piped, as it is for most agents, it prints JSON. Add `--toon` for [TOON](https://github.com/toon-format/spec), a more compact form of the same data, or `--json` to force JSON.
 
-`--output DIRECTORY` selects an exact skills root for another agent or export and cannot be combined with `--target` or `--global`. Relative paths resolve from the current directory. Global installs use the OS user's home, independently of `HOSTLIER_HOME`.
+## Commands
 
-`--dry-run` checks the selection and destination without creating files. Identical files remain unchanged. Different existing instructions cause an error unless `--force` is supplied; replacement touches only the selected `SKILL.md` files and preserves supporting files. All selected destinations are checked for conflicts before writing. Each changed file is published atomically; an I/O failure can leave earlier files installed, and rerunning safely resumes. Symlinked skill directories or instruction files are rejected. `--json` provides structured list, show and installation output, including paths, actions and dry-run status.
+| Command | Description |
+| --- | --- |
+| `hostlier skills list` | List bundled skills. |
+| `hostlier skills show COMMAND` | Print one skill. |
+| `hostlier skills install [COMMAND]` | Install one or all skills. |
+| `hostlier schema` | Print the `.hostlier` JSON Schema. |
 
-The bundled sources live in [`internal/skills/content`](../../internal/skills/content). Reinstall skills after upgrading Hostlier to pick up revised guidance; use `--force` only when replacing existing instructions is intended. Skill installation does not change agent permissions or authorize deployment. The guides preserve Hostlier's interactive plan approval requirements.
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--target codex\|claude` | `codex` | Agent layout. |
+| `--global` | off | Install under your home folder instead of the project. Ignores `HOSTLIER_HOME`. |
+| `--output DIR` | — | Exact skills root. Not with `--target` or `--global`. |
+| `--dry-run` | off | Check without writing. |
+| `--force` | off | Replace differing `SKILL.md` files. |
+| `--json` | off | Structured output for list, show and install. |
+| `--output FILE`, `--force` (schema) | stdout | Write the JSON Schema to a file. |
 
-## Output for agents
+## Common pitfalls
 
-In a terminal, Hostlier prints readable text. When output is piped or captured,
-as it is for most coding agents, results stay JSON, exactly as before. Add
-`--toon` to any command for [TOON](https://github.com/toon-format/spec), a
-compact form of the same data that uses fewer tokens. Use `--json` to force
-JSON. Progress lines on stderr follow the same choice. `--toon` cannot be
-combined with `logs --follow` or the local `controller` commands.
+**Existing skills differ.** Install fails unless you pass `--force`. Use it only when you mean to replace the instructions.
 
-For agent workloads, see [agents and sidecars](../agent-deployments.md).
+**Unknown target.** `ARGUMENTS: Unknown skills target; use codex, claude, or --output DIRECTORY`.
+
+**No `--all` flag.** Omit the selector to install all skills.
+
+**Stale guidance after upgrade.** Skills are copies. Run `hostlier skills install --force` after upgrading Hostlier.
+
+**`--toon` restrictions.** It cannot be combined with `logs --follow` or the local `controller` commands.
+
+## Advanced
+
+The skill sources live in [`internal/skills/content`](../../internal/skills/content). The JSON Schema is also published at `https://raw.githubusercontent.com/Hostlier/hostlier/main/schema/hostlier.schema.json`.
+
+## Related
+
+- [`.hostlier` schema reference](schema.md)
+- [Minion apps](minion.md)
+- [Controller access](controller-access.md) — scoped tokens for agents
