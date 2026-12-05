@@ -1,46 +1,37 @@
-# Browser and computer sidecar packages
+# Browser and computer sidecars
 
-The `sandbox-browser` and `sandbox-computer` packages live in the separate `hostlier-packages` source repository. They are local `project-contribute` packages: adding either to an existing v2 app proposes a sidecar, a parent URL binding, and a shared stored-token reference. They do not take over the app's primary build. Use Hostlier v0.1.5 or later for the CLI and controller; older CLIs reject sidecar contributions. Both packages are published in the default Git package catalog for macOS/Linux on AMD64/ARM64. Use `hostlier package available` to obtain the full catalog commit, then install with `hostlier package install sandbox-browser --version COMMIT` and `hostlier package install sandbox-computer --version COMMIT`. Updated catalog packages automatically use public GHCR runtime images pinned by digest for Linux AMD64 and ARM64; no runtime build or registry login is required.
+The `sandbox-browser` and `sandbox-computer` packages add a headless Chromium browser or a small Linux desktop beside your app as sidecars. Your app talks to them over loopback with a token; nothing is exposed publicly. Use them when an agent or service in your app needs to drive a browser (Playwright) or take screenshots and send mouse and keyboard actions to a desktop.
 
-`sandbox-browser` runs Chromium through Playwright 1.65.0. The parent connects using Playwright's `chromium.connect` WebSocket API with a bearer header. This is the Playwright protocol, not a CDP endpoint. Client and service must use matching Playwright major/minor versions.
+## Before you start
 
-`sandbox-computer` runs a Linux Xvfb/Openbox desktop with a terminal and a visible Chromium window. Its authenticated HTTP API supplies screenshots and bounded mouse, keyboard and scroll actions. It does not include a model or require an LLM provider account.
+- Hostlier CLI and controller v0.1.5 or later. Older CLIs reject sidecar contributions.
+- An existing version 2 app. See [Initialize an app](init.md).
+- A K3s server with the managed node security policy described under [Advanced](#k3s-node-requirements).
+- For the browser: a Playwright 1.65.x client in your app. Client and service must use the same Playwright major and minor version.
 
-## Install and configure
-
-Install the packages on the CLI machine using the full catalog commit returned by `hostlier package available`:
+## Quick start
 
 ```sh
+hostlier package available                       # note the catalog commit
 hostlier package install sandbox-browser --version COMMIT
-hostlier package install sandbox-computer --version COMMIT
+hostlier secret set browser-token                # 32–256 random URL-safe characters
+hostlier package add sandbox-browser             # run in the app directory
 ```
 
-Create two stored secrets using `hostlier secret set browser-token` and `hostlier secret set computer-token`. Each value must contain 32–256 random URL-safe characters; a 32-byte random hex token is suitable. Keep values out of `.hostlier`.
-
-From an existing app directory, add either or both packages:
-
-```sh
-hostlier package add sandbox-browser
-hostlier package add sandbox-computer
-```
-
-Set the stored secret names in `.hostlier`. These are the only required sandbox settings:
+Set the token secret in `.hostlier`:
 
 ```yaml
 packages:
   sandbox-browser:
     tokenSecret: browser-token
-  sandbox-computer:
-    tokenSecret: computer-token
 ```
 
-Omit `image` and `archive`, or leave their scaffold fields blank, to use the official images. The receiving server selects its architecture automatically. To use a custom build, set either a registry `image` or a project-relative Docker image `archive`; both cannot be nonempty. Custom images must include the matching Hostlier service and health probe. Updating the installed catalog package updates its pinned default image; moving a registry tag cannot change it. Run `hostlier plan`, then `hostlier deploy --server production` for the normal reviewed deployment. Do not use `--file` for package composition; that flag selects an already prepared deployment manifest.
+```sh
+hostlier plan
+hostlier deploy
+```
 
-The default member names are `browser` and `computer`; loopback ports are 9222 and 9333. Each receives 2 CPUs, 2 GiB RAM, a 512-process ceiling (shared across the Pod on k3s) and 1 GiB of temporary scratch space. Set `name`, `port`, `cpu`, `memory`, `urlEnv` or `tokenEnv` in the package settings to change those values. Declared port conflicts fail planning. Each sidecar is required for group readiness.
-
-## Use from the parent app
-
-The browser package supplies `BROWSER_URL` and `BROWSER_TOKEN`. Use a fresh browser context per task and close it afterward:
+Your app now has `BROWSER_URL` and `BROWSER_TOKEN`:
 
 ```js
 import { chromium } from 'playwright'; // 1.65.x
@@ -59,20 +50,80 @@ try {
 } finally { await browser.close(); }
 ```
 
-The computer package supplies `COMPUTER_URL` and `COMPUTER_TOKEN`. See the package README for the JSON action reference. Authenticated `GET /v1/info` describes its display dimensions, action names and API paths; `GET /v1/screenshot` returns PNG and `POST /v1/actions` performs one action. Both services have authenticated `GET /health` readiness probes. The desktop is shared by its callers; allocate separate app groups when agents need independent desktops.
+## How it works
 
-## Isolation and lifetime
+- **Package contribution.** Adding a package proposes a sidecar, an environment binding with its URL, and a token reference. It does not change your app's own build.
+- **Images.** By default the packages use public GHCR images pinned by digest for Linux AMD64 and ARM64. The server picks its architecture. No registry login is needed. Updating the installed package updates the pinned image; moving a registry tag does not.
+- **Browser.** `sandbox-browser` runs Chromium through Playwright 1.65.0. Connect with `chromium.connect` over WebSocket. It is the Playwright protocol, not CDP.
+- **Computer.** `sandbox-computer` runs an Xvfb/Openbox desktop with a terminal and a visible Chromium window. Its HTTP API offers `GET /v1/info` (display size, actions, paths), `GET /v1/screenshot` (PNG) and `POST /v1/actions` (one mouse, keyboard or scroll action). It includes no model. All callers share one desktop.
+- **Health.** Both expose authenticated `GET /health`. Each sidecar must be ready for the app to be ready.
+- **Lifetime.** Sidecars start, stop, restart, scale and delete with the app. Profiles, downloads and desktop files are temporary: on K3s, scratch survives a container restart but is cleared when the pod is replaced.
+- **Isolation.** Both bind to `127.0.0.1` inside the app's network namespace. They run as UID/GID 1000 with a read-only root, no capabilities, no privilege escalation, no swap and bounded scratch. Chromium's own sandbox stays on with a pinned seccomp profile. This is container isolation, not a VM: the app and its sidecars share loopback and outbound network, so treat them as one trust group.
 
-Both services bind to `127.0.0.1` inside the application's network namespace and have no public route. Tokens are scoped to the intended parent and sidecar. Containers run as UID/GID 1000 with a read-only root, dropped capabilities, no privilege escalation, no swap and bounded scratch space. Chromium's sandbox stays enabled with the pinned Playwright seccomp profile. There is no host socket, host directory or privileged container access.
+## Properties
 
-Profiles, downloads and desktop files are ephemeral. On k3s, scratch is a separate memory `emptyDir` for each sandbox: it survives container restarts and is cleared when the Pod is replaced or deleted. Sidecars follow the parent's start/stop/restart/delete lifecycle and replicas; no separate sandbox session scheduler or idle timeout is added.
+### `packages.sandbox-browser` and `packages.sandbox-computer`
 
-This is container isolation, not a VM or independent network boundary. The parent and its sidecars share loopback and outbound network access. Treat them as one trust group. The packages select a generated OCI-compatible seccomp profile for the receiving server's AMD64 or ARM64 architecture, preserving the reviewed policy with all outer capabilities dropped. Hosts that prohibit the required unprivileged user namespaces fail browser startup rather than disabling Chromium's sandbox.
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `tokenSecret` (required) | string | — | Existing secret; value 32–256 URL-safe characters | Shared token. |
+| `name` | string | `browser` / `computer` | Sidecar name | Member name. |
+| `port` | integer | `9222` / `9333` | Must not clash with other group ports | Loopback port. |
+| `cpu` | string | `2` | | CPU limit. |
+| `memory` | string | `2Gi` | | Memory limit. |
+| `urlEnv` | string | `BROWSER_URL` / `COMPUTER_URL` | | Variable holding the URL in the parent. |
+| `tokenEnv` | string | `BROWSER_TOKEN` / `COMPUTER_TOKEN` | | Variable holding the token in the parent. |
+| `image` | string | official pinned image | Not with `archive` | Custom registry image. |
+| `archive` | string | — | Project-relative image archive; not with `image` | Custom image archive. |
 
-## k3s prerequisites
+Each sidecar also gets a 512-process ceiling (shared by the whole pod on K3s) and 1 GiB of scratch space. These values come from the external package; see the package README for the authoritative list.
 
-Hostlier uses native restartable sidecars, authenticated exec startup/readiness probes, separate bounded memory scratch volumes and content-addressed `Localhost` seccomp profiles. It does not expose sandbox ports through Kubernetes Services.
+## Commands
 
-A managed node security policy is required: a protected `k3s-security.json` in the controller state directory, a matching live kubelet Pod PID ceiling no larger than 512 (or any stricter secured member limit), `failSwapOn=true`, no active host swap and the standard `/var/lib/kubelet` root. The Pod PID budget covers the parent and all sidecars together. New k3s installations can have an administrator provision the policy before initialization; existing k3s nodes without it require administrator maintenance to configure and activate matching settings. A policy file alone does not satisfy the live verification.
+| Command | Description |
+| --- | --- |
+| `hostlier package available` | Show the catalog and its commit. |
+| `hostlier package install NAME --version COMMIT` | Install a package on the CLI machine. |
+| `hostlier package add NAME` | Add the package to the current app. |
+| `hostlier plan`, `hostlier deploy` | Review and deploy. |
 
-The package repository's sandbox README includes node setup requirements and profile regeneration checks. Use Hostlier's pinned k3s version; native sidecar lifecycle requires Kubernetes 1.29 or later with `SidecarContainers` enabled. See Kubernetes documentation for [sidecar lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/) and [node-local seccomp](https://kubernetes.io/docs/reference/node/seccomp/).
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--version REF` (install) | catalog `HEAD` | Catalog commit. Pin the full commit. |
+| `--server NAME` (deploy) | selected profile | Controller to deploy to. |
+
+## Common pitfalls
+
+**Using `--file` with packages.** `--file` selects an already prepared manifest and skips package composition. Run `hostlier plan` and `hostlier deploy` without it.
+
+**Port conflicts.** `INVALID_CONFIG: Sidecar port conflicts with another group listener`. Change `port`.
+
+**Playwright version mismatch.** Connections fail if your client is not 1.65.x.
+
+**Using CDP.** The browser speaks the Playwright protocol. `connectOverCDP` does not work.
+
+**Shared desktop.** Several agents using one `sandbox-computer` see and change the same screen. Deploy separate apps for independent desktops.
+
+**Browser fails to start.** Hosts that block unprivileged user namespaces fail browser startup rather than turning off Chromium's sandbox.
+
+**Node policy missing.** Without the node security policy, deployment fails live verification. A policy file alone is not enough; the kubelet settings must match.
+
+**Too many sidecars.** `INVALID_CONFIG: At most 16 sidecars are supported`.
+
+## Advanced
+
+### Custom images
+
+Set `image` or `archive`, not both. Custom images must include the matching Hostlier service and health probe.
+
+### K3s node requirements
+
+Hostlier uses native restartable sidecars (Kubernetes 1.29+ with `SidecarContainers`), exec startup and readiness probes, memory-backed scratch volumes and `Localhost` seccomp profiles. It does not create Kubernetes Services for sandbox ports.
+
+The node needs a protected `k3s-security.json` in the controller state directory, a live kubelet pod PID limit no higher than 512, `failSwapOn=true`, no active swap and the standard `/var/lib/kubelet` root. The PID budget covers the app and all sidecars together. New installs can have an administrator provision the policy before initialization; existing nodes need maintenance to apply matching settings. See the package repository's sandbox README.
+
+## Related
+
+- [Project package hooks](package-project.md)
+- [Container security](container-security.md)
+- [Coding-agent skills](coding-agents.md)
