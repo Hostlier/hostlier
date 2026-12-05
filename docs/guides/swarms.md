@@ -1,136 +1,140 @@
-# Group applications with swarms
+# Swarms
 
-A swarm is a logical application group on one controller. Named swarms require K3s. Grouping keeps application namespaces, routes, volumes, backups, revisions and runtime identities intact. It does not join controllers into a Kubernetes cluster or change network policy. App names remain unique per server in this release.
+A swarm is a named group of applications on one controller. Use swarms to give a team or agent access to "everything in `billing`" without listing each app, and to share secrets across a group of services. A swarm is a logical label: it does not join controllers into a cluster, change network policy or rename namespaces, routes and volumes. App names stay unique per server.
 
-Existing applications are assigned to the permanent `default` swarm when the controller starts. Existing deployment and sandbox grants remain limited to `default`; group membership alone grants no access.
+## Before you start
 
-## CLI workflow
+- Your controller runs the K3s runtime ([install](install.md)). Named swarms are refused for anything else.
+- You are signed in with all access or hold a `swarms.manage` grant ([controller access](controller-access.md)).
+- Every app that existed before swarms belongs to the permanent `default` swarm.
 
-Use your saved login. Every command supports `--server PROFILE` and `--on HOST` for an enrolled controller reached through its outbound gRPC session.
-
-```sh
-hostlier swarm create research --server primary --on worker-1
-hostlier swarm list --server primary --on worker-1
-hostlier swarm show research --server primary --on worker-1
-hostlier deploy --file .hostlier --swarm research --server primary --on worker-1
-hostlier app list --swarm research --server primary --on worker-1
-hostlier swarm members research --server primary --on worker-1
-```
-
-Alternatively add `swarm: research` to the top level of `.hostlier`. The group must already exist. Conflicting file and CLI selections are rejected. Sidecars inherit their application's group. Memory-controller exports do not support named swarms.
-
-Move an existing app explicitly:
+## Quick start
 
 ```sh
-hostlier swarm move api --from default --to research --server primary --on worker-1
+hostlier swarm create billing
 ```
 
-This changes membership only and invalidates pending plans and approvals. Queued, running or interrupted app operations must be resolved first. Update the application's `.hostlier` selection before its next deployment. Existing commands such as `hostlier app stop api` continue to use the server-wide app name; the controller checks its current group.
-
-```sh
-hostlier swarm delete research --server primary --on worker-1
-```
-
-Deletion requires an empty group, including retained deleted applications. `swarm members` includes these retained records; `app list --swarm research --all` does too. Move or purge retained apps before deleting their group. `default` cannot be deleted. Recreating a name creates a new identity and does not restore old grants.
-
-Mutations show a terminal confirmation and use retained, signed approval receipts. An all-access login or a matching action grant completes them without a browser.
-
-## Permissions
-
-An owner or all-access administrator grants permissions to an existing signed-in device:
-
-```sh
-# Discover applications within one group.
-hostlier access authorize --server primary --device DEVICE_ID --on worker-1 \
-  --scope actions --swarm research --actions swarms.view --for 2h --max-uses 20
-
-# Deploy, roll back and stop apps in this group.
-hostlier access authorize --server primary --device DEVICE_ID --on worker-1 \
-  --scope actions --swarm research --actions apps.deploy,apps.rollback,apps.stop \
-  --for 2h --max-uses 20
-
-# Administer all groups on this controller, including creation and moves.
-hostlier access authorize --server primary --device DEVICE_ID --on worker-1 \
-  --scope actions --actions swarms.manage --for 2h --max-uses 20
-```
-
-Use `--on local` to target the master controller itself. Adding `--app api` narrows a group workload or viewing grant to that app. Group administration grants do not accept an app allowlist. Omitting `--app` with an explicit `--swarm` grants the listed app actions throughout that group. Without `--swarm`, app action grants still require exact app names and apply only in `default`.
-
-`swarms.view` permits group discovery and application reads, including logs, within its scope. `swarms.manage` permits grouping changes and discovery; it confers neither workload mutation permissions nor authority to issue grants. A group-bound manager can delete its empty group. Creating groups and moving between groups require an unbound `swarms.manage` grant or all access. One grant must cover the complete action.
-
-Existing action permissions remain separate: `apps.scale`, `apps.start`, `apps.restart`, `apps.remove`, `apps.purge`, `sidecars.remove`, `servers.add` and `servers.remove`. Purge requires both remove and purge permissions; removing a sidecar also needs the deployment or rollback permission; deploying or scaling to zero requires stop permission. Secret use and stateless-deployment restrictions remain in effect. See [controller access](controller-access.md#action-permissions).
-
-Grants bind the immutable group ID and selected controller identity. Expiry and revocation still apply. Moving an app removes its former group's access to its status, logs, plans, operations and approval receipts, including watches.
-
-## Swarm secrets from `.env` files
-
-Import a `.env` file directly into encrypted Hostlier secrets scoped to a swarm so every app, worker, and cron job in that swarm can reference them (while apps in other swarms are blocked):
-
-```sh
-# Preview derived secret names and bindings offline (never prints secret values)
-hostlier secret import .env.prod --swarm billing --dry-run
-
-# Upload encrypted secrets scoped to the billing swarm
-hostlier secret import .env.prod --swarm billing
-
-# List secrets in a swarm, or set an individual swarm secret
-hostlier secret list --swarm billing
-hostlier secret set billing-extra-key --swarm billing --from-env EXTRA_KEY
-```
-
-By default, importing into `--swarm billing` converts `DATABASE_URL` → `billing-database-url` so different swarms never collide; override the prefix with `--prefix CUSTOM-` (or `--prefix ""`). Empty values are skipped and reported in `skipped`. Reference the imported secrets in `.hostlier`, `hostlier.toml`, or `hostlier.json` using the printed `bindings` (`secret://billing-database-url`).
-
-## Isolated automatic DB backups per swarm service
-
-A service in a swarm can declare automatic scheduled backups directly on its provisioned database dependency in `.hostlier`:
+Select it in `.hostlier`:
 
 ```yaml
 version: 2
 name: invoicer
 swarm: billing
-dependencies:
-  db:
-    type: postgres
-    source: provision
-    storage: 10Gi
-    backup:
-      every: 24h
-      retain: 7
-      # destination: offsite   # optional; omit for local encrypted controller backups
-bindings:
-  DATABASE_URL: db.url
 ```
 
-- When `destination` is omitted, backups are stored as chunk-authenticated encrypted blobs in the controller state directory and automatically pruned to `retain` copies after read-back verification (no S3 configuration required).
-- Backups are strictly bound to the owning service (`ownerApplication`): other services in the same swarm cannot list, export, or restore them, and cannot attach to a named-swarm service's owned or restored database via `source: existing`.
-- Scoped access requires an explicit `apps.backups` grant targeting that exact application (e.g., `--swarm billing --app invoicer --actions apps.backups`); a swarm-wide `swarms.view` or `apps.read` grant does not expose service DB backups.
+Deploy and list the group:
 
 ```sh
-hostlier backup list --app invoicer
-hostlier backup app invoicer
-hostlier backup export BACKUP_ID --app invoicer --output ./invoicer.dump
-hostlier backup restore BACKUP_ID --app invoicer --target invoicer-db-restored
+hostlier deploy
+hostlier app list --swarm billing
+hostlier swarm members billing
 ```
 
-### Isolated application volume backup and recovery
+## How it works
 
-Application volumes follow the same per-service isolation and optional auto-backup syntax (`volumes.<name>.backup` with `every`, `retain`, and optional S3 `destination`):
+- Each swarm has a name and an immutable ID. Grants bind the ID, so deleting and recreating a name does not restore old grants.
+- An app joins a swarm on its first deploy. After that, membership only changes through `hostlier swarm move`. Deploying with a different swarm is refused.
+- Sidecars always inherit the app's swarm.
+- Mutating commands (`create`, `move`, `delete`) show a terminal confirmation and use signed approval receipts. An all-access login or a matching action grant completes them without a browser.
+- Moving an app invalidates its pending plans and approvals and removes the old group's access to its status, logs, plans, operations and approval receipts.
+- Creating the first named swarm raises the controller state version to 3. Older controller binaries refuse that state, and deleting every swarm does not lower it again.
+
+## Properties
+
+### Top level of `.hostlier`
+
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `swarm` | string | `default` | Matches `^[a-z][a-z0-9-]{0,62}$` (lowercase letter first, letters, digits, hyphens, at most 63 characters). The swarm must already exist. Not allowed on sidecars. Memory controllers (`kind: memory`) accept only `default`. | Group the app belongs to. |
+
+A controller holds at most 1000 swarms.
+
+## Commands
+
+All swarm commands accept `--server PROFILE` and `--on HOST` (an enrolled host; `--on local` targets the master).
+
+| Command | Description |
+| --- | --- |
+| `hostlier swarm list` | List swarms. |
+| `hostlier swarm create NAME` | Create a swarm. |
+| `hostlier swarm show NAME` | Show one swarm. |
+| `hostlier swarm members NAME` | List member apps, including retained deleted apps. |
+| `hostlier swarm move APP --from SOURCE --to DESTINATION` | Move an app between swarms. |
+| `hostlier swarm delete NAME` | Delete an empty swarm. |
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--from` | none | Source swarm. Only valid with `swarm move`. Required there. |
+| `--to` | none | Destination swarm. Only valid with `swarm move`. Required there. |
+| `--server` | current profile | Controller profile. |
+| `--on` | none | Enrolled host to run the command on. |
+
+`--swarm NAME` also works on `deploy`, `update`, `plan`, `rollback`, `validate`, `sidecar`, `app list`, `access authorize`, `token`, `pairing code` and `secret set`/`import`/`list`.
+
+### Permissions
+
+Grant group access to an existing signed-in device:
 
 ```sh
-hostlier backup volume invoicer uploads [--destination offsite] [--output ./uploads.tar]
-hostlier backup volume-list --app invoicer
-hostlier backup volume-export BACKUP_ID --app invoicer --output ./uploads.tar
-hostlier backup volume-restore BACKUP_ID --app invoicer --volume uploads
+# Read apps and logs in one group.
+hostlier access authorize --device DEVICE_ID --on local \
+  --scope actions --swarm billing --actions swarms.view --for 2h --max-uses 20
+
+# Deploy, roll back and stop apps in one group.
+hostlier access authorize --device DEVICE_ID --on local \
+  --scope actions --swarm billing --actions apps.deploy,apps.rollback,apps.stop --for 2h
+
+# Administer all groups, including create and move.
+hostlier access authorize --device DEVICE_ID --on local \
+  --scope actions --actions swarms.manage --for 2h
 ```
 
-Volume restores require the owning application to be stopped first (`APP_BUSY` while running), and all CLI-to-controller exports stream over native gRPC `Controller.Command` in authenticated 2 MiB chunks.
+- `swarms.view` allows discovery and app reads, including logs, inside its scope.
+- `swarms.manage` allows grouping changes. It gives no workload permissions and cannot issue grants.
+- Creating swarms and moving apps need an unbound `swarms.manage` grant (no `--swarm`) or all access. A group-bound manager can delete its own empty group.
+- With `--swarm`, `--app` is optional and narrows the grant to one app. Without `--swarm`, app action grants need exact app names and apply only in `default`.
+- The `swarm-operator` token preset bundles typical swarm permissions (`hostlier token`).
 
-## Upgrade and recovery
+### Swarm secrets
 
-Backfill is saved before controller workers and listeners start. It preserves existing project specifications and plan fingerprints. Creating the first named swarm writes controller state version 3, which older controllers reject. Deleting all named groups does not remove this downgrade fence.
+```sh
+hostlier secret import .env.prod --swarm billing --dry-run   # preview names, never values
+hostlier secret import .env.prod --swarm billing
+hostlier secret list --swarm billing
+hostlier secret set billing-extra-key --swarm billing --from-env EXTRA_KEY
+```
 
-Metadata exports retain groups, membership and group-bound grants. Keep the pre-upgrade backup if binary rollback may be necessary: an older binary requires its compatible snapshot and the normal recovery/reconciliation process. Do not edit state versions to force a downgrade.
+Every workload in the swarm can reference swarm secrets; apps in other swarms cannot. With `--swarm`, imported names get the prefix `SWARM-` by default, so `DATABASE_URL` becomes `billing-database-url`. Override it with `--prefix CUSTOM-` or `--prefix ""`. Empty values are skipped and reported. Reference the printed bindings, for example `secret://billing-database-url`.
 
-This release provides grouping, CLI commands and permissions. On-demand sessions, MCP service commands, duplicate app names across groups and microVM execution remain future work in the [implementation plan](../implementation-swarms.md).
+## Common pitfalls
 
-See the [live K3s validation results](../swarm-validation.md) for tested remote flows and their limits.
+**Swarm doesn't exist yet.** Deploying with `swarm: billing` before `hostlier swarm create billing` fails with `SWARM_NOT_FOUND`. Create it first.
+
+**File and flag disagree.** `deploy --swarm research` with `swarm: billing` in `.hostlier` fails with `ARGUMENTS: --swarm conflicts with the project swarm`. Use one or make them match.
+
+**Changing `swarm:` on an existing app.** Redeploying under a different swarm fails with `SWARM_MEMBERSHIP` ("use swarm move to change membership"). Run `hostlier swarm move`, then update `.hostlier`.
+
+**Not on K3s.** Named swarms fail with `SWARM_RUNTIME`. Memory controllers fail validation with "Named swarms currently require a K3s application".
+
+**Sidecar sets `swarm`.** Validation fails with "Sidecars inherit the application's swarm". Remove the property from the sidecar.
+
+**Delete refused.** `SWARM_NOT_EMPTY` means apps (including retained deleted apps — see `app list --swarm NAME --all`) or swarm secrets remain. `SWARM_BUSY` means queued, running or interrupted operations remain. `SWARM_PERMANENT` means you tried to delete `default`.
+
+**`--from`/`--to` on other subcommands.** Fails with `ARGUMENTS: --from and --to require swarm move`.
+
+**Duplicate names.** `SWARM_EXISTS`. App names are also still unique across all swarms.
+
+**Rolling back the controller binary.** After the first named swarm exists, older binaries refuse the state. Keep a pre-upgrade backup ([backup and recovery](backup-and-recovery.md)) and never edit the state version by hand.
+
+## Advanced
+
+- Remote controllers: `--on HOST` sends every swarm command over the enrolled host's outbound gRPC session ([diagnostics](diagnostics.md#hosts)).
+- Database and volume backups of apps in named swarms are bound to the owning app. A `swarms.view` grant does not expose them; grant `apps.backups` for the exact app. See [backup and recovery](backup-and-recovery.md).
+- Controller metadata exports keep swarms, membership and group-bound grants.
+
+## Related
+
+- [Controller access](controller-access.md)
+- [Databases and bindings](databases.md)
+- [Backup and recovery](backup-and-recovery.md)
+- [Deploy and update](deploy.md)
