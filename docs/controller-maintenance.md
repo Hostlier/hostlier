@@ -10,8 +10,8 @@ cannot inspect or update the host.
 ## Review and update the controller
 
 ```sh
-hostlier server controller update --dry-run --server default
-hostlier server controller update --server default
+hostlier controller update --dry-run --server default
+hostlier controller update --server default
 ```
 
 Preview downloads and retains the latest stable controller bundle from the fixed
@@ -48,11 +48,11 @@ downtime and observes the original job without resubmitting installation.
 
 ```sh
 # Return after durable acceptance, without waiting for API recovery.
-hostlier server controller update --detach --server default
+hostlier controller update --detach --server default
 
 # Inspect or resume an already accepted update.
-hostlier server controller update-status JOB_ID --server default
-hostlier server controller update-status JOB_ID --watch --server default
+hostlier controller update-status JOB_ID --server default
+hostlier controller update-status JOB_ID --watch --server default
 ```
 
 Ctrl-C stops CLI observation; it does not cancel or replay an accepted update.
