@@ -1,133 +1,139 @@
 # Controller access
 
-A hardware security key is optional. Hostlier supports browser passkeys (including platform and synced passkeys), existing OpenSSH FIDO keys, and device-bound all-access credentials or deployment credentials with explicit limits.
+Controller access decides who can talk to your Hostlier controller and with what authority. You, the owner, sign in with a browser passkey (platform or synced) or an OpenSSH FIDO hardware key. Each CLI, agent or script gets its own device-bound credential, approved by you: either **all access** or a **restricted** scope with exact apps, secrets, lifetime and use limits. Read this when you set up a new controller, connect a new device, or need to recover owner access.
 
-For the common laptop setup and renewal workflow, see [Connect your laptop](connect.md). This page documents owner bootstrap, approval and permission boundaries.
+## Before you start
 
-## Connect a CLI
+- A running controller with an HTTPS URL ([Install on your server](install.md)).
+- For the first owner: an SSH administrator account on the server (with passwordless sudo if it is not root).
+- The day-to-day laptop workflow is in [Connect your laptop](connect.md). Tokens, windows and revocation are in [Approvals, devices and credentials](approvals-and-credentials.md).
 
-Run `hostlier connect https://hostlier.example.com --name laptop`. The CLI generates an Ed25519 signing key locally and opens the controller review URL in your default browser (and prints the URL, request ID and device fingerprint). Compare the fingerprint and review the access summary. Choose **All access** for full controller access with no expiry or usage limit, then approve with an enrolled passkey. This includes write access even when the connection is used for dashboard monitoring. Choose **Restricted deployments** to specify exact application names, lifetime and maximum deployments, with optional allowed secret names and permission to create missing named secrets. The shared approval page supports CLI, Minion and dashboard connections; it shows device identity, request expiry and the selected permission before verification. The CLI finishes automatically; no code copying is needed. If browser opening fails, open the printed URL yourself.
-
-Every poll requires that CLI's private request secret and device signature. Polling cannot issue credentials before owner approval. Requests expire after ten minutes. Older CLIs/controllers can still use the single-use code, with five failed code attempts allowed. A successful redemption consumes the request. The CLI saves the token and signing key in its owner-only profile; subsequent requests require both. Restarting the controller invalidates pending pairing and browser ceremonies, but preserves enrolled passkeys and issued grants.
-
-## Renew an existing profile
-
-```sh
-hostlier connect do-test
-```
-
-This uses the saved HTTPS controller URL and authentication method without requiring the old token. Browser approval is the default. The profile is replaced only after successful issuance; cancellation, expiry or rejection leaves the existing profile and credential intact. Renewing another profile does not change the selected server. Omit the name to renew the selected profile. `hostlier reauth NAME`, `hostlier server connect NAME`, and `hostlier server reauth NAME` are aliases for the same workflow. You do not need to disconnect or pass `--socket`.
-
-Expired credentials stay in the local profile so the server URL and profile name remain available. Renewal requires fresh owner approval and does not automatically extend old authority. It issues a new device identity; earlier server credentials remain subject to their original expiry/revocation policy.
-
-## Enroll the first passkey
-
-Run the normal laptop command:
+## Quick start
 
 ```sh
 hostlier connect https://hostlier.example.com --name laptop
 ```
 
-When the controller reports no owner, the CLI asks for your existing SSH administrator destination. You can supply it explicitly with `--ssh USER@HOST` or an SSH config alias. Add `--ssh-sudo` when the account needs passwordless sudo. The laptop invokes `hostlier-controller bootstrap` on the VPS; it never invokes or requires the `hostlier` CLI there.
+On a new controller with no owner, the CLI asks for your SSH destination (or pass `--ssh USER@HOST`, plus `--ssh-sudo` if needed). It runs `hostlier-controller bootstrap` on the server over SSH and opens a one-time enrollment link. Choose **Create passkey**, then review the CLI connection, compare the device fingerprint, choose **All access**, and approve. The CLI finishes on its own.
 
-The standalone command talks to the running controller through its protected local socket. It verifies that the requested HTTPS origin and pending device request match that controller before generating a ten-minute, single-use enrollment link. A public HTTPS caller cannot bootstrap an owner. If an owner is already enrolled, setup returns ready without generating another owner link.
+Later, renew an expired profile:
 
-The browser opens the returned link. Choose **Create passkey**, then review and approve the CLI connection on the next page. User verification, origin/RP checks and signed device proof remain mandatory; creating a passkey does not automatically approve a deployment scope. The enrollment URL contains a temporary administrator secret, so keep the terminal and link private. The controller stores public credential material, never the authenticator's private key.
+```sh
+hostlier connect laptop
+```
 
-For explicit local administration, the controller-only bootstrap command is:
+## How it works
+
+**Connecting a device.** `hostlier connect URL` generates an Ed25519 signing key locally and opens the controller's review page (it also prints the URL, request ID and fingerprint). The same page handles CLI, Minion and dashboard connections and shows device identity, request expiry and the chosen permission. Polling requires the CLI's private request secret and a device signature, so nobody else can collect the credential. Requests expire after 10 minutes. The CLI saves the token and signing key in an owner-only profile; both are needed for every request.
+
+**All access vs restricted.**
+
+- **All access**: every app, secret and management API, no expiry, no use limit. Stored as `scope: "all"`, `expiresAt: 0`, `maxUses: 0`. Still device-bound and revocable.
+- **Restricted**: exact apps (or a swarm or app prefix), permissions, optional secret names and secrets it may create, a lifetime and a use count. A blank or invalid restricted selection is rejected; it never becomes all access. Omitted secret names mean no secret access.
+
+**First owner.** A public HTTPS caller can never create an owner. `hostlier-controller bootstrap` talks to the controller through its local socket (`/run/hostlier/controller.sock`), checks that the HTTPS origin and pending device request match, and returns a 10-minute single-use enrollment link. If an owner exists, it returns ready without a new link. The link contains a temporary administrator secret; keep it private. The controller stores only public key material.
+
+**Renewal.** `hostlier connect PROFILE` reuses the saved URL and authentication method. The old profile is replaced only after a new credential is issued; cancel, expiry or rejection leaves it intact. Renewal needs fresh approval and issues a new device identity. It does not change the selected server. `hostlier reauth`, `hostlier server connect` and `hostlier server reauth` are aliases.
+
+**Restart behavior.** Restarting the controller cancels pending pairing and browser ceremonies. Enrolled passkeys and issued grants survive.
+
+## Commands
+
+### `hostlier connect`
+
+```
+connect https://CONTROLLER [--name PROFILE] [--credential-stdin]
+connect USER@HOST
+connect [PROFILE]
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--name PROFILE` | derived from host | Profile name to save. |
+| `--ssh USER@HOST` | prompt | SSH administrator for first-owner bootstrap. Also saved for [Server SSH](server-ssh.md). |
+| `--ssh-sudo` | off | Run bootstrap through passwordless sudo. |
+| `--credential-stdin` | off | Import a credential JSON from `hostlier access token create --output`. |
+| `--auth email\|request\|token-stdin` | browser | Legacy enrollment methods. They do not gain deployment authority. |
+
+### `hostlier-controller bootstrap` (on the server)
 
 ```sh
 hostlier-controller bootstrap --url https://hostlier.example.com --request PENDING_CLI_REQUEST_ID
 ```
 
-It defaults to `/run/hostlier/controller.sock`; `--socket PATH` overrides a nonstandard local socket. The service must already be running. The old `hostlier security passkey --name Owner --socket PATH` remains available if the optional CLI is installed on the server, but normal first-time setup no longer needs it.
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--url` (required) | — | The controller's public HTTPS URL. |
+| `--request` (required) | — | Pending CLI request ID. |
+| `--socket PATH` | `/run/hostlier/controller.sock` | Local controller socket. The service must be running. |
 
-Existing hardware keys remain supported through `security keygen`, `security enroll` and `approve --key`. Browser operation review is available at `https://CONTROLLER/approve?request=ID`.
+### `hostlier pairing` (local administration)
 
-## Bootstrap a deployment without a browser passkey
-
-A trusted server administrator can approve a pending CLI request through the protected local socket:
+Approve a pending CLI request on the server without a browser:
 
 ```sh
-sudo hostlier pairing code REQUEST_ID \
-  --app minion-stocks --secrets minion-stocks-engine-token \
-  --create-secrets minion-stocks-engine-token \
+sudo hostlier pairing code REQUEST_ID --socket /run/hostlier/controller.sock     # all access
+sudo hostlier pairing code REQUEST_ID --app minion-stocks \
+  --secrets minion-stocks-engine-token --create-secrets minion-stocks-engine-token \
   --for 2h --max-uses 20 --socket /run/hostlier/controller.sock
+sudo hostlier access pairing code REQUEST_ID --actions servers.add --for 2h --max-uses 5 \
+  --socket /run/hostlier/controller.sock
 ```
 
-The waiting CLI completes automatically. With an older CLI, enter the returned code in the terminal that started the request. This is explicit server administration and is audited. The example grants restricted deployment access. To approve all access instead, omit all permission flags: `sudo hostlier pairing code REQUEST_ID --socket /run/hostlier/controller.sock`. An explicit `--socket` uses local administrator authority for other administrative commands as well. Remote bearer credentials never inherit that authority.
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--socket PATH` (required) | — | Local socket; grants server-administrator authority. |
+| `--app`, `--swarm`, `--app-prefix` | — | Target. Omit every permission flag for all access. |
+| `--scope deploy\|actions` | inferred | Grant kind. |
+| `--preset` / `--actions` | — | Permissions. |
+| `--secrets`, `--create-secrets` | none | Secret names. |
+| `--for D` / `--no-expiry` | required when restricted | Lifetime, 1m–365d. |
+| `--max-uses N` / `--unlimited` | `20` | Use limit, 1–10,000. |
 
-## Scope and revocation
+`pairing create [--name DEVICE]`, `pairing list` and `pairing cancel ID` manage pending requests. Older CLIs enter the returned single-use code by hand; five wrong attempts cancel the request.
 
-An empty permission selection grants full remote administration: all applications, secrets and controller management APIs, no expiration and no usage ceiling. The stored grant explicitly has `scope: "all"`, `expiresAt: 0` and `maxUses: 0`. It remains device-bound and revocable; the token alone cannot authenticate without its signing key. Writes still use encrypted execution receipts and recheck authority before execution. Protected local owner bootstrap and recovery still require server administration.
+### `hostlier security`
 
-All-access grants can create and update secrets without naming them during connection. Revoking the grant, device or approving passkey immediately prevents subsequent access and pending execution. Previously issued restricted credentials keep their original permissions; reconnect and approve a new selection to change access.
+| Command | Description |
+| --- | --- |
+| `security status` | Show enrolled approvers. |
+| `security keygen --key FILE` | Create an OpenSSH FIDO key in a trusted terminal. |
+| `security enroll --name OWNER --public-key FILE.pub --socket PATH` | Enroll a hardware key (local administration). |
+| `security revoke --fingerprint SHA256:... --socket PATH` | Revoke a passkey or hardware key and every grant and pending approval it approved. |
 
-In the browser, selecting **Restricted deployments** requires application names, a valid lifetime and a deployment count, even if its fields are still blank. API and terminal callers select restricted access by supplying permission fields. A partial or invalid restricted selection never silently becomes all access. For restricted credentials, omitted secret names mean no secret access.
+## Common pitfalls
 
-Deployment credentials permit stateless image deployments to 1–20 exact application names on this controller. They allow at most 20 named stored secrets, a lifetime of 1 minute–8 hours and 1–100 deployment approvals. Each approval reserves a use, even if it subsequently expires or fails. They cannot administer clients, read secret values, prepare workflows/dependencies, create persistent volumes, replace existing stateful apps, or fall through to unrestricted human approval. Their status/log reads are limited to named apps and their own operation receipts. Rollback and resource-scaling commands require a separate owner workflow.
+**`HUMAN_NOT_ENROLLED`.** "Enroll a browser passkey or hardware key, or obtain a scoped deployment credential". No owner exists yet; run `hostlier connect URL` with `--ssh` to bootstrap.
 
-Container images prepared by an installed project package can be uploaded by the paired laptop CLI before controller planning. Staging is isolated by authenticated client. There is no fixed image or aggregate archive byte cap; the controller preserves at least 256 MiB or 5% free space on the artifact filesystem.
-Each upload request carries at most 1 MiB of image data within a 2 MiB HTTP body limit. Other remote API requests retain a 1 MiB HTTP body limit.
-Commit verifies the archive, image manifest and configuration identities before
-publishing shared content. Uploading does not run the image or consume a deployment
-approval. The subsequent plan and execution still enforce the exact app, secret,
-expiry, revocation and use limits. Repeated uploads and commit retries are supported.
+**Bootstrap from the internet.** Owner bootstrap only works through the local socket. You need SSH access to the server; there is no remote path.
 
-For a restricted connection, to create a secret from your laptop, list its name in both **Allowed secret names** and **Secrets this CLI may create if missing** during approval. Then run `hostlier secret set NAME` and enter the value in the hidden prompt. Values travel over the saved HTTPS connection and are encrypted on the controller. Secret creation uses an actor-bound approval receipt; it cannot read, overwrite or delete existing secrets. Creation is limited to the explicitly approved names and grant lifetime and does not consume deployment uses. Use-only grants confer no write permission. Existing grants do not gain this capability automatically. Anyone allowed to deploy code that uses a named secret can make that code use the secret, so grant secret names deliberately.
+**Enrollment link shared.** The link carries an administrator secret for 10 minutes. Don't paste it into chat or tickets.
 
-Use `authorizations list`, `authorizations revoke ID`, or `clients revoke ID` with an all-access credential, owner approval or an explicit administration socket. `security revoke --fingerprint PASSKEY_OR_HARDWARE_ID --socket PATH` invalidates that approver's grants and pending approvals. Passkey IDs are returned at enrollment. Lost owner credentials can be recovered only through protected server administration. Use `hostlier connect PROFILE` for expired credentials or a different scope; approval is never automatic.
+**Request expired.** Pairing requests and enrollment links last 10 minutes; a controller restart cancels them. Run `connect` again.
 
-Legacy `connect --email`, `connect --request`, and `connect --token-stdin` remain available. They do not silently gain deployment authority from this change.
+**Restricted credentials stay restricted.** Existing grants never gain new permissions, such as secret creation. Reconnect and approve a new selection.
 
+**`--socket` is root authority.** Any command given `--socket` uses local administrator authority. Remote bearer credentials never inherit it.
 
-## Action permissions
+**Lost owner passkey.** Recover through protected server administration (`security enroll` or `bootstrap` over the local socket). Grants approved by a revoked passkey stop working.
 
-The main CLI can approve a new controller without logging in to the master's server:
+## Advanced
+
+### Creating secrets from a restricted device
+
+List a secret in both **Allowed secret names** and **Secrets this CLI may create if missing**. Then `hostlier secret set NAME` prompts for the value and sends it over HTTPS, encrypted on the controller. The device can create that secret once; it cannot read, overwrite (`SCOPE_DENIED` "Secret creation permission does not allow overwriting an existing secret") or delete it. Creation does not use a deployment use. Anyone who can deploy code referencing a secret can make that code use it, so grant names deliberately.
+
+### Approving fleet servers from your laptop
 
 ```sh
 hostlier server approve APPROVAL_CODE --server primary
 ```
 
-The signed-in device needs `servers.add` or all access. This command confirms the exact member identity in the terminal, uses the existing signed login, and never opens a browser. Starting a member join still requires local administration of that member (`sudo hostlier-controller connect HTTPS_MASTER`); merely submitting a join request grants no access.
+Needs `servers.add` or all access. The member identity is confirmed in the terminal; no browser opens. Starting a join still needs local administration of the member (`sudo hostlier-controller connect HTTPS_MASTER`). See [Swarms](swarms.md).
 
-An administrator with all access can grant an existing device a bounded set of actions:
+## Related
 
-```sh
-hostlier access authorize --server primary --device DEVICE_ID --on local \
-  --scope actions --actions servers.add --for 2h --max-uses 5
-
-hostlier access authorize --server primary --device DEVICE_ID --on worker-1 \
-  --scope actions --actions apps.deploy,apps.rollback,apps.stop,sidecars.remove \
-  --app api --secrets api-token --for 2h --max-uses 20
-```
-
-Use `hostlier access clients list --server primary` to find device IDs. Grants supplement an active device credential; they do not revive an expired or revoked login. Only an owner or all-access administrator can issue grants. App grants select exact apps or an explicit swarm on a single server, pinned to its enrolled controller identity. Server administration grants use `--on local` on the master.
-
-| Permission | Allows |
-| --- | --- |
-| `servers.add` | Approve joins or enroll servers, with fleet inventory and connectivity reads |
-| `servers.remove` | Revoke server enrollment, with fleet inventory and connectivity reads |
-| `apps.deploy` | Prepare and apply stateless deployments for named apps |
-| `apps.rollback` | Prepare and apply a retained revision for named apps |
-| `apps.scale` | Change capacity for named apps |
-| `apps.start`, `apps.stop`, `apps.restart` | The corresponding app lifecycle action |
-| `apps.remove` | Delete an app while retaining its data |
-| `apps.purge` | Also delete data; requires `apps.remove` for a purge |
-| `sidecars.remove` | Remove a sidecar during a deployment or rollback; requires that base action too |
-| `swarms.view` | Discover groups and read apps within the granted group |
-| `swarms.manage` | Administer groups and membership; workload actions and issuing grants require separate authority |
-
-Deploying or scaling to zero also requires `apps.stop`. The controller derives these requirements from the resolved plan, including rollback contents and sidecar differences; changing a command spelling or calling the API directly cannot bypass them. A single grant must cover the complete change. Unknown actions are rejected. Unmapped operations remain denied for action-only credentials.
-
-Action grants retain the existing 1 minute–8 hours and 1–100 approval limits. Each approved mutation reserves a use. Named-app status/log reads and the device's own plans and operations are included. Secret values cannot be read; deployments may use only explicitly named secrets. As with bounded deployment grants, plans with persistent volumes, dependencies or workflows, and replacements of existing stateful apps, require owner/all-access authority. Existing `all` grants remain administrative. Legacy `deploy` windows continue to allow ordinary deployments, but newly prepared plans that roll back, scale, stop capacity, or remove a sidecar require the corresponding action grant.
-
-To issue an action-only login during CLI pairing, a server administrator can run:
-
-```sh
-sudo hostlier access pairing code REQUEST_ID \
-  --actions servers.add --for 2h --max-uses 5 \
-  --socket /run/hostlier/controller.sock
-```
-
-An app permission requires `--app APP[,APP]` or an explicit `--swarm NAME`. With `--swarm`, omitting `--app` covers the whole group. Without it, app grants remain in `default`. See [grouping and permission examples](swarms.md). Supplying invalid or incomplete restrictions never grants all access. Revoking the device, grant, or approving key blocks subsequent access and pending execution. Review and revoke grants with `hostlier access authorizations list` and `hostlier access authorizations revoke ID`.
+- [Connect your laptop](connect.md)
+- [Approvals, devices and credentials](approvals-and-credentials.md)
+- [Server SSH](server-ssh.md)
+- [Swarms](swarms.md)
