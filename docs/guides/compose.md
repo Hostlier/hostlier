@@ -1,48 +1,43 @@
-# Convert Docker Compose to Hostlier
+# Convert Docker Compose
 
-`hostlier init` converts supported Compose declarations into `.hostlier` configuration files. It does not run Docker Compose on the server or implement the entire Compose specification. Unsupported fields stop conversion before files are written. Review the migration notes in the preview: networking, secrets, storage allocation and lifecycle need deliberate Hostlier choices.
+`hostlier init --compose` turns a Docker Compose file into Hostlier configs, one app per service. It converts a defined subset of Compose and stops with an explicit error on anything it can't represent, before writing files. Use it to move an existing Compose project onto Hostlier.
 
-## Convert and review
+## Before you start
+
+- The `hostlier` CLI. Conversion is offline; you don't need a connection until you deploy.
+- A Compose file whose services use an `image` or a local `build` context.
+- For bind mounts: the paths must already exist on the server.
+
+## Quick start
 
 ```sh
-hostlier init --compose compose.yaml --dry-run --json
+hostlier init --compose compose.yaml --dry-run --json   # review
 hostlier init --compose compose.yaml
 hostlier validate --file .hostlier.web-api
 ```
 
-No service or dependency flags are needed. Every active service becomes a separate app, including services outside a dependency chain; shared dependencies are converted once. Multi-service files produce `.hostlier.SERVICE` for each service. A single-service file produces `.hostlier`. Use `--file PATH` to validate or deploy each generated app. `hostlier init --detect` uses the same defaults when it discovers a standard Compose entry file.
-
-Generated application and volume names use Hostlier's lowercase, hyphenated naming rules; conflicting normalized names are rejected. For example, `web_api` becomes `web-api` in `.hostlier.web-api`, and `database_service` becomes `database-service` in `.hostlier.database-service`. Each service retains its detected public/private exposure. Private consumer declarations retain the dependency edges using the generated application names.
-
-To convert only one service and its reachable dependencies, pass `--service` with its original Compose name. This writes the selected service to `.hostlier`; its dependencies default to separate private apps in `.hostlier.SERVICE`. Sidecars are always opt-in. For example, attach Redis while leaving the other dependencies independent:
+Each service becomes `.hostlier.SERVICE` (or `.hostlier` for a single-service file). Set the secrets the preview lists, then deploy dependencies first:
 
 ```sh
-hostlier init --compose compose.yaml --service web_api --dependencies cache=sidecar --dry-run --json
-hostlier init --compose compose.yaml --service web_api --dependencies cache=sidecar
+hostlier secret set SECRET_NAME   # use each name listed in the preview
+hostlier deploy --file .hostlier.database
+hostlier deploy --file .hostlier.web-api
 ```
 
-With a selected service, use `--dependencies none` to omit dependencies, `NAME=skip` to omit one, or `--dependencies sidecars` to attach all reachable dependencies. Unspecified dependencies remain separate apps. With multiple services, dependency-placement flags and per-app `--name`, `--port`, or `--route` overrides need `--service` to identify their target. `--architecture` can apply to the whole file.
+## How it works
 
-Each sidecar needs a distinct port and a real executable readiness probe. Independent apps also require executable probes when private. Recognized official Redis and PostgreSQL images receive their bundled readiness commands when no healthcheck is declared.
+- **One app per service.** Every active service becomes its own app, including services outside a dependency chain. Shared dependencies are converted once. No `--service` or `--dependencies` is needed.
+- **Names** are normalized to Hostlier rules: `web_api` becomes `web-api`. Collisions are rejected.
+- **Exposure.** Wildcard host-port publication becomes a public HTTP endpoint. `expose` alone and ports bound to localhost or a specific interface stay private. `--route DOMAIN` publishes the selected service.
+- **Environment.** Variable names become stored `secret://` references; values are not copied. Only safe `PORT` and recognized `NODE_ENV` literals are kept. Set the secrets separately.
+- **Volumes.** Each local named volume becomes a Hostlier volume with a `10Gi` starting size for review. Existing Compose data isn't migrated.
+- **Dependencies.** `depends_on` edges become private consumer grants. Startup order between separate apps isn't reproduced; deploy dependencies first.
+- **Read-only.** Conversion reads only the files you name and explicit `env_file` entries. It never reads `.env` automatically, your shell environment or `COMPOSE_PROFILES`, and never runs Docker, builds images or contacts a registry. It refuses to replace existing output files.
+- **Interpolation** is not evaluated. Use `$$` for a literal `$` in commands and health scripts.
 
-Conversion preserves the source Compose file and refuses to replace existing output files. It reads only explicitly declared `env_file` inputs, never an automatic `.env` or your shell environment. It does not run commands, build images, query a registry or deploy. Add cron jobs or sidecars to an existing Hostlier file with the separate `hostlier init --add` workflow described in [Initialize an app](init.md).
+## Properties
 
-## Overrides, profiles and server paths
-
-```sh
-hostlier init --compose compose.yaml --compose compose.production.yaml \
-  --profile production --bind-root /srv/my-project --dry-run --json
-```
-
-Repeat `--compose FILE` in merge order; later files override earlier files using Compose's merge and resource-uniqueness rules. Commands replace, environment entries merge by name, and volume mounts merge by container target. Mapping-field `!reset` and `!override` tags are supported; tags on sequence items are rejected. All relative build and environment-file paths resolve beside the first Compose file. Explicit files are confined to the selected project directory. `--detect` includes one conventional `compose.override.yaml`/`.yml` or `docker-compose.override.yaml`/`.yml`; ambiguous entry files or overrides require explicit ordered flags. An explicit `--compose` list does not acquire automatic overrides.
-
-Services without profiles are active by default. Repeat `--profile NAME`, use comma-separated names, or quote `--profile '*'` to include all profiles. `--service NAME` activates that service's profiles, then converts its reachable dependency graph. A dependency disabled by another profile produces an error. Inactive services do not read environment files or contribute network peers. Hostlier does not consult `COMPOSE_PROFILES`.
-
-Bind mounts use **existing paths on the server**. Absolute sources remain absolute server paths. Relative sources require `--bind-root /absolute/server/project`: `./data:/data:ro` becomes a read-only mount from `/absolute/server/project/data` to `/data`. The initializer neither reads nor uploads bind contents. Paths must be canonical Linux paths; relative paths cannot escape the selected root. Missing sources fail deployment instead of creating directories. K3s requires the same existing path and file/directory type on the scheduled node. Bind-mounted groups use Hostlier's single-replica storage constraints. Host paths and shared networks are shown in the deployment plan and require owner approval; stateless deployment grants cannot authorize them.
-
-Explicit `env_file` paths support scalar/list syntax, `required: false`, and `format: raw`. Later files override earlier files, then inline `environment` wins. Files must remain within the project, including symlink resolution. Private values become named Hostlier secret references, so populate those secrets before deployment. Conversion does not evaluate ambient interpolation; unresolved environment values remain secret setup work. Safe, explicit `PORT` and `NODE_ENV` literals retain their existing conversion behavior.
-
-## Compatibility table
+Conversion is controlled by flags, not `.hostlier` properties. The generated files use the normal [schema](schema.md). Compose feature support:
 
 | Compose feature | Conversion behavior |
 | --- | --- |
@@ -59,37 +54,92 @@ Explicit `env_file` paths support scalar/list syntax, `required: false`, and `fo
 | `depends_on` | Short service-name lists and ordinary long-form `service_started` edges retain private consumer relationships. Dependencies become separate apps by default; `--service` restricts conversion to its reachable graph and sidecars require an explicit override. Cross-application startup/shutdown ordering, conditions, restart propagation and optional dependencies are unsupported. |
 | Named volumes | Declared, local, writable volumes, each mounted once by one service. Capacity starts at `10Gi` for review. Existing Compose data is not migrated. Anonymous, shared, read-only, external and driver-specific named volumes are unsupported. |
 | Bind mounts | Short or long syntax; existing absolute server paths or relative paths under `--bind-root`; `ro`/`read_only` retained. Private propagation only; no host-path creation, SELinux relabeling or Windows paths. |
-| Networks | Implicit default and declared managed bridge networks, `internal`, service membership and aliases. Docker creates owned shared bridges; K3s uses peer DNS Services and namespace NetworkPolicies. External networks, explicit engine names, IPAM, custom drivers and attachment addressing options remain unsupported. |
+| Networks | Implicit default and declared managed bridge networks, `internal`, service membership and aliases. K3s uses peer DNS Services and namespace NetworkPolicies. External networks, explicit engine names, IPAM, custom drivers and attachment addressing options remain unsupported. |
 | `profiles` | Default, repeated/comma-separated profile selection, wildcard and explicit service activation. |
 | `env_file` | Ordered files, optional files and raw format. Destinations become secret references; private values are never copied into generated files. |
 | Multiple files | Ordered repeated `--compose`; Compose merge/uniqueness rules and mapping-field reset/replacement tags. |
 | `cpus`, `mem_limit` | Positive decimal CPU cores and exact binary-byte memory quantities. CPU precision is limited to millicores; memory must be an exact multiple of 1024 bytes within Hostlier's range. Zero/unlimited limits are unsupported. |
 | `deploy.resources.limits` | `cpus` and `memory` map to Hostlier limits. Repeated service/deploy values must agree. Reservations, devices and other scheduler policies are unsupported. |
 | `scale`, `deploy.replicas` | Nonnegative integer counts; duplicate declarations must agree. Hostlier validates the resulting topology, including restrictions on persistent storage and independently scaled sidecars. |
-| `stop_grace_period` | Whole seconds from `1s` to `10m`; omission retains Compose's ten-second default. Docker uses per-container timeouts; K3s combines member budgets into the pod termination grace period. |
+| `stop_grace_period` | Whole seconds from `1s` to `10m`; omission retains Compose's ten-second default. K3s combines member budgets into the pod termination grace period. |
 | Other Compose fields | Explicit errors. This includes configs/secrets, restart policies, container security/user options, platform overrides, `extends`, `include`, and unrecognized merge tags. |
 
-Compose interpolation is not evaluated. In process arguments and health scripts, use Compose's `$$` escape for a literal runtime dollar sign. Environment values are replaced with secret references regardless of whether they contain interpolation.
+## Commands
 
-## Review the runtime differences
+```text
+init --compose FILE [--compose FILE ...] [--profile NAME ...] [--bind-root SERVER_PATH] [--service NAME] [--dependencies none|apps|sidecars|NAME=MODE,...] [--name NAME] [--port PORT] [--route DOMAIN] [--architecture amd64|arm64] [--dry-run] [--json]
+```
 
-Hostlier runs persistent applications with its own restart, readiness, rollout and routing behavior. Successful conversion means the supported fields have a Hostlier representation; it does not guarantee identical Compose lifecycle behavior. Separate dependencies should be deployed before their consumers. Sidecars share the main application's network namespace and lifecycle.
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--compose FILE` | detected with `--detect` | Compose file. Repeat in merge order. |
+| `--detect` | off | Find `compose.yaml`, `compose.yml`, `docker-compose.yaml` or `docker-compose.yml`, plus one conventional override file. |
+| `--profile NAME` | none | Activate profiles. Repeat, comma-separate, or `'*'` for all. |
+| `--bind-root SERVER_PATH` | — | Absolute server directory for relative bind sources. |
+| `--service NAME` | all services | Convert one service (original Compose name) and its reachable dependencies; writes it to `.hostlier`. |
+| `--dependencies MODE` | separate apps | With `--service`: `none`, `apps`, `sidecars`, or `NAME=app\|sidecar\|skip,...`. |
+| `--name`, `--port`, `--route` | from Compose | Overrides. Need `--service` when there are several services. |
+| `--architecture amd64\|arm64` | `amd64` | Target for all local builds. |
+| `--dry-run` | off | Preview with migration notes. |
 
-Compose service names and declared aliases remain resolvable within their shared networks. An explicitly selected sidecar must have the same memberships and policies as its parent; their aliases then resolve to the shared group. Different networks retain isolation, and internal-only memberships block Internet egress. Network membership permits all peer ports independently of Hostlier's narrower private endpoint grants.
+## Common pitfalls
 
-K3s aliases must be lowercase Service DNS labels starting with a letter, with at most 63 characters; `hostlier-endpoint` and `hostlier-peer` are reserved runtime names. Unrepresentable names fail K3s planning explicitly instead of being renamed silently. Docker retains literal Compose DNS names. Conflicting aliases that identify different services are rejected. Changing Docker network isolation requires a fresh network identity; shared bridges are retained when one app is removed to avoid disrupting other members. Choose a unique Compose project `name` for independent stacks on the same server.
+**Unsupported fields stop conversion.** Configs/secrets, restart policies, security/user options, platform overrides, `extends`, `include`, build args and targets, UDP, port ranges and multiple ports all fail explicitly. Rework them by hand.
 
-Server binds and shared networks currently apply to version 2 application groups. Standalone cron/memory workloads do not accept them. Adding an attached cron keeps the application configuration intact; jobs retain their existing separate-workload contract and inherit image, environment, managed configs and resource/security settings, not application volumes, server binds or shared networks. DNS switches after candidate readiness; cross-service startup orchestration remains Hostlier's deployment responsibility.
+**Services without ports.** Need a recognized database image (Redis, PostgreSQL); other workers need manual authoring.
 
-Review the `10Gi` named-volume default and plan data migration separately. The K3s local-path provisioner records requested capacity without enforcing a disk quota. Secrets must be configured using the generated reference names, and an existing Compose project name does not isolate Hostlier application names on the server.
+**Private apps need a probe.** Private services and sidecars need an executable readiness command. Official Redis and PostgreSQL images get one automatically if no `healthcheck` is declared.
 
-## Verification
+**Relative binds without a root.** Relative bind sources require `--bind-root`. Missing server paths fail at deployment; nothing is created or uploaded. On K3s the same path and type must exist on the scheduled node.
 
-Regression coverage exercises conversion, collision/error handling, bounded YAML expansion, private-value omission, source preservation, and generated Docker requests/K3s manifests. An optional conformance test compares commands, health scripts, CPU/memory limits, scaling and shutdown durations plus overrides, profiles, environment destinations, bind resolution and network policies against a real `docker compose config` result without starting containers:
+**Host paths and shared networks need owner approval.** Stateless deployment grants can't authorize them.
+
+**Overrides aren't automatic with explicit files.** An explicit `--compose` list doesn't pick up `compose.override.yaml`; add it yourself. Ambiguous entry or override files need explicit flags.
+
+**Profile-disabled dependency.** A dependency disabled by profile selection is an error.
+
+**Volume size isn't enforced.** K3s local-path storage records the `10Gi` request without a quota.
+
+**Overrides with several services.** `--name`, `--port`, `--route` and dependency placement need `--service` to name their target.
+
+**K3s DNS names.** Aliases must be lowercase DNS labels starting with a letter, at most 63 characters. `hostlier-endpoint` and `hostlier-peer` are reserved. Unrepresentable names fail planning instead of being renamed.
+
+## Advanced
+
+### Overrides, profiles and server paths
+
+```sh
+hostlier init --compose compose.yaml --compose compose.production.yaml \
+  --profile production --bind-root /srv/my-project --dry-run --json
+```
+
+Later files override earlier ones using Compose merge rules: commands replace, environment merges by name, volume mounts merge by target. Mapping-field `!reset` and `!override` are supported; tags on sequence items aren't. Relative build and env-file paths resolve beside the first Compose file and must stay inside the project. `./data:/data:ro` with `--bind-root /srv/my-project` becomes a read-only mount of `/srv/my-project/data`.
+
+### Sidecars
+
+With `--service`, attach a dependency as a sidecar instead of a separate app:
+
+```sh
+hostlier init --compose compose.yaml --service web_api --dependencies cache=sidecar
+```
+
+Sidecars share the app's network namespace and lifecycle, need distinct ports, and must have the same network memberships as the parent.
+
+### Networks
+
+Service names and aliases resolve within shared networks; K3s uses peer DNS Services and namespace NetworkPolicies. Internal-only networks block Internet egress. Network membership allows all peer ports, independently of Hostlier's narrower private endpoint grants. Server binds and shared networks apply to version 2 app groups only, not standalone cron or memory workloads. Choose a unique Compose project `name` for independent stacks on one server; it doesn't namespace Hostlier app names.
+
+### Verifying conversion
+
+An optional test compares conversion with real `docker compose config` output:
 
 ```sh
 HOSTLIER_COMPOSE_CONFORMANCE=1 go test ./internal/cli -run '^TestCompose(Extended)?ParserParity$' -count=1
-go test ./internal/cli ./internal/config ./internal/runtime ./internal/skills
 ```
 
-The conformance fixture has been checked locally with Docker Compose v2.37.1. CLI CI also runs it with the Ubuntu runner's installed Compose version and logs that version. This is field-level conversion coverage, not certification against all Compose versions or a live deployment test. Reference behavior follows the [Compose services specification](https://docs.docker.com/reference/compose-file/services/), [YAML fragments](https://docs.docker.com/reference/compose-file/fragments/), [merge rules](https://docs.docker.com/reference/compose-file/merge/), [profiles](https://docs.docker.com/compose/how-tos/profiles/), and [`docker compose config`](https://docs.docker.com/reference/cli/docker/compose/config/).
+## Related
+
+- [Initialize an app](init.md)
+- [Deploy and update](deploy.md)
+- [Databases and bindings](databases.md)
+- [Named endpoints and managed files](endpoints.md)
