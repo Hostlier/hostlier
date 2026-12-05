@@ -1,56 +1,108 @@
 # Server SSH
 
-Use the selected Hostlier server for an interactive Linux shell or a command:
+`hostlier server ssh` opens a shell or runs a command on your Hostlier server over OpenSSH. It reuses the SSH connection you used during setup or, when there is none, provisions a dedicated unprivileged Linux account for your device through owner approval. When you need root for a while, `--sudo` or `--root` grants passwordless sudo that expires on its own.
+
+## Before you start
+
+- A connected CLI profile ([Connect your laptop](connect.md)).
+- An OpenSSH server already running on the host and reachable at the controller's hostname. Hostlier does not install SSH, open firewall ports or change `sshd` authentication settings.
+- For managed accounts: an all-access login ([Controller access](controller-access.md)) and a CLI and controller recent enough to support managed SSH. Temporary sudo also needs `sudo` and `visudo` on the server.
+
+## Quick start
 
 ```sh
-hostlier server ssh
-hostlier server ssh -- uname -a
-hostlier server ssh -- sh -lc 'df -h && free -m'
-hostlier server ssh --server production --tty -- top
+hostlier server ssh                                 # interactive bash shell
+hostlier server ssh -- uname -a                     # one command
+hostlier server ssh -- sh -lc 'df -h && free -m'    # shell syntax
+hostlier server ssh --root                          # root shell for 1 hour
+hostlier server ssh --root --for 15m -- systemctl restart caddy
+hostlier server ssh --sudo-revoke                   # drop root early
 ```
 
-Arguments after `--` belong to the remote command, including `--help` and other flags. Each argument is quoted literally for the remote shell; use `sh -lc` explicitly for pipelines or expansion. Input, output and errors stream directly, and the CLI preserves the command's exit status. OpenSSH handles terminal resizing and interactive terminal behavior.
+The first managed connection prints an approval request. Approve it with your passkey in the browser; the CLI then connects.
 
-## Reuse setup access
+## How it works
 
-Successful `hostlier connect URL --ssh USER@HOST` setup and `hostlier connect USER@HOST` / `hostlier server add USER@HOST` retain their SSH destination and configuration. A selected fleet box uses its own saved destination, never its master's. `--server MASTER/BOX` selects that saved connection explicitly.
+**Which connection is used.** `server ssh` picks, in order:
 
-For older profiles, you can record an existing SSH connection once:
+1. A one-off `--ssh USER@HOST` on the command line (never saved).
+2. The saved SSH connection for the selected profile or box. `hostlier connect URL --ssh USER@HOST`, `hostlier connect USER@HOST` and `hostlier server add USER@HOST` save it. A fleet box uses its own saved connection, never its master's.
+3. Otherwise, a managed account requested through your Hostlier login.
 
-```sh
-hostlier server ssh configure --server default --ssh admin@server
-# Or use an existing SSH alias, identity and port from a configuration file:
-hostlier server ssh configure --ssh production --ssh-config ~/.ssh/config
-```
+**Commands.** Everything after `--` is the remote command, including flags such as `--help`. Each argument is quoted literally; use `sh -lc '…'` for pipes, globbing or variables. Input, output and errors stream directly and the CLI exits with the remote command's status. A terminal is allocated for interactive sessions without a command, or with `--tty`.
 
-A one-off `--ssh USER@HOST` override does not replace the saved connection. Passwords and private keys are never copied into Hostlier profile metadata. SSH configuration, keys and the local SSH agent work as they do during setup. Host-key checking remains enabled; agent, X11 and port forwarding are disabled.
+**Managed accounts.** The CLI generates an Ed25519 key in its protected state directory and sends only the public key. The owner approval shows the key fingerprint and the privileges granted. The controller then:
 
-## Automatic unprivileged access
+- creates a dedicated Linux user for this device, with a locked password and only its own group (not `docker`, no sudo),
+- sets the login shell to bash (`/bin/bash` or `/usr/bin/bash` when executable and listed in `/etc/shells`), falling back to `/bin/sh`,
+- keeps the home and `~/.ssh` root-owned, and gives you a writable `~/work`,
+- installs a managed `~/.bash_profile` that loads `~/.bashrc`, keeps history in `~/work/.bash_history`, and starts interactive shells in `~/work`,
+- writes the key with `restrict,pty`, which disables agent, X11 and port forwarding and user `rc` files,
+- returns the server's host key, which the CLI pins. Strict host-key checking is always on for managed connections.
 
-When a direct controller profile has no saved SSH connection, `hostlier server ssh` requests managed access through the existing Hostlier login. You can provision without opening a shell:
+Managed access persists until you revoke it. It is a normal host account, not a sandbox: world-readable host files and outbound networking are available.
 
-```sh
-hostlier server ssh enable --server default
-```
+**Temporary root.** `--sudo` and `--root` ask the controller for a time-limited grant. After owner approval, the controller validates a sudoers drop-in with `visudo` and installs it in `/etc/sudoers.d`, giving that account `NOPASSWD: ALL` until the expiry time.
 
-Both CLI and controller must include this feature. Older controllers return an upgrade-required message. The server must already run a compatible OpenSSH daemon; Hostlier does not install SSH, change firewall rules, or weaken its authentication settings. The SSH port must be reachable at the saved controller hostname. Fleet boxes need their saved setup connection or a direct controller profile.
+- `--sudo` grants the window and logs you in as your managed user; run `sudo` yourself.
+- `--root` grants the window and runs `sudo -i` (no command) or `sudo -- COMMAND` for you.
+- The default window is 1 hour; `--for` accepts 1m to 24h.
+- While a grant has more than a minute left, later `--sudo`/`--root` connections reuse it without new approval. Passing `--for` always requests a new grant.
+- The controller removes expired drop-ins every 30 seconds.
+- A plain `server ssh enable` (without `--sudo`) re-provisions the account and removes any sudo grant.
 
-The CLI generates an Ed25519 private key in its protected local state directory and submits only the public key. The controller reviews the key fingerprint and account privileges through Hostlier's existing approval protocol. Restricted application credentials cannot provision users. A live all-access authorization can approve the exact request under the existing policy.
+## Commands
 
-The controller creates a dedicated Linux user for this device, with a locked password, no sudo access and only its own group. It does not join the Docker group. Its home and `.ssh` directory remain root-owned; `~/work` is writable. Authorized keys disable forwarding and user startup scripts. This is a normal host account, not an application sandbox: ordinary world-readable host files and outbound networking remain accessible.
+### `hostlier server ssh [-- COMMAND ARG...]`
 
-The authenticated controller response pins the server's SSH host key before the first connection. The private key stays on the CLI machine. Existing administrator SSH credentials remain separate; configuring an administrator connection retains that account's existing privileges.
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--server PROFILE[/BOX]` | selected server | Profile, or a fleet box under a master. |
+| `--ssh USER@HOST` | saved connection | One-off destination or SSH alias. Not saved. |
+| `--ssh-config FILE` | OpenSSH default | SSH config file for aliases, identities and ports. |
+| `--tty` | off | Force a terminal for a command (for example `top`). |
+| `--sudo` | off | Request temporary passwordless sudo for the managed account. |
+| `--root` | off | Like `--sudo`, and run the shell or command as root. |
+| `--for DURATION` | `1h` | Sudo window, `1m` to `24h`. Needs `--sudo` or `--root`. |
+| `--sudo-revoke` | off | Remove sudo now; keep SSH access. Takes no other options. |
 
-## Revocation and maintenance
+### `hostlier server ssh enable [--sudo [--for D]]`
 
-```sh
-hostlier server ssh revoke --server default
-```
+Provisions (or re-provisions) the managed account without opening a shell and prints the connection. Without `--sudo` it also clears any active sudo grant.
 
-Revocation removes the managed authorized key, disables its shell and terminates the user's processes. Workspace files are retained. Revoking its Hostlier device also revokes managed SSH access. SSH is a separately issued persistent credential; deleting the local profile or ending a deployment authorization is not SSH revocation.
+### `hostlier server ssh revoke [--sudo]`
 
-The managed account receives no blanket sudo rule. Privileged Hostlier work continues through separately approved [controller maintenance](../controller-maintenance.md). This change does not add remote migration execution: Docker-to-k3s apply and prerequisite changes still use the documented root-only migration workflow. An unprivileged SSH shell cannot run those as root.
+Without `--sudo`: empties the authorized key, removes any sudo grant, sets the shell to `nologin` and kills the account's processes. Files in `~/work` are kept. With `--sudo` (same as `--sudo-revoke`): removes only the sudo grant.
 
-## Verification
+### `hostlier server ssh configure --ssh USER@HOST [--ssh-config FILE]`
 
-Focused Go tests cover argument preservation, raw streams and exit codes, profile/box selection, protected local keys, authenticated host-key pinning and approval enforcement. `python3 test/e2e/ssh/run.py` runs actual user creation, SSH login, privilege checks, idempotent provisioning and revocation in a disposable Ubuntu container with no host mounts or published ports. It also checks that revocation retains workspace data.
+Saves an existing SSH connection for profiles created before setup connections were recorded. Passwords and private keys are never stored in Hostlier metadata; your SSH config, keys and agent work as usual.
+
+## Common pitfalls
+
+**`--sudo` on your own SSH user.** With a saved administrator connection, `--sudo`/`--root` fail with `SSH_NOT_MANAGED` ("--sudo and --root apply to Hostlier-managed SSH accounts…"). Use that account's own sudo, or connect with `--ssh root@HOST`. Combining `--ssh` with `--sudo` fails with `ARGUMENTS` for the same reason.
+
+**Root shells outlive the window.** Expiry removes the sudoers rule; it does not end a root shell that is already open, and `sudo` may reuse its cached credential for a few minutes. Exit root shells when done, or run `hostlier server ssh revoke` to kill every process of the account.
+
+**Sudo unavailable.** `SSH_SUDO_UNAVAILABLE` means `sudo` or `visudo` is missing, `/etc/sudoers.d` is not root-protected, or the generated rule failed validation. Install `sudo` or fix the directory permissions.
+
+**Bad duration.** `--for` outside 1m–24h fails with `ARGUMENTS` ("SSH sudo --for must be between 1m and 24h"). `--for` without `--sudo`/`--root` fails with "--for requires --sudo or --root".
+
+**Not an all-access login.** Managed SSH and sudo require an owner device with live all-access authority. Restricted deployment or action credentials get `SCOPE_DENIED` ("Controller maintenance requires an all-access login"). The local administration socket gets `SSH_IDENTITY` because the account is bound to a named device.
+
+**sshd not compatible.** `SSH_UNAVAILABLE` messages name the problem: no OpenSSH server, more than one listener port, no Ed25519 host key, PAM or public-key login disabled, an `AuthorizedKeysCommand`, or a custom `AuthorizedKeysFile`. Managed SSH also requires the controller to run as root on Linux.
+
+**Account conflicts.** `SSH_ACCOUNT` ("Existing unowned SSH account requires administrator review", "Dedicated SSH account has changed…") means a user or home with the managed name already exists or was modified outside Hostlier. Review it on the server before retrying.
+
+**Old controller.** `MAINTENANCE_UNAVAILABLE` ("Upgrade the controller for managed SSH access") means the controller predates managed SSH or sudo. Upgrade it.
+
+**No saved connection.** `SSH_NOT_CONFIGURED` for fleet boxes without a saved setup connection. Run `hostlier server ssh configure --ssh USER@HOST --server MASTER/BOX`.
+
+**Revoking other things is not SSH revocation.** Deleting the local profile or ending a deployment authorization leaves the SSH key valid. Use `server ssh revoke`, or revoke the Hostlier device (which also revokes its managed SSH access).
+
+## Related
+
+- [Connect your laptop](connect.md)
+- [Controller access](controller-access.md)
+- [Approvals, devices and credentials](approvals-and-credentials.md)
+- [Diagnostics: doctor, telemetry, hosts](diagnostics.md)
