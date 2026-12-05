@@ -1,76 +1,128 @@
 # Traffic policies
 
-Public named endpoints can default-deny unlisted application paths. For native `grpc` or `grpcs`, declare `grpc.services.PACKAGE.Service.methods.Method: {}`. Service and method objects accept `idleTimeoutSeconds`; budgets inherit method → service → endpoint → proxy default. Every service needs 1–64 explicit methods, with at most 32 services and 256 methods per endpoint. Names are case-sensitive, wildcards are rejected, and the proxy preserves the full `/package.Service/Method` path. Unlisted RPCs return gRPC PERMISSION_DENIED.
+A traffic policy turns a routed endpoint into an allowlist: only the gRPC methods or HTTP paths and verbs you list reach your app; everything else is denied at the edge. Use it to expose just the RPCs or routes a client needs, to give each route its own idle timeout, or to serve WebSockets, SSE and MCP-style Streamable HTTP with the right streaming behavior.
 
-For HTTP upstreams, use `http.routes.NAME: {path: /exact-path, protocol: http, methods: [GET]}`. Protocol can be `http`, `websocket`, `sse` or `streamable-http`. Each route accepts `idleTimeoutSeconds` and optional `httpVersions: [h1, h2, h3]` as a client admission restriction. Paths are exact and case-sensitive; unknown paths and disallowed methods return HTTP 403. WebSocket supports HTTP/1 GET Upgrade and HTTP/2/HTTP/3 extended CONNECT through Caddy 2.11.7 or newer. Select explicit `httpVersions`: h1 requires GET, h2/h3 require CONNECT, and a mixed route requires both methods. Only `:protocol=websocket` is admitted; generic CONNECT is denied. The `nginx-existing` mode supports HTTP/1 Upgrade only and rejects extended CONNECT requirements before deployment. SSE permits GET/OPTIONS; Streamable HTTP permits GET/POST/DELETE/OPTIONS and preserves session headers and request/response streams. List only needed verbs. An h3 rule enables QUIC through Caddy; `nginx-existing` rejects it.
+## Before you start
 
-Keep health paths in an HTTP allowlist when applying it to a primary endpoint. Policies cannot use prefix stripping or private listeners. They do not replace application authentication or implement JSON-RPC/protobuf payload authorization or rate limiting. The complete enclosing endpoint path remains reserved even for denied requests. Plans identify the existing app, endpoint and URL on ownership conflicts; never work around the conflict by selecting another protocol or verb. More specific sibling endpoints cannot capture another endpoint's explicit permission.
+- A `version: 2` app with a `public` or `internal` endpoint ([Named endpoints](endpoints.md)).
+- The Caddy edge for HTTP/3 and for WebSockets over HTTP/2 or HTTP/3 (Caddy 2.11.7 or newer). `nginx-existing` supports everything else, including HTTP/1 WebSockets.
 
-Example addition to an existing gRPC endpoint:
+## Quick start
 
-```yaml
-grpc:
-  services:
-    engine.v1.EngineService:
-      methods:
-        Connect: {}
-        SubscribeWebhooks:
-          idleTimeoutSeconds: 3600
-```
-
-Example addition to an existing HTTP endpoint:
+gRPC:
 
 ```yaml
-http:
-  routes:
-    health: {path: /health, protocol: http, methods: [GET]}
-    socket: {path: /ws, protocol: websocket, methods: [GET]}
-    events: {path: /events, protocol: sse, methods: [GET]}
-    mcp: {path: /mcp, protocol: streamable-http, methods: [GET, POST, DELETE]}
-    quic: {path: /quic, protocol: http, methods: [GET], httpVersions: [h3]}
+endpoint:
+  exposure: public
+  port: 50051
+  route: https://grpc.example.com
+  protocol: grpc
+  grpc:
+    services:
+      engine.v1.EngineService:
+        methods:
+          Connect: {}
+          SubscribeWebhooks:
+            idleTimeoutSeconds: 3600
 ```
 
-The dashboard shows effective permissions and timeout inheritance on deployment details. Policies participate in immutable revision fingerprints, approval review and rollback. Existing endpoints without policies keep their forwarding behavior. All policy paths must lie within the enclosing endpoint route. A path appears in only one HTTP rule; method wildcards and path prefixes are not supported. Explicit method/path changes require a new reviewed deployment.
-
-To route Bridge and SDK traffic separately on the same Engine port, retain the primary HTTP endpoint and configure:
+HTTP:
 
 ```yaml
-endpoints:
-  sdk-grpc:
-    exposure: public
-    port: 50051
-    route: https://grpc.example.com
-    protocol: grpc
-    grpc:
-      services:
-        engine.v1.EngineService:
-          methods:
-            Connect: {}
-            SubscribeWebhooks: {}
-  bridge-grpc:
-    exposure: public
-    port: 50051
-    route: https://grpc.example.com/fused.bridge.v1.BridgeService
-    protocol: grpc
-    grpc:
-      services:
-        fused.bridge.v1.BridgeService:
-          idleTimeoutSeconds: 3600
-          methods:
-            Connect: {}
+endpoint:
+  exposure: public
+  port: 8080
+  route: https://api.example.com
+  http:
+    routes:
+      health: {path: /health, protocol: http, methods: [GET]}
+      socket: {path: /ws, protocol: websocket, methods: [GET]}
+      events: {path: /events, protocol: sse, methods: [GET]}
+      mcp:    {path: /mcp, protocol: streamable-http, methods: [GET, POST, DELETE]}
 ```
 
-Both clients use `grpc.example.com:443`; generated clients supply the full service/method path. The endpoint route is an ownership boundary, not a prefix to add to client methods. Service, method and HTTP route paths are case-sensitive. There is no proto upload or reflection dependency.
+```sh
+hostlier deploy
+```
 
-Per-route `httpVersions` restricts the incoming client protocol, while endpoint `httpVersions` declares shared edge capabilities. A route requiring h3 enables the Caddy UDP listener and rejects TCP requests to that resource. Permit UDP 443 through the server firewall. Use a current Caddy release: the earlier VM test found QUIC reload failures in 2.6.2. Caddy bridges HTTP/2 and HTTP/3 extended CONNECT to the application’s existing HTTP/1 WebSocket server; the client connection retains its selected H2/H3 protocol. Set `GODEBUG=http2xconnect=1` on `caddy.service` and restart Caddy to advertise HTTP/2 SETTINGS_ENABLE_CONNECT_PROTOCOL. Managed installation units include this setting; older installations must add it. The controller verifies the edge version and actual HTTP/2 SETTINGS before replacing a workload. This does not enable generic CONNECT tunnels.
+Unlisted RPCs return gRPC `PERMISSION_DENIED` (status 7). Unlisted paths and disallowed methods return HTTP 403. The dashboard shows effective permissions and timeout inheritance on the deployment page.
 
-SSE and Streamable HTTP flush responses incrementally. Streamable HTTP forwards content negotiation, protocol/session headers, request bodies and the application's response unchanged; the application owns session semantics. Explicit OPTIONS forwarding does not install CORS. Ordinary HTTP and SSE/Streamable HTTP rules suppress WebSocket upgrades. Idle budgets are upstream I/O budgets rather than application deadlines or rate limits; WebSocket tunnel lifetime is not controlled by a whole-call deadline.
+## How it works
 
-## Path ownership
+- **Exact matching.** Paths and gRPC service and method names are exact and case-sensitive. No wildcards, prefixes or method wildcards. A path appears in only one HTTP rule.
+- **gRPC paths.** The edge preserves the full `/package.Service/Method` path. No proto upload or reflection is needed.
+- **Scope.** Every policy path must lie inside the endpoint's route. The whole route stays reserved for this app, including denied paths; other apps cannot claim it, a parent or a child by choosing a different verb or protocol. Active and accepted pending deployments hold the same reservations.
+- **Idle timeouts.** `idleTimeoutSeconds` is an upstream I/O budget, inherited method → service → endpoint → proxy default. It is not a request deadline or rate limit; WebSocket tunnels are not cut by a whole-call deadline.
+- **Protocols.** `http` is ordinary request/response. `sse` and `streamable-http` flush responses incrementally; Streamable HTTP forwards content negotiation, protocol/session headers and bodies unchanged and the app owns session semantics. `websocket` allows upgrades. Ordinary HTTP, SSE and Streamable HTTP rules suppress WebSocket upgrades.
+- **Client HTTP versions.** A rule's `httpVersions` restricts which client protocol may reach that path. An `h3` rule enables Caddy's QUIC (UDP) listener and rejects TCP requests to that resource.
+- **Review.** Policies are part of the revision fingerprint, approval review and rollback. Changing them needs a new reviewed deployment. Endpoints without a policy keep forwarding everything.
+- **Not authentication.** Policies don't replace app authentication, don't inspect JSON-RPC or protobuf payloads, and don't rate-limit. Combine with [Invite-only apps](invite-access.md) for identity; `OPTIONS` forwarding doesn't install CORS.
 
-Another application cannot claim an endpoint's path, a parent path or a descendant path by selecting a different HTTP verb or streaming protocol. The full enclosing endpoint scope remains reserved, including denied paths. Active and accepted pending deployments hold the same reservations. A conflict names the existing application, endpoint, existing URL and requested URL; choose another host or path. Within one application, a more specific endpoint cannot intercept another endpoint's explicitly allowed policy path. Validation names both endpoints and the exact shadowed resource. Existing unrestricted parent/child routes within one application remain compatible; inspect all scopes because a child policy does not restrict an unrestricted parent.
+## Properties
 
-## WebSocket over HTTP/2 and HTTP/3
+An endpoint takes either `grpc` or `http`, not both.
+
+### `grpc.services.<package.Service>`
+
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| key | string | — | valid gRPC service name, ≤256 chars; 1–32 services per endpoint | Fully qualified service. |
+| `methods` (required) | map | — | 1–64 per service; ≤256 per endpoint | Allowed methods, each `{}` or with a timeout. |
+| `idleTimeoutSeconds` | integer | inherit | 0–86400 | Service idle budget. |
+| `methods.<Method>.idleTimeoutSeconds` | integer | inherit | 0–86400 | Method idle budget. |
+
+Requires `protocol: grpc` or `grpcs` on the endpoint.
+
+### `http.routes.<name>`
+
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `path` (required) | string | — | canonical absolute path inside the endpoint route; no query or fragment | Exact path. |
+| `protocol` (required) | string | — | `http`, `websocket`, `sse`, `streamable-http` | Transport. |
+| `methods` (required) | list | — | 1–8, no duplicates; see below | Allowed verbs. |
+| `httpVersions` | list | any (WebSocket: `[h1]`) | `h1`, `h2`, `h3` | Client protocols admitted. |
+| `idleTimeoutSeconds` | integer | inherit | 0–86400 | Idle budget. |
+
+1–64 routes per endpoint. Requires an HTTP (non-gRPC) upstream.
+
+| `protocol` | Allowed `methods` |
+| --- | --- |
+| `http` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` |
+| `websocket` | `GET` (h1), `CONNECT` (h2/h3) |
+| `sse` | `GET`, `OPTIONS` |
+| `streamable-http` | `GET`, `POST`, `DELETE`, `OPTIONS` |
+
+## Common pitfalls
+
+All config errors are `INVALID_CONFIG` at plan time.
+
+**Health check denied.** On a primary endpoint, keep the health path in the HTTP allowlist or the deploy never becomes ready.
+
+**Both `grpc` and `http`.** "Use either grpc or http policy on an endpoint".
+
+**Wrong upstream.** "grpc policy requires native gRPC and 1..32 services"; "http policy requires an HTTP upstream and 1..64 routes".
+
+**Wrong exposure.** "Traffic policies require a public or internal endpoint". `private` (service-to-service) and `loopback` endpoints can't have policies.
+
+**Prefix stripping.** "Traffic policies cannot strip path prefixes". The app must receive the same path the policy checks.
+
+**WebSocket methods don't match versions.** "WebSocket h1 requires GET; h2/h3 require CONNECT and explicit httpVersions". A mixed `[h1, h2, h3]` route needs `[GET, CONNECT]`. Only `:protocol=websocket` is admitted; generic CONNECT tunnels are denied.
+
+**WebSocket on an h2c upstream.** "WebSocket policy requires an upgrade-enabled HTTP upstream". Also fails when the endpoint sets `websocket: false`.
+
+**Streaming disabled.** "Streaming routes cannot disable endpoint streaming" for `sse`/`streamable-http` with `streaming: false`.
+
+**Path errors.** "HTTP policy paths must be canonical absolute paths with bounded idle timeouts"; "Invalid, duplicate or out-of-scope HTTP policy route".
+
+**Path conflicts.** A conflict names the existing app, endpoint, existing URL and requested URL. Pick another host or path; don't work around it with another protocol or verb. Within one app, a more specific endpoint can't intercept another endpoint's allowed path; validation names both endpoints. An unrestricted parent route is not restricted by a child's policy.
+
+**Extended CONNECT on nginx or old Caddy.** H2/H3 WebSockets and `h3` rules are rejected on `nginx-existing` before deploy. On Caddy, `EDGE_WEBSOCKET_UNSUPPORTED` "WebSocket extended CONNECT requires Caddy 2.11.7 or newer", or "Caddy HTTP/2 extended CONNECT is disabled; set GODEBUG=http2xconnect=1 on caddy.service and restart Caddy". Managed installs include this setting; older ones must add it.
+
+**HTTP/3 unreachable.** `h3` needs UDP 443 open in the server firewall. Older Caddy (2.6.2 was tested) failed QUIC reloads.
+
+## Advanced
+
+### WebSocket over HTTP/2 and HTTP/3
 
 ```yaml
 http:
@@ -82,8 +134,40 @@ http:
       httpVersions: [h1, h2, h3]
 ```
 
-Use `methods: [CONNECT]` and `httpVersions: [h2]` or `[h3]` for a single-protocol resource. Omitting `httpVersions` retains the existing HTTP/1 GET Upgrade behavior. Protocol negotiation uses RFC 8441 (H2) and RFC 9220 (H3), with actual WebSocket frames inside the open CONNECT stream. Ordinary GET requests cannot enter CONNECT-only routes, and extended CONNECT cannot enter ordinary HTTP, SSE or Streamable HTTP rules. Existing hostname/path ownership and exact case-sensitive path checks apply across all transports. Caddy 2.11.7 or newer is required; the distribution’s older default Caddy package must be upgraded before requesting this capability.
+Use `methods: [CONNECT]` with `httpVersions: [h2]` or `[h3]` for a single protocol. This uses RFC 8441 (H2) and RFC 9220 (H3). Caddy bridges the extended CONNECT stream to your app's normal HTTP/1 WebSocket server; the client keeps H2/H3. Ordinary GET can't enter CONNECT-only routes and extended CONNECT can't enter HTTP, SSE or Streamable HTTP rules. The controller checks the Caddy version and the live HTTP/2 SETTINGS before replacing a workload.
 
-## Nginx edge
+### Two gRPC services on one port
 
-On `nginx-existing`, HTTP/1 WebSocket Upgrade is supported; H2/H3 WebSockets (extended CONNECT) require the Caddy edge and are rejected during deployment preflight.
+Route Bridge and SDK traffic separately to the same Engine port:
+
+```yaml
+endpoints:
+  sdk-grpc:
+    exposure: public
+    port: 50051
+    route: https://grpc.example.com
+    protocol: grpc
+    grpc:
+      services:
+        engine.v1.EngineService:
+          methods: {Connect: {}, SubscribeWebhooks: {}}
+  bridge-grpc:
+    exposure: public
+    port: 50051
+    route: https://grpc.example.com/fused.bridge.v1.BridgeService
+    protocol: grpc
+    grpc:
+      services:
+        fused.bridge.v1.BridgeService:
+          idleTimeoutSeconds: 3600
+          methods: {Connect: {}}
+```
+
+Both clients use `grpc.example.com:443`; generated clients supply the full service/method path. The endpoint route is an ownership boundary, not a prefix to add to client methods.
+
+## Related
+
+- [Named endpoints and managed files](endpoints.md)
+- [Domains and routes](domains.md)
+- [Invite-only apps](invite-access.md)
+- [Private domains](private-domains.md)
