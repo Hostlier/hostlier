@@ -1,17 +1,25 @@
-# Externally Triggered Functions (`kind: function`)
+# Functions
 
-Hostlier `kind: function` provides fast, stateless, externally triggered FaaS workloads backed by a **path-aware warm scale-to-zero HTTP gateway** (`idleGateway`) on both **Docker** and **K3s**.
+A function (`kind: function`) is a small, stateless HTTP handler that sleeps when idle and wakes on the first request. Hostlier builds Go and TypeScript handlers for you without a Dockerfile, checks bearer tokens or webhook signatures before waking the container, and can also call the function on a schedule. Use a function for webhooks, small APIs and glue code that is idle most of the time.
 
-## Why `kind: function`?
+## Before you start
 
-- **Warm scale-to-zero on shared hostnames:** Mount multiple functions under one domain (for example `https://api.example.com/fn/resize` and `https://api.example.com/fn/email`) alongside a root service (`https://api.example.com/`). `idleGateway` routes by `(hostname, longest matching segment prefix)`, wakes sleeping containers on the first authorized request, reuses warm instances across bursts, and scales back to `0` after `idleTimeout`.
-- **Auth before wake:** Gateway-level `bearer` and `hmac` (SHA-256) verification runs inside `idleGateway` **before** waking a sleeping container. Unauthorized or forged webhook requests receive `401 Unauthorized` without consuming compute or waking the function.
-- **Zero-Dockerfile runtimes:** Deploy Go handlers (`pkg/functionkit`, compiled statically into `FROM scratch`), TypeScript / JavaScript handlers (`runtime: minion` on Node 24), or any standard container image (`source.image` / `source.container`).
-- **Unified triggers:** Trigger functions via external HTTPS requests, signed webhooks, built-in cron schedules (`schedule:` + `timeZone:`), or authenticated CLI/API invocation (`hostlier function invoke` / `POST /v1/functions/{name}/invoke`).
+- A connected CLI and controller. See [Connect your laptop](connect.md).
+- A route under a domain authorized on your controller. See [Domains and routes](domains.md).
+- For `runtime: go`, a Go toolchain on the CLI machine. For `runtime: minion`, Node.js 24 or newer. For `runtime: container`, an image or a directory containing a `Dockerfile`.
+- For `auth.mode: bearer` or `hmac`, a stored secret: `hostlier secret set NAME`.
 
----
+## Quick start
 
-## Manifest Contract (`.hostlier`)
+Scaffold a function:
+
+```sh
+hostlier init --kind function --name resize-image --runtime go --entry ./cmd/resize \
+  --route https://api.example.com/fn/resize --auth-mode bearer --auth-secret fn-resize-token
+hostlier secret set fn-resize-token
+```
+
+This writes a `.hostlier` similar to:
 
 ```yaml
 version: 2
@@ -19,64 +27,16 @@ kind: function
 name: resize-image
 source:
   function:
-    runtime: go                       # go | minion | container (or use source.image / source.container)
-    entry: ./cmd/resize               # Go package path or ./handler.ts for minion
+    runtime: go
+    entry: ./cmd/resize
 endpoint:
-  exposure: public
   route: https://api.example.com/fn/resize
 auth:
-  mode: bearer                        # public | bearer | hmac
-  secret: secret://fn-resize-token    # required for bearer and hmac
-  # header: X-Signature-256           # optional for hmac (default X-Hostlier-Signature-256)
-idleTimeout: 5m                       # defaults to 5m; scales 0..1 via idleGateway
-schedule: "*/15 * * * *"              # optional built-in cron trigger
-timeZone: Etc/UTC                     # optional (default Etc/UTC when schedule is set)
-timeoutSeconds: 30                    # default 30, max 300
-resources:
-  cpu: "0.5"
-  memory: 128Mi
-env:
-  MAX_WIDTH: "1920"
-secrets:
-  S3_KEY: secret://assets-s3-key
+  mode: bearer
+  secret: secret://fn-resize-token
 ```
 
-### Defaults & Normalization
-
-When `kind: function` is validated, Hostlier normalizes it onto a stateless single-replica HTTP service:
-
-- `endpoint.exposure`: defaults to `public` (`protocol: http` so exact paths like `POST /fn/resize` are proxied directly without `308` trailing-slash redirects).
-- `endpoint.port`: defaults to `8080`.
-- `idleTimeout`: defaults to `5m` (bounded to `1s..720h`) and lowers into `sleepAfter`.
-- `timeoutSeconds`: defaults to `30` (bounded to `1..300`).
-- `health.path`: defaults to `/healthz`, or `<FUNCTION_BASE_PATH>/healthz` (falling back to `<MINION_BASE_PATH>/healthz`) if configured in `env`.
-- Persistent volumes, sidecars, autoscalers, and multi-endpoint maps are disallowed on `kind: function`; use an ordinary service for stateful or multi-replica workloads.
-
----
-
-## Gateway Authentication (`auth`)
-
-| Mode | Header Checked | Behavior |
-| --- | --- | --- |
-| `public` (default) | None | Admits unauthenticated HTTP requests directly. |
-| `bearer` | `Authorization: Bearer <token>` | Constant-time comparison against the pinned `auth.secret`. Rejects mismatches with `401` before waking. |
-| `hmac` | `auth.header` (default `X-Hostlier-Signature-256`) | Verifies HMAC-SHA256 of the raw request body (accepts `sha256=<hex>` or raw hex, up to 10 MiB) in constant time and restores `req.Body` before proxying. Rejects invalid signatures with `401` before waking. |
-
-Gateway auth secrets are pinned through Hostlier's normal secret revision approval flow (`auth/function`), cached only in controller memory, and never written to `state.json`, container environment variables, Kubernetes pod `Secret` objects, status responses, or logs.
-
----
-
-## Zero-Dockerfile Runtimes
-
-### 1. Go (`pkg/functionkit`)
-
-`pkg/functionkit` is a zero-dependency Go helper that provides:
-
-- Automatic `GET`/`HEAD` `/healthz` (and `<FUNCTION_BASE_PATH>/healthz` / `<MINION_BASE_PATH>/healthz`)
-- Bounded request bodies (default `1 MiB`, customizable via `functionkit.WithMaxBodyBytes`)
-- Graceful `SIGTERM` / `SIGINT` draining
-- Listening on `PORT` (default `8080`)
-- Typed JSON helper `functionkit.JSON[In, Out]` with explicit `functionkit.Errorf(status, ...)` client errors and safe `500` redaction for unexpected errors
+Write the handler with `hostlier/pkg/functionkit`:
 
 ```go
 package main
@@ -112,51 +72,171 @@ func main() {
 }
 ```
 
-When you run `hostlier deploy`, the CLI cross-compiles `source.function.entry` with `CGO_ENABLED=0 GOOS=linux GOARCH=<target>` and packages it into a minimal `FROM scratch` container image automatically.
-
-### 2. TypeScript / Minion (`runtime: minion`)
-
-Write a single `handler.ts` (or `.js` / `.mjs`) exporting a default Web Fetch `Request -> Response` (or JSON object) handler:
-
-```ts
-export default async function handler(req: Request): Promise<Response> {
-  const payload = await req.json().catch(() => ({}));
-  return Response.json({ received: payload });
-}
-```
-
-When you run `hostlier deploy`, the CLI generates a minimal Node 24 HTTP server wrapper with `/healthz`, bounded 1 MiB bodies, and graceful `SIGTERM` handling — no `Dockerfile` required.
-
-### 3. Container Image (`source.image` / `source.container`)
-
-Any standard HTTP container listening on port `8080` (or `endpoint.port`) with `/healthz` works directly with `kind: function`.
-
----
-
-## CLI & Controller API
-
-### Scaffold a new function
-
-```sh
-hostlier init --kind function --name resize-image --runtime go --entry ./cmd/resize \
-  --route https://api.example.com/fn/resize --auth-mode bearer --auth-secret secret://fn-resize-token
-```
-
-### Deploy & Operate
+Deploy and call it:
 
 ```sh
 hostlier plan
 hostlier deploy
-
-hostlier function list [--all] [--json]
-hostlier function status resize-image [--json]
 hostlier function invoke resize-image --data '{"url":"https://example.com/a.jpg","width":800}'
-hostlier function invoke resize-image --file payload.json --path /thumb
-hostlier function logs resize-image --follow
-hostlier function delete resize-image
+curl -H "Authorization: Bearer $TOKEN" --json '{"width":800}' https://api.example.com/fn/resize
 ```
 
-### Controller HTTP Endpoints
+## How it works
 
-- `GET /v1/functions` — lists deployed `kind: function` workloads visible to the caller (pass `?includeDeleted=true` to include retained deleted records).
-- `POST /v1/functions/{name}/invoke` — invokes a deployed function directly over its private runtime upstream (waking it through `idleGateway` if asleep) and returns `{ "status", "headers", "body", "durationMs" }`.
+- **Sleep and wake.** A function runs at most one container. After `idleTimeout` with no requests (default 5 minutes), Hostlier stops it. The next request waits while the container starts and becomes ready, then is forwarded. A wake that does not finish within 90 seconds returns `503 Service could not wake`.
+- **Shared hostnames.** Several functions and an ordinary service can share one hostname. Requests go to the route with the longest matching path prefix, for example `/fn/resize` and `/fn/email` beside a root service at `/`.
+- **Auth before wake.** With `bearer` or `hmac`, Hostlier checks the request before waking the container. Bad requests get `401` and use no compute. The secret stays in controller memory; it is not put into the container environment, state file, status output or logs.
+- **Building.** On `hostlier deploy`, the CLI builds the source:
+  - `go`: cross-compiles `entry` with `CGO_ENABLED=0` for the server's architecture into a `FROM scratch` image.
+  - `minion`: wraps a `handler.ts`, `.js` or `.mjs` file that default-exports a Fetch `Request -> Response` (or JSON) handler in a Node 24 server with `/healthz`, a 1 MiB body limit and graceful shutdown.
+  - `container`: uses `entry` as a local build directory (it must contain a `Dockerfile`) or an image reference.
+- **functionkit.** `functionkit.Serve` listens on `PORT` (default 8080), answers `GET`/`HEAD` on `/healthz` (and `FUNCTION_BASE_PATH/healthz` or `MINION_BASE_PATH/healthz`), limits bodies to 1 MiB (change with `functionkit.WithMaxBodyBytes`), drains on `SIGTERM`/`SIGINT`, and hides unexpected errors behind `500`.
+- **Schedules.** If you set `schedule`, Hostlier adds an HTTP cron job that sends `POST` to the function's route on that schedule. For `bearer` functions it adds the `Authorization` header for you. See [Scheduled jobs](cron.md).
+- **Invoking from the CLI.** `hostlier function invoke` (and `POST /v1/functions/NAME/invoke`) goes straight to the function's private upstream, waking it if needed, and returns `{status, headers, body, durationMs}`. It needs the `apps.deploy` or `apps.start` permission for that app.
+
+## Properties
+
+A function is a version 2 project with `kind: function`. It also accepts `env`, `secrets`, `configs`, `resources`, `requests`, `security`, `health`, `swarm` and `access`.
+
+### Top level
+
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `version` (required) | integer | — | `2` | |
+| `kind` (required) | string | — | `function` | |
+| `idleTimeout` | duration | `5m` | `1s`–`720h` | Idle time before the container stops. `sleepAfter` is accepted as an alias if it has the same value. |
+| `timeoutSeconds` | integer | `30` | 1–300 | Request timeout, also used for scheduled calls. |
+| `schedule` | string | — | Five-field cron or descriptor such as `@daily`; not `@every`; max 128 chars | Calls the function on a schedule. |
+| `timeZone` | string | `Etc/UTC` | Named IANA zone, not `Local` | Requires `schedule`. |
+| `replicas` | integer | `1` | only `1` | Functions scale between 0 and 1 on their own. |
+| `access` | object | — | See [Invite-only apps](invite-access.md) | Require invited users or access tokens. Not allowed with `auth.mode: hmac`. |
+
+### `source.function`
+
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `runtime` (required) | string | — | `go`, `minion`, `container` | How the CLI builds the function. |
+| `entry` (required) | string | — | `go`/`minion`: relative path inside the project, max 512 chars, not starting with `-`. `container`: build directory or image | Package, handler file or container source. |
+| `architecture` | string | server's | `amd64`, `arm64` | Target CPU architecture. |
+
+You can use `source.image` or `source.container` instead of `source.function`; the container must serve HTTP on the endpoint port with a health path.
+
+### `endpoint`
+
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `route` | string | — | HTTPS hostname or hostname with path | Public address. |
+| `port` | integer | `8080` | 1–65535 | Container port. |
+| `exposure` | string | `public` | only `public` | |
+| `protocol` | string | `http` | only `http` | Exact paths such as `POST /fn/resize` are proxied without a trailing-slash redirect. |
+
+### `auth`
+
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `mode` | string | `public` | `public`, `bearer`, `hmac` | Check applied before waking. |
+| `secret` | string | — | Hostlier secret name, with or without `secret://`. Required for `bearer` and `hmac`; not allowed for `public` | Token or signing key. |
+| `header` | string | `X-Hostlier-Signature-256` | `hmac` only; letters, digits and `-`, max 128 chars | Signature header. |
+
+`bearer` compares `Authorization: Bearer TOKEN` in constant time. `hmac` checks an HMAC-SHA256 of the raw body, given as `sha256=HEX` or plain hex, for bodies up to 10 MiB.
+
+### `health`
+
+Defaults to `path: /healthz`, or `FUNCTION_BASE_PATH/healthz` (falling back to `MINION_BASE_PATH/healthz`) when that variable is set in `env`.
+
+## Commands
+
+| Command | Description |
+| --- | --- |
+| `hostlier init --kind function` | Scaffold a function. |
+| `hostlier function list` | List functions. |
+| `hostlier function status NAME` | Show state, route, idle timeout and schedule. |
+| `hostlier function invoke NAME` | Call the function through the controller. |
+| `hostlier function logs NAME` | Show logs. |
+| `hostlier function delete NAME` | Delete the function. |
+
+`init --kind function` flags:
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--name` | — | Function name. |
+| `--runtime` | — | `go`, `minion` or `container`. |
+| `--entry` | — | Source path or image. |
+| `--image`, `--context` | — | Use an image or build context instead of `--runtime`. |
+| `--architecture` | — | `amd64` or `arm64`. |
+| `--port` | `8080` | Container port. |
+| `--route` | — | Public address. |
+| `--idle-timeout` | `5m` | Idle time before sleep. |
+| `--timeout` | `30` | Request timeout in seconds. |
+| `--schedule`, `--time-zone` | — | Optional schedule. |
+| `--auth-mode`, `--auth-secret`, `--auth-header` | — | Gateway auth. |
+| `--directory`, `--dry-run` | — | Output directory; preview only. |
+
+`function` subcommand flags:
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--all` (list) | off | Include deleted functions. |
+| `--data JSON` (invoke) | — | Request body. |
+| `--file FILE` (invoke) | — | Read the request body from a file. |
+| `--method` (invoke) | `POST` | HTTP method. |
+| `--path` (invoke) | — | Sub-path under the route, such as `/thumb`. |
+| `--tail N` (logs) | — | Number of lines. |
+| `--follow` (logs) | off | Keep streaming. |
+| `--purge` (delete) | off | Also remove retained data. |
+| `--server NAME` | selected profile | Controller to use. |
+| `--json` | off | JSON output. |
+
+## Common pitfalls
+
+**Volumes, sidecars, autoscaling or cron maps.** `INVALID_CONFIG: kind: function requires a stateless HTTP workload without volumes, sidecars, autoscaling or cron maps`. Use an ordinary service for those.
+
+**More than one endpoint.** `INVALID_CONFIG: kind: function supports a single public HTTP endpoint`. Functions cannot use `endpoints`, `primaryEndpoint` or `workload: worker`.
+
+**Internal or gRPC endpoint.** `INVALID_CONFIG: kind: function requires public exposure and http protocol`.
+
+**Setting replicas.** `INVALID_CONFIG: kind: function scales between 0 and 1 via idleTimeout`.
+
+**Different `idleTimeout` and `sleepAfter`.** `INVALID_CONFIG: Specify idleTimeout or matching sleepAfter, not conflicting values`. Use only `idleTimeout`.
+
+**Out-of-range values.** `idleTimeout must be a duration between 1s and 720h`; `timeoutSeconds must be between 1 and 300`.
+
+**Auth secret mistakes.** `auth.mode bearer requires a valid secret reference` (also for `hmac`); `auth.mode public does not accept secret or header`; `auth.mode bearer does not accept a custom header`; `auth.mode must be public, bearer or hmac`.
+
+**`timeZone` without `schedule`.** `INVALID_CONFIG: timeZone requires schedule`.
+
+**Access with HMAC.** `INVALID_CONFIG: access cannot be combined with auth.mode: hmac; webhook senders cannot sign in`. With `bearer`, if you set `access.clients`, include `token` (`access with auth.mode: bearer requires access.clients to include token`).
+
+**Scheduled function always fails.** The schedule sends a `POST` without a body. It adds credentials only for `bearer`; an `hmac` function rejects it with `401`, and an invite-only function rejects it because the scheduler cannot sign in. The scheduler also refuses routes that resolve to private, loopback or other non-public addresses.
+
+**Wrong source for `source.function`.** `source.function requires kind: function`, `Select only one workload source`, `source.function.entry must be a project-relative path`, `source.function.runtime must be go, minion or container`. A container build directory without a `Dockerfile` fails with `FUNCTION_SOURCE: Container function build context requires a Dockerfile`.
+
+**Cold starts.** The first request after a sleep waits for the container to start. Keep images small (the Go runtime builds a `FROM scratch` image) or raise `idleTimeout`. A wake that fails or a route that changed during wake returns `503`; `function invoke` reports `FUNCTION_UNAVAILABLE`.
+
+**Body larger than 1 MiB.** Handlers built by Hostlier reject larger bodies. In Go, use `functionkit.WithMaxBodyBytes`.
+
+## Advanced
+
+### Path-based functions on one hostname
+
+```yaml
+endpoint:
+  route: https://api.example.com/fn/email
+env:
+  FUNCTION_BASE_PATH: /fn/email
+```
+
+Set `FUNCTION_BASE_PATH` when the handler should see its prefix, so the health check moves to `/fn/email/healthz`.
+
+### Controller API
+
+- `GET /v1/functions` lists functions visible to the caller. Add `?includeDeleted=true` for deleted records. Requires `apps.read`.
+- `POST /v1/functions/NAME/invoke` with `{method, path, headers, body}` invokes the function. Requires `apps.deploy` or `apps.start`.
+
+## Related
+
+- [Autoscaling and idle sleep](autoscaling.md)
+- [Scheduled jobs (cron)](cron.md)
+- [Invite-only apps](invite-access.md)
+- [Minion apps](minion.md)
+- [`.hostlier` schema reference](schema.md)

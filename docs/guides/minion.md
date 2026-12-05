@@ -1,56 +1,105 @@
 # Minion apps
 
-[All guides](../../GUIDE.md)
+Minion is Hostlier's framework for small TypeScript apps built from typed server actions, with an optional React page and calls to Fused integrations. You develop locally with `hostlier minion dev`, then `hostlier deploy` builds and ships the app like any other Hostlier workload. Use Minion when you (or a coding agent) want a deterministic internal tool or API without writing a server or Dockerfile.
 
-Working with a coding agent? `hostlier skills install minion` adds a guide covering
-Minion actions, the Fused connection and deployment. `hostlier skills show minion`
-prints it.
+## Before you start
 
-For a local Minion Docker context, use `source.container.context` in your project
-and run `hostlier deploy` from a paired laptop. Hostlier builds, verifies and uploads
-the image over the selected HTTPS profile; publishing to a registry and using SSH
-are unnecessary. See [local container deployment](container-deploy.md). The
-registry-image workflow below remains supported.
+- The complete [Hostlier CLI archive](build.md), with its `minion/` directory kept beside the executable.
+- Node.js 24 or newer and npm.
+- To deploy: a connected server ([Connect your laptop](connect.md)) and Docker on the CLI machine for the image build.
+- For Fused integrations: a Fused Engine app version and an execution token stored as a Hostlier secret. See [Fused integration](fused.md).
+- Coding agents: `hostlier skills install minion` installs a Minion skill.
 
-[Minion](../../packages/minion/README.md) is Hostlier’s product for teams whose agents build deterministic apps with typed server actions, an optional browser UI, and Fused integrations. Its framework and shared runtime live in this repository. Actions run locally during development and on your Hostlier server after deployment.
-
-## Install and develop locally
-
-In an empty app directory, run `hostlier init --package minion` to create the app and enroll it under `packages.minion` in `.hostlier`. Run `hostlier minion dev` to start it. Add `--ui` to the scaffold command to include a React form. Open the URL printed by `dev` to try it. Call its public greeting action with `curl --json '{"name":"Ada"}' http://127.0.0.1:4317/api/actions/greet`.
-
-Install the complete [Hostlier CLI archive](build.md), keeping its `minion/` directory beside the executable, and install Node.js 24 or newer. In an app directory, run:
+## Quick start
 
 ```sh
-hostlier minion install
+mkdir customers && cd customers
+hostlier init --package minion          # add --ui for a React page
 hostlier minion dev
 ```
 
-`dev` reads `minion.json`, installs the bundled framework if needed, and serves a loopback URL on port 4317. It rebuilds and restarts the app when source files change; if a rebuild fails, the last successful version keeps serving. Stop it with Ctrl-C. Select another port with `--port 4500`, or use `--port 0` for an available port. A local Hostlier controller, Docker, and a deployment profile are unnecessary for development.
+`dev` prints a loopback URL (port 4317 by default). Call the starter action:
 
-With `hostlier init --package minion --ui`, the server runs `load.ts` on each page request. The loader calls typed actions in-process and returns JSON data for the default React component in `ui.tsx`. The component receives `{ data, actions }`; after hydration, event handlers call the same methods over same-origin HTTP. Mark actions safe for page loads with `readOnly: true`. Authentication and authorization still apply. Only return data the current visitor may see: loader results are embedded in the HTML. Configure this with `"ui": { "entry": "ui.tsx", "load": "load.ts" }`. Omitting `ui.load` keeps the existing browser-only entry.
+```sh
+curl --json '{"name":"Ada"}' http://127.0.0.1:4317/api/actions/greet
+```
 
-A local app can start with `{ "entry": "app.ts" }` in `minion.json`; add `"ui": { "entry": "ui.tsx" }` for a browser UI. Integration calls also need the selected Fused configuration and server-side Engine execution credentials. The development process inherits those credentials from its environment. App authentication remains enabled according to the authored action configuration.
-
-The installed `@fused/minion` dependency supplies the framework. Hostlier keeps its exact package under `.minion/framework/`; retain that archive with `package.json` and the npm lockfile so a fresh checkout can reproduce the install. If the project ignores `.minion/` or `*.tgz`, add exceptions for this framework package. It contains code, not runtime credentials.
-
-Use `hostlier minion prepare` to prepare the app’s selected Fused contracts for editor autocomplete, and `hostlier minion build` to produce its deployment artifact. Each command defaults to `minion.json`; use a positional config path or `--file CONFIG` for a different app.
-
-The [Ollama Chat example](../../examples/ollama-chat/README.md) is a Minion browser app backed by the separate [Ollama agent](../../examples/ollama-agent/README.md). Both examples live in this repository.
-
-For API-only apps, `GET /` returns the app name, an optional public `description` from `minion.json`, and routes for explicitly public actions without authorization hooks. For apps with a UI, `GET /` serves the page.
-
-## Deploy
-
-Install the Minion adapter with `hostlier package install minion --version CATALOG_COMMIT` on the CLI machine before previewing and deploying a source project:
+Deploy:
 
 ```sh
 hostlier plan
 hostlier deploy --route customers.example.com
 ```
 
-Package init already enrolled Minion in `.hostlier`. Planning reports the scoped Fused permissions. Before requesting consent, Hostlier checks that the packaged manifest matches the plan. Existing Minions without a package selection can still use the automatic deployment flow. See the [package hook contract](package-project.md).
+## How it works
 
-A mini app is an ordinary Hostlier workload with a scoped Fused connection:
+- **Project files.** `hostlier init --package minion` creates the app and enrolls it under `packages.minion` in `.hostlier`. `minion.json` names the entry (`{ "entry": "app.ts" }`) and optionally a UI (`"ui": { "entry": "ui.tsx", "load": "load.ts" }`).
+- **Local development.** `minion dev` installs the bundled framework if needed, serves the app, and rebuilds on file changes. If a rebuild fails, the last good version keeps serving. No controller or Docker is needed. Local runs read Fused credentials from your environment.
+- **Pages.** With a UI and `load.ts`, the server runs the loader on each page request, calls actions in-process, and passes `{ data, actions }` to the default component in `ui.tsx`. After hydration, the same actions are called over same-origin HTTP. Loader results are embedded in the HTML, so return only what that visitor may see. Mark actions safe for page loads with `readOnly: true`.
+- **API-only apps.** `GET /` returns the app name, the optional `description` from `minion.json`, and the routes of public actions.
+- **Deploy.** From the app directory, `hostlier deploy` installs the Minion compiler if missing, builds a fresh image, checks that the packaged manifest matches the plan, asks for Fused consent when a new grant is needed (reusing matching grants), and then goes through the normal plan approval. The controller runs no TypeScript compiler and stores no provider keys.
+- **Framework pinning.** The exact `@fused/minion` package is kept under `.minion/framework/`. Commit it with `package.json` and the lockfile. If your `.gitignore` excludes `.minion/` or `*.tgz`, add an exception.
+- **Path prefixes.** A route can be a hostname (`apps.example.com`) or a hostname with a path (`apps.example.com/crm`). With a path, Hostlier sets `MINION_BASE_PATH`, actions and assets are served under it, and health checks answer on both `/healthz` and `PREFIX/healthz`.
+
+## Properties
+
+A deployed Minion is an ordinary service. The Minion-specific pieces are:
+
+### `fused`
+
+| Property | Type | Default | Allowed values / limits | Description |
+| --- | --- | --- | --- | --- |
+| `grpcUrl` (required) | string | — | `https://` origin with no credentials or path; plain HTTP only for loopback | Fused Engine gRPC origin. |
+| `appId` (required) | string | — | Immutable Engine app version UUID | App identity. |
+| `tokenSecret` (required) | string | — | Existing Hostlier secret name | Engine execution token. Not a provider key or Engine management key. |
+| `engineUrl` | string | — | HTTP(S) origin, no credentials or path; TLS except loopback | Engine HTTP origin, exposed as `FUSED_ENGINE_URL`. Needed for Unified Apps. |
+
+### `minion.json`
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `entry` (required) | string | — | Server entry, e.g. `app.ts`. |
+| `ui.entry` | string | — | React component file. |
+| `ui.load` | string | — | Server loader file. |
+| `description` | string | — | Shown on `GET /` for API-only apps. |
+| `baseImage` | string | pinned Node image | Override the base image. |
+
+## Commands
+
+| Command | Description |
+| --- | --- |
+| `hostlier init --package minion [--ui]` | Create an app. |
+| `hostlier minion install` | Install the bundled framework into the app. |
+| `hostlier minion dev [CONFIG]` | Run locally with reload. |
+| `hostlier minion prepare [CONFIG]` | Generate Fused contract types for editor autocomplete. |
+| `hostlier minion build [CONFIG]` | Produce a Docker build context (and deployment metadata if a route is set). |
+| `hostlier deploy` | Build and deploy. |
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `CONFIG` or `--file CONFIG` | `minion.json` | App config. |
+| `--port PORT` (dev) | `4317` | Listen port. `0` picks a free port. |
+| `--directory DIR` (install) | current directory | App directory. |
+| `--file PACKAGE.tgz` (install) | bundled | Framework archive. |
+| `--route ADDRESS` (deploy) | from `.hostlier` | Public address. |
+
+## Common pitfalls
+
+**Deploying with `--file`.** `--file` skips the Minion build and deploys a prepared project directly. Run `hostlier deploy` without it from the app directory.
+
+**Fused validation errors.** `Fused requires an immutable app UUID and stored execution-token secret name`; `Fused gRPC requires TLS except for loopback development`; `Fused requires a gRPC origin without credentials or paths`; `Fused connection conflicts with environment` (or with a secret or dependency binding). Remove manual `FUSED_*` variables that clash with the `fused` block.
+
+**Private Fused contracts.** Sign in with `fused-cli` for the configured Engine or set `FUSED_API_KEY` before `deploy` or `prepare`.
+
+**Leaking data through the page.** Loader output is in the HTML. Check authorization in actions and loaders.
+
+**Fresh checkout won't install.** The framework archive under `.minion/framework/` was ignored by git. Commit it.
+
+**Token revocation.** Deleting the workload does not revoke a shared Engine token. Rollbacks need the old Engine version and token to still work. Coordinate token rotation in Fused.
+
+## Advanced
+
+### Deploy a prebuilt image
 
 ```yaml
 version: 2
@@ -71,28 +120,29 @@ env:
   MINION_ORIGIN: https://customers.example.com
 ```
 
-Replace example identifiers with the actual immutable Engine SDK/API app version and its execution token. `tokenSecret` is an existing Hostlier secret name. It is not a provider key, Bridge installation credential, or Engine management key.
-
 ```sh
 hostlier secret set customers-engine-token
-hostlier validate
-hostlier plan
-hostlier deploy
+hostlier validate && hostlier plan && hostlier deploy
 ```
 
-Hostlier validates the connection before deployment and resolves the execution token through its normal secret store. Equivalent repeated validation is stable; conflicting environment/secret/workflow bindings fail. Connections are per workload, so a sidecar can declare a different app identity and secret.
+Or run `hostlier minion build` and point `source.container.context` at the output to have the CLI build and upload it. See [Deploy local containers](container-deploy.md). Each sidecar can declare its own `fused` connection.
 
-From the initialized app directory, run `hostlier deploy` for each release. Deploy installs the project-local Minion compiler if missing, builds fresh, and opens Fused consent when a grant is needed. It reuses matching grants and keeps Hostlier’s normal deployment review. Node 24+, npm, Docker and a configured Hostlier server are required. For private Fused contracts, sign in with fused-cli for the configured Engine or supply FUSED_API_KEY.
+### Framework features
 
-For manual packaging, the `hostlier minion build` command produces a Docker context before you choose a hostname. With a route configured it also writes deployment metadata. Minion selects the pinned Node base image unless you specify `baseImage`. Deploy the local context with `source.container.context`, or publish the image first when using `source.image`. The normal Hostlier approval, image pinning, health, restart, rollback, and lifecycle workflows apply. The controller runs no TypeScript compiler and stores no provider credentials.
+- **Auth presets** in `@fused/minion/auth`: `bearerTokenAuth`, `basicAuth`, `cookieSessionAuth` (signed `HttpOnly` cookies) and `combineAuth`.
+- **Streaming**: `defineStreamAction` on the server and `createStreamClient` in the browser stream server-sent events. `streamOperation` consumes streamed Engine results.
+- **Webhooks**: `webhooks: { receiver, handlers }` with `defineWebhook` subscribes to Engine's webhook stream with ack/nack and reconnect.
+- **Unified Apps**: `defineUnifiedApps`, `defineUnifiedApp` or `callUnifiedApp` call Engine's `POST /v1/apps/{appId}/executions` with the execution token. Requires `fused.engineUrl`.
+- Not yet available: `fused.db`, Engine-worker snapshot/replay, and exposing Minion actions back to Engine over Bridge.
 
-Engine registration and token management remain Fused management operations. Updating a Hostlier image does not widen its Engine scope. A new Engine selection uses a new version ID. Rollbacks need their captured Engine version and token to remain usable. Token revocation and rotation must be coordinated explicitly; deleting a workload does not revoke a shared token.
+### Examples
 
-## Authentication presets, streaming, webhooks, Unified Apps, and routing
+The [Ollama Chat example](../../examples/ollama-chat/README.md) is a Minion browser app backed by the [Ollama agent](../../examples/ollama-agent/README.md).
 
-- **Built-in authentication presets:** `@fused/minion` (and `@fused/minion/auth`) provides optional server-only presets so apps do not need to hand-roll auth boilerplate: `bearerTokenAuth` (single or multi-token constant-time Bearer checks), `basicAuth`, `cookieSessionAuth` (HMAC-SHA256 `HttpOnly` signed cookie sessions with `setSession`/`clearSession` via `ActionContext.setCookie`), and `combineAuth`.
-- **Streaming responses:** Use `defineStreamAction` on the server and `createStreamClient` from `@fused/minion/client` in the browser to stream Zod-validated Server-Sent Events (`event: chunk`, `done`, `error`). Call `streamOperation` inside an action to consume incremental gRPC frames (`sse`, `ndjson`, `text`, `binary`, `json`) via `MinionEngineTransport.executeStream`.
-- **Durable webhooks:** Declare `webhooks: { receiver, handlers }` with `defineWebhook` in `buildMinion`. Built Minion servers automatically subscribe to Engine’s `SubscribeWebhooks` gRPC stream with explicit ack/nack, `AsyncLocalStorage` action scope, and automatic reconnect.
-- **Fused-hosted Unified Apps:** Configure `fused.engineUrl` (lowered by Hostlier into `FUSED_ENGINE_URL`) and invoke attached hosted Unified Apps via `defineUnifiedApps` / `defineUnifiedApp` or `callUnifiedApp`, which call Engine’s `POST /v1/apps/{appId}/executions` HTTP API with the consumer execution token.
-- **Path-based routing:** Minion accepts either a root HTTPS hostname (`apps.example.com`) or a normalized HTTPS path prefix (`apps.example.com/crm`). When a path prefix is configured, Hostlier and Minion set `MINION_BASE_PATH`, mount actions and UI assets under that prefix (auto-detected by `createActionClient` / `createStreamClient` via `<meta name="minion-base-path">`), and expose health checks on both `/healthz` and `<basePath>/healthz`.
-- **Remaining limits:** `fused.db`, Engine-worker snapshot/replay, and exposing Minion actions back to Engine over Bridge’s reverse stream remain separate features.
+## Related
+
+- [Fused integration](fused.md)
+- [Functions](functions.md) — `runtime: minion` for single-handler functions
+- [Project package hooks](package-project.md)
+- [Deploy local containers](container-deploy.md)
+- [Coding-agent skills](coding-agents.md)
