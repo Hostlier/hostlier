@@ -58,7 +58,7 @@ func (p *Provider) Grant(ctx context.Context, actor string, input model.SSHAcces
 	}
 	home := filepath.Join(homes, name)
 	// An explicit revocation disables the shell; a fresh approved grant may re-enable it.
-	if _, err = command(ctx, "/usr/sbin/usermod", "--lock", "--shell", "/bin/sh", name); err != nil {
+	if _, err = command(ctx, "/usr/sbin/usermod", "--lock", "--shell", managedLoginShell(), name); err != nil {
 		return model.SSHAccess{}, err
 	}
 	if err = atomic(filepath.Join(home, ".ssh", "authorized_keys"), []byte("restrict,pty "+public+"\n"), 0644); err != nil {
@@ -294,7 +294,61 @@ func prepareWorkspace(a account) error {
 	if err := os.Chown(filepath.Join(home, "work"), a.UID, -1); err != nil {
 		return err
 	}
+	if err := atomic(filepath.Join(home, ".bash_profile"), []byte(managedBashProfile), 0644); err != nil {
+		return err
+	}
 	return nil
+}
+
+const managedBashProfile = `# Managed by Hostlier for interactive login shells.
+case $- in
+  *i*)
+    if [ -r "$HOME/.bashrc" ]; then
+      . "$HOME/.bashrc"
+    fi
+    export HISTFILE="$HOME/work/.bash_history"
+    if [ -d "$HOME/work" ] && [ "$PWD" = "$HOME" ]; then
+      cd "$HOME/work" || true
+    fi
+    ;;
+esac
+`
+
+// managedLoginShell prefers bash for interactive line editing and falls back to /bin/sh.
+func managedLoginShell() string {
+	shells, err := os.ReadFile("/etc/shells")
+	hasShellsFile := err == nil
+	return selectLoginShell(string(shells), hasShellsFile, isExecutableFile)
+}
+
+// selectLoginShell picks the first allowed executable interactive shell, falling back to /bin/sh.
+func selectLoginShell(etcShells string, hasShellsFile bool, executable func(string) bool) string {
+	allowed := map[string]bool{}
+	if hasShellsFile {
+		for _, line := range strings.Split(etcShells, "\n") {
+			entry := strings.TrimSpace(line)
+			if entry == "" || strings.HasPrefix(entry, "#") {
+				continue
+			}
+			allowed[entry] = true
+		}
+	}
+	for _, candidate := range []string{"/bin/bash", "/usr/bin/bash"} {
+		if !executable(candidate) {
+			continue
+		}
+		if hasShellsFile && !allowed[candidate] {
+			continue
+		}
+		return candidate
+	}
+	return "/bin/sh"
+}
+
+// isExecutableFile reports whether path resolves to a regular executable file.
+func isExecutableFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0
 }
 
 // verifyAccountIdentity prevents revocation from killing a replacement or foreign Linux identity.

@@ -1,7 +1,7 @@
 // Interactive registration, execution, signal, invocation, and pod resource editing forms.
-import {Button, StatusBadge, text} from './components.js';
-import {element, routeLink, Panel, CommandCard, JsonDetails} from './primitives.js';
-import {shortHash} from './format.js';
+import { Button, StatusBadge, text } from './components.js';
+import { element, routeLink, Panel, CommandCard, JsonDetails } from './primitives.js';
+import { shortHash } from './format.js';
 import {
   checkboxControl,
   formField,
@@ -29,7 +29,7 @@ function showInlineError(feedback, message) {
 }
 
 // Register or update a consolidated `kind: workflow` deployment (schedule + optional HTTP API).
-export function buildWorkflowRegisterPanel(ctx, {packages = [], secrets = [], defaultSwarm = ''}) {
+export function buildWorkflowRegisterPanel(ctx, { packages = [], secrets = [], defaultSwarm = '' }) {
   const panel = Panel(
     'Register durable workflow',
     'Deploy a kind: workflow with optional cron scheduling and a user-exposed HTTPS API. Reviewed and applied via passkey approval.'
@@ -38,8 +38,8 @@ export function buildWorkflowRegisterPanel(ctx, {packages = [], secrets = [], de
   const form = element('form', 'inline-form workflow-register-form');
   const grid = element('div', 'token-form-grid');
 
-  const nameInput = textInput('name', {placeholder: 'order-fulfillment', required: true});
-  const swarmInput = textInput('swarm', {value: defaultSwarm, placeholder: 'default (optional swarm)'});
+  const nameInput = textInput('name', { placeholder: 'order-fulfillment', required: true });
+  const swarmInput = textInput('swarm', { value: defaultSwarm, placeholder: 'default (optional swarm)' });
   const pkgSelect = selectControl(
     'package',
     pkgList.length
@@ -47,10 +47,10 @@ export function buildWorkflowRegisterPanel(ctx, {packages = [], secrets = [], de
       : [['', 'No installed packages yet — enter below']],
     pkgList[0]?.name || ''
   );
-  const customPkgInput = textInput('customPackage', {placeholder: 'installed-package-name'});
-  const scheduleInput = textInput('schedule', {placeholder: '0 2 * * * (optional cron)'});
-  const tzInput = textInput('timeZone', {placeholder: 'Etc/UTC'});
-  const apiRouteInput = textInput('apiRoute', {placeholder: 'https://api.example.com/orders (optional)'});
+  const customPkgInput = textInput('customPackage', { placeholder: 'installed-package-name' });
+  const scheduleInput = textInput('schedule', { placeholder: '0 2 * * * (optional cron)' });
+  const tzInput = textInput('timeZone', { placeholder: 'Etc/UTC' });
+  const apiRouteInput = textInput('apiRoute', { placeholder: 'https://api.example.com/orders (optional)' });
   const authModeSelect = selectControl(
     'authMode',
     [
@@ -62,12 +62,12 @@ export function buildWorkflowRegisterPanel(ctx, {packages = [], secrets = [], de
     'controller'
   );
   const secretSelect = selectControl('authSecret', secretSelectOptions(secrets, 'Select secret…'));
-  const secretFallback = textInput('authSecretCustom', {placeholder: 'or type secret name'});
-  const headerInput = textInput('authHeader', {placeholder: 'X-Hostlier-Signature-256'});
-  const syncWaitInput = textInput('syncWaitSeconds', {type: 'number', min: 0, max: 60, value: '0'});
-  const timeoutInput = textInput('timeoutSeconds', {type: 'number', min: 0, max: 3600, value: '0', placeholder: 'Default'});
-  const cpuInput = textInput('cpu', {placeholder: '0.5'});
-  const memInput = textInput('memory', {placeholder: '256Mi'});
+  const secretFallback = textInput('authSecretCustom', { placeholder: 'or type secret name' });
+  const headerInput = textInput('authHeader', { placeholder: 'X-Hostlier-Signature-256' });
+  const syncWaitInput = textInput('syncWaitSeconds', { type: 'number', min: 0, max: 60, value: '0' });
+  const timeoutInput = textInput('timeoutSeconds', { type: 'number', min: 0, max: 3600, value: '0', placeholder: 'Default' });
+  const cpuInput = textInput('cpu', { placeholder: '0.5' });
+  const memInput = textInput('memory', { placeholder: '256Mi' });
 
   const signalsCheck = checkboxControl('allowSignals', 'Allow external signals (POST /{runId}/signal/{name})', true);
   const cancelCheck = checkboxControl('allowCancel', 'Allow run cancellation (POST /{runId}/cancel)', false);
@@ -106,7 +106,7 @@ export function buildWorkflowRegisterPanel(ctx, {packages = [], secrets = [], de
   authModeSelect.addEventListener('change', syncAuthFields);
   syncAuthFields();
 
-  const submit = Button({label: 'Register workflow', variant: 'primary'});
+  const submit = Button({ label: 'Register workflow', variant: 'primary' });
   submit.type = 'submit';
   const actions = element('div', 'inline-form-actions');
   actions.append(submit);
@@ -162,7 +162,7 @@ export function buildWorkflowRegisterPanel(ctx, {packages = [], secrets = [], de
 }
 
 // Start a single durable workflow execution against an installed package.
-export function buildWorkflowRunPanel(ctx, {packages = [], defaultPackage = '', defaultDigest = ''}) {
+export function buildWorkflowRunPanel(ctx, { packages = [], defaultPackage = '', defaultDigest = '' }) {
   const panel = Panel(
     'Run a durable workflow',
     'Start an execution with JSON input. The controller pins the exact package digest for approval before running.'
@@ -177,11 +177,11 @@ export function buildWorkflowRunPanel(ctx, {packages = [], defaultPackage = '', 
     pkgList.map(p => [p.name, `${p.name}${p.digest ? ` (${shortHash(p.digest)})` : ''}`]),
     pkgList[0]?.name || ''
   );
-  const pkgInput = textInput('package', {value: defaultPackage, placeholder: 'workflow-package-name', required: true});
-  const cpuInput = textInput('cpu', {placeholder: 'Default'});
-  const memInput = textInput('memory', {placeholder: 'Default'});
-  const timeoutInput = textInput('timeoutSeconds', {type: 'number', min: 0, max: 3600, placeholder: 'Default'});
-  const inputArea = textareaControl('input', {value: '{\n  \n}', rows: 4, placeholder: '{"orderId": "123"}'});
+  const pkgInput = textInput('package', { value: defaultPackage, placeholder: 'workflow-package-name', required: true });
+  const cpuInput = textInput('cpu', { placeholder: 'Default' });
+  const memInput = textInput('memory', { placeholder: 'Default' });
+  const timeoutInput = textInput('timeoutSeconds', { type: 'number', min: 0, max: 3600, placeholder: 'Default' });
+  const inputArea = textareaControl('input', { value: '{\n  \n}', rows: 4, placeholder: '{"orderId": "123"}' });
 
   grid.append(
     formField('Workflow package', useSelect ? pkgSelect : pkgInput),
@@ -190,7 +190,7 @@ export function buildWorkflowRunPanel(ctx, {packages = [], defaultPackage = '', 
     formField('Timeout seconds (optional)', timeoutInput)
   );
 
-  const submit = Button({label: 'Start workflow run', variant: 'primary'});
+  const submit = Button({ label: 'Start workflow run', variant: 'primary' });
   submit.type = 'submit';
   const actions = element('div', 'inline-form-actions');
   actions.append(submit);
@@ -255,8 +255,8 @@ export function buildWorkflowRunActionsPanel(ctx, run) {
     placeholder: 'manager-approval',
     required: true,
   });
-  const payloadArea = textareaControl('payload', {value: '{}', rows: 3, placeholder: '{"approved": true}'});
-  const sendBtn = Button({label: 'Send signal', variant: 'primary'});
+  const payloadArea = textareaControl('payload', { value: '{}', rows: 3, placeholder: '{"approved": true}' });
+  const sendBtn = Button({ label: 'Send signal', variant: 'primary' });
   sendBtn.type = 'submit';
   const cancelBtn = Button({
     label: 'Cancel run',
@@ -292,7 +292,7 @@ export function buildWorkflowRunActionsPanel(ctx, run) {
     }
     submitProposal(ctx, {
       endpoint: '/api/workflows/' + encodeURIComponent(run.id) + '/signal',
-      payload: {signal, payload: parsed},
+      payload: { signal, payload: parsed },
       feedback,
       submitButton: sendBtn,
       successMessage: `Delivered signal "${signal}" to run ${shortHash(run.id)}.`,
@@ -304,7 +304,7 @@ export function buildWorkflowRunActionsPanel(ctx, run) {
 }
 
 // Register a container-backed `kind: function` directly or generate zero-Dockerfile Go/Minion CLI scaffolding.
-export function buildFunctionRegisterPanel(ctx, {secrets = [], command, defaultSwarm = ''}) {
+export function buildFunctionRegisterPanel(ctx, { secrets = [], command, defaultSwarm = '' }) {
   const panel = Panel(
     'Register serverless function',
     'Deploy a scale-to-zero kind: function directly from a container image, or generate local Go/Minion scaffolding.'
@@ -336,13 +336,13 @@ export function buildFunctionRegisterPanel(ctx, {secrets = [], command, defaultS
   // 1. Direct container-image function registration form.
   const form = element('form', 'inline-form function-register-form');
   const grid = element('div', 'token-form-grid');
-  const nameInput = textInput('name', {placeholder: 'image-resize', required: true});
-  const swarmInput = textInput('swarm', {value: defaultSwarm, placeholder: 'default (optional swarm)'});
-  const routeInput = textInput('route', {placeholder: 'https://fn.example.com/resize', required: true});
-  const imageInput = textInput('image', {placeholder: 'ghcr.io/acme/resize:1.0', required: true});
-  const portInput = textInput('port', {type: 'number', min: 1, max: 65535, value: '8080'});
-  const idleInput = textInput('idleTimeout', {value: '5m', placeholder: '5m'});
-  const timeoutInput = textInput('timeoutSeconds', {type: 'number', min: 1, max: 300, value: '30'});
+  const nameInput = textInput('name', { placeholder: 'image-resize', required: true });
+  const swarmInput = textInput('swarm', { value: defaultSwarm, placeholder: 'default (optional swarm)' });
+  const routeInput = textInput('route', { placeholder: 'https://fn.example.com/resize', required: true });
+  const imageInput = textInput('image', { placeholder: 'ghcr.io/acme/resize:1.0', required: true });
+  const portInput = textInput('port', { type: 'number', min: 1, max: 65535, value: '8080' });
+  const idleInput = textInput('idleTimeout', { value: '5m', placeholder: '5m' });
+  const timeoutInput = textInput('timeoutSeconds', { type: 'number', min: 1, max: 300, value: '30' });
   const authModeSelect = selectControl(
     'authMode',
     [
@@ -353,12 +353,12 @@ export function buildFunctionRegisterPanel(ctx, {secrets = [], command, defaultS
     'public'
   );
   const secretSelect = selectControl('authSecret', secretSelectOptions(secrets, 'Select secret…'));
-  const secretFallback = textInput('authSecretCustom', {placeholder: 'secret name'});
-  const headerInput = textInput('authHeader', {placeholder: 'X-Hostlier-Signature-256'});
-  const scheduleInput = textInput('schedule', {placeholder: '*/15 * * * * (optional cron)'});
-  const tzInput = textInput('timeZone', {placeholder: 'Etc/UTC'});
-  const cpuInput = textInput('cpu', {placeholder: '0.5', value: '0.5'});
-  const memInput = textInput('memory', {placeholder: '256Mi', value: '256Mi'});
+  const secretFallback = textInput('authSecretCustom', { placeholder: 'secret name' });
+  const headerInput = textInput('authHeader', { placeholder: 'X-Hostlier-Signature-256' });
+  const scheduleInput = textInput('schedule', { placeholder: '*/15 * * * * (optional cron)' });
+  const tzInput = textInput('timeZone', { placeholder: 'Etc/UTC' });
+  const cpuInput = textInput('cpu', { placeholder: '0.5', value: '0.5' });
+  const memInput = textInput('memory', { placeholder: '256Mi', value: '256Mi' });
 
   grid.append(
     formField('Function name', nameInput),
@@ -386,7 +386,7 @@ export function buildFunctionRegisterPanel(ctx, {secrets = [], command, defaultS
   authModeSelect.addEventListener('change', syncAuth);
   syncAuth();
 
-  const submit = Button({label: 'Register function', variant: 'primary'});
+  const submit = Button({ label: 'Register function', variant: 'primary' });
   submit.type = 'submit';
   const actions = element('div', 'inline-form-actions');
   actions.append(submit);
@@ -430,8 +430,8 @@ export function buildFunctionRegisterPanel(ctx, {secrets = [], command, defaultS
   // 2. Zero-Dockerfile Go / Minion scaffold command generator.
   const scaffoldGrid = element('div', 'token-form-grid');
   const rtSelect = selectControl('runtime', [['go', 'Go (pkg/functionkit)'], ['minion', 'TypeScript / Minion']], 'go');
-  const fnName = textInput('fnName', {value: 'hello-fn', placeholder: 'hello-fn'});
-  const fnRoute = textInput('fnRoute', {value: 'https://fn.example.com/hello', placeholder: 'https://fn.example.com/hello'});
+  const fnName = textInput('fnName', { value: 'hello-fn', placeholder: 'hello-fn' });
+  const fnRoute = textInput('fnRoute', { value: 'https://fn.example.com/hello', placeholder: 'https://fn.example.com/hello' });
   const fnAuth = selectControl('fnAuth', [['public', 'public'], ['bearer', 'bearer'], ['hmac', 'hmac']], 'public');
   scaffoldGrid.append(
     formField('Runtime', rtSelect),
@@ -467,7 +467,7 @@ export function buildFunctionRegisterPanel(ctx, {secrets = [], command, defaultS
 }
 
 // Interactive test-invocation panel for any deployed `kind: function`.
-export function buildFunctionInvokePanel(ctx, {name, route = ''}) {
+export function buildFunctionInvokePanel(ctx, { name, route = '' }) {
   const panel = Panel(
     'Run / Test invoke function',
     `Send an authenticated test request through the controller to "${name}"${route ? ` (${route})` : ''}. Wakes sleeping functions automatically.`
@@ -479,13 +479,13 @@ export function buildFunctionInvokePanel(ctx, {name, route = ''}) {
     [['POST', 'POST'], ['GET', 'GET'], ['PUT', 'PUT'], ['PATCH', 'PATCH'], ['DELETE', 'DELETE']],
     'POST'
   );
-  const pathInput = textInput('path', {value: '/', placeholder: '/ or /subpath'});
-  const headersArea = textareaControl('headers', {value: '{"Content-Type": "application/json"}', rows: 2});
-  const bodyArea = textareaControl('body', {value: '{}', rows: 4, placeholder: '{"hello": "world"}'});
+  const pathInput = textInput('path', { value: '/', placeholder: '/ or /subpath' });
+  const headersArea = textareaControl('headers', { value: '{"Content-Type": "application/json"}', rows: 2 });
+  const bodyArea = textareaControl('body', { value: '{}', rows: 4, placeholder: '{"hello": "world"}' });
 
   grid.append(formField('HTTP method', methodSelect), formField('Relative path', pathInput));
 
-  const runBtn = Button({label: 'Invoke function', variant: 'primary'});
+  const runBtn = Button({ label: 'Invoke function', variant: 'primary' });
   runBtn.type = 'submit';
   const actions = element('div', 'inline-form-actions');
   actions.append(runBtn);
@@ -567,8 +567,8 @@ export function buildPodResourcesPanel(ctx, data) {
   const form = element('form', 'inline-form pod-resources-form');
   const grid = element('div', 'token-form-grid');
 
-  const cpuInput = textInput('cpu', {value: spec.resources?.cpu || '', placeholder: 'e.g. 0.5, 1, 2'});
-  const memInput = textInput('memory', {value: spec.resources?.memory || '', placeholder: 'e.g. 256Mi, 512Mi, 1Gi'});
+  const cpuInput = textInput('cpu', { value: spec.resources?.cpu || '', placeholder: 'e.g. 0.5, 1, 2' });
+  const memInput = textInput('memory', { value: spec.resources?.memory || '', placeholder: 'e.g. 256Mi, 512Mi, 1Gi' });
   grid.append(
     formField('CPU limit (cores)', cpuInput, 'Hard CPU ceiling per pod'),
     formField('Memory limit', memInput, 'Hard RAM ceiling (Mi or Gi)')
@@ -578,8 +578,8 @@ export function buildPodResourcesPanel(ctx, data) {
   let reqMemInput = null;
   let clearReqCheck = null;
   if (supportsRequests) {
-    reqCpuInput = textInput('requestCpu', {value: spec.requests?.cpu || '', placeholder: 'e.g. 0.25'});
-    reqMemInput = textInput('requestMemory', {value: spec.requests?.memory || '', placeholder: 'e.g. 128Mi'});
+    reqCpuInput = textInput('requestCpu', { value: spec.requests?.cpu || '', placeholder: 'e.g. 0.25' });
+    reqMemInput = textInput('requestMemory', { value: spec.requests?.memory || '', placeholder: 'e.g. 128Mi' });
     grid.append(
       formField('CPU request (optional)', reqCpuInput, 'Guaranteed scheduler CPU'),
       formField('Memory request (optional)', reqMemInput, 'Guaranteed scheduler RAM')
@@ -606,7 +606,7 @@ export function buildPodResourcesPanel(ctx, data) {
     );
   }
 
-  const submit = Button({label: 'Review & apply resource change', variant: 'primary'});
+  const submit = Button({ label: 'Review & apply resource change', variant: 'primary' });
   submit.type = 'submit';
   const actions = element('div', 'inline-form-actions');
   actions.append(submit);
