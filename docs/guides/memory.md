@@ -136,7 +136,7 @@ No other fields are allowed, including `access`, `cron` and `swarm` (other than 
 
 ## Common pitfalls
 
-**Wrong project shape.** `INVALID_CONFIG: Memory projects require version: 3, kind: memory, a name and 1–32 exports`, or `Memory projects accept only version, kind, name and exports; workload fields are forbidden`.
+**Wrong project shape.** `INVALID_CONFIG: Memory projects require version: 3, kind: memory, a name and 1–32 exports`, or `Memory projects accept only version, kind, name, exports and swarm: default; workload fields are forbidden`. A named swarm fails with `Named swarms currently require a K3s application`.
 
 **Relative or unclean paths.** `INVALID_CONFIG: Exports require a name and canonical absolute existing host path other than /`. Write real paths such as `/Users/alex/Documents/Projects`, not `~/Documents`. Avoid symlinked paths: use `/private/tmp`, not `/tmp`, on macOS.
 

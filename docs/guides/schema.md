@@ -18,7 +18,7 @@ This document is the complete, self-contained specification for Hostlier project
 | Property | Rule |
 | --- | --- |
 | Supported formats | YAML (`.hostlier`, `.yaml`, `.yml`), TOML (`*.toml`), JSON (`*.json`) |
-| Document size limit | 1 MiB (both raw and after `vars` template expansion) |
+| Document size limit | at most 1 MiB (both raw and after `vars` template expansion) |
 | Map limits | 128 entries each for `env`, `secrets`, `volumes`, `dependencies`, `bindings` |
 | YAML restrictions | Single document only; **no YAML anchors/aliases**; max nesting depth 32; unknown fields are rejected (`KnownFields`) |
 | Editor / LLM `$schema` | Optional top-level `$schema` string (max 1024 chars), stripped locally before planning. In YAML you may also add a comment header: `# yaml-language-server: $schema=https://raw.githubusercontent.com/Hostlier/hostlier/main/schema/hostlier.schema.json` |
@@ -235,7 +235,7 @@ Each `cron.<job>` (name must start with a letter and end with a letter or digit)
 
 Guide: [Memory](memory.md)
 
-Memory projects accept **only** `version`, `kind`, `name` and `exports` (plus `$schema` and `vars`, which the CLI strips first). Any other field, including `swarm`, is rejected: "Memory projects accept only version, kind, name and exports".
+Memory projects accept **only** `version`, `kind`, `name`, `exports` and `swarm: default` (plus `$schema` and `vars`, which the CLI strips first). A named swarm fails with "Named swarms currently require a K3s application"; any other field fails with "Memory projects accept only version, kind, name, exports and swarm: default".
 
 | Property | Type | Default | Allowed values / limits | Description |
 | --- | --- | --- | --- | --- |

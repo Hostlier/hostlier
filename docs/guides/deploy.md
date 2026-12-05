@@ -161,7 +161,7 @@ secrets:
 
 **Plan went stale.** `STALE_PLAN: Plan expired or server changed; review new plan`. The CLI asks you to review the new plan.
 
-**YAML features.** `.hostlier` must be one YAML document under 1 MiB, without aliases.
+**YAML features.** `.hostlier` must be one YAML document of at most 1 MiB, without aliases.
 
 ## Advanced
 

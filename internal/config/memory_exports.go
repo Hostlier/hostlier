@@ -14,8 +14,12 @@ func validateMemoryProject(p model.Project) (model.Project, error) {
 	}
 	rest := p
 	rest.Version, rest.Kind, rest.Name, rest.Exports = 0, "", "", nil
+	// validateProjectSwarm already limited memory projects to the default swarm.
+	if rest.Swarm == model.DefaultSwarm {
+		rest.Swarm = ""
+	}
 	if !reflect.DeepEqual(rest, model.Project{}) {
-		return p, invalid("Memory projects accept only version, kind, name and exports; workload fields are forbidden")
+		return p, invalid("Memory projects accept only version, kind, name, exports and swarm: default; workload fields are forbidden")
 	}
 	for name, export := range p.Exports {
 		if !nameRE.MatchString(name) || len(export.Path) > 4096 || !strings.HasPrefix(export.Path, "/") || export.Path == "/" || path.Clean(export.Path) != export.Path || strings.ContainsAny(export.Path, "\\\x00\r\n") {

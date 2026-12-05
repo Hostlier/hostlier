@@ -165,7 +165,7 @@ func validateCronHTTPBodyAndTimeout(out model.CronHTTP) error {
 		return invalid("GET and HEAD HTTP cron requests cannot include a body")
 	}
 	if out.TimeoutSeconds < 0 || out.TimeoutSeconds > 300 {
-		return invalid("HTTP cron timeoutSeconds must be between 1 and 300")
+		return invalid("HTTP cron timeoutSeconds must be between 0 and 300 (0 uses the 30-second default)")
 	}
 	return nil
 }

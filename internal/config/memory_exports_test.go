@@ -57,3 +57,17 @@ func TestMemorySchema(t *testing.T) {
 		t.Fatal("unknown field accepted")
 	}
 }
+
+func TestMemoryProjectAcceptsOnlyDefaultSwarm(t *testing.T) {
+	base := model.Project{Version: 3, Kind: "memory", Name: "library", Exports: map[string]model.MemoryExport{"files": {Path: "/srv/existing", Protocols: []string{"webdav"}}}}
+	withDefault := base
+	withDefault.Swarm = model.DefaultSwarm
+	if _, err := ValidateProject(withDefault); err != nil {
+		t.Fatalf("swarm: default rejected on a memory project: %v", err)
+	}
+	named := base
+	named.Swarm = "team-a"
+	if _, err := ValidateProject(named); err == nil {
+		t.Fatal("named swarm accepted on a memory project")
+	}
+}
