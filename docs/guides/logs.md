@@ -1,32 +1,78 @@
-# Recent logs and live following
+# Logs
 
-Select a saved controller with `hostlier server use NAME`, then read application logs:
+`hostlier logs` shows recent output from your app's containers and can follow new lines as they arrive. Use it to check a deployment or debug a failing app. Controller events have their own `hostlier controller logs` command.
+
+## Before you start
+
+- A [connected laptop](connect.md) and a [deployed app](deploy.md).
+
+## Quick start
 
 ```sh
-hostlier logs my-app --tail 50
-hostlier logs my-app --tail 50 --follow
-hostlier logs my-app --tail 0 --follow
-hostlier logs my-app --component worker --tail 100
-hostlier controller logs --operation OPERATION_ID --tail 20
+hostlier logs my-app                      # last 200 lines
+hostlier logs my-app --tail 50 --follow   # last 50, then follow
 ```
 
-`--tail N` selects the latest N lines. For structured controller logs, it selects
-the latest N matching events after the operation filter. Counts must be integers
-from 0 through 10000. Application and sidecar logs default to 200 lines when the
-flag is omitted; controller event defaults remain unchanged.
+Press Ctrl-C to stop following. The app keeps running.
 
-`--follow` polls for new output until Ctrl-C. With `--tail 0 --follow`, existing
-application output is used as a baseline but is not printed. When the bounded
-text window advances, overlapping lines are suppressed. This is snapshot polling,
-not a durable log subscription: very high output rates can exceed the retained
-window between polls.
+## How it works
 
-Docker and Kubernetes receive the selected line count. Application and resource
-responses remain capped at 64 KiB after secret redaction, so very long lines may
-produce fewer lines than requested. Resource logs also accept `--tail`, within
-the history made available by their provider backend. Component selection and
-existing access controls still apply.
+- **Snapshots.** Each request returns the latest lines, capped at 64 KiB after secret redaction. Very long lines can mean fewer lines than requested.
+- **Following** polls about once a second and prints only new lines. Overlapping lines between snapshots are suppressed. It isn't a durable stream: very fast output can scroll past between polls.
+- **`--tail 0 --follow`** skips existing output and prints only new lines.
+- **Redaction.** Known secret values are removed from the output.
+- **Sidecars.** `--component NAME` selects a sidecar instead of the main container.
 
-The CLI and controller must both include tail support to retrieve more than an
-older controller's default history. The CLI still trims shorter requested tails
-when talking to an older controller.
+## Commands
+
+### `hostlier logs`
+
+```text
+logs APP [--component NAME] [--tail N] [--follow] [--server NAME]
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--tail N` | `200` | Number of recent lines, `0`–`10000`. |
+| `--follow` | off | Keep printing new output until Ctrl-C. |
+| `--component NAME` | main app | Show a sidecar's logs. |
+| `--server NAME` | selected profile | Target controller. |
+| `--json` | off | JSON output. |
+
+### `hostlier controller logs`
+
+```text
+controller logs [--operation ID] [--tail N] [--follow]
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--operation ID` | all | Only events for one operation. |
+| `--tail N` | server default | Latest N matching events, `0`–`10000`. |
+| `--follow` | off | Keep printing new events. |
+
+### Other logs
+
+| Command | Description |
+| --- | --- |
+| `hostlier resource logs NAME [--follow] [--tail N]` | Database resource logs. See [Databases](databases.md). |
+| `hostlier telemetry logs --app APP` | Logs collected by the telemetry collector. See [Diagnostics](diagnostics.md). |
+| `hostlier ui` | Logs tab in the local dashboard. See [Scale and monitor](scale-and-monitor.md). |
+
+## Common pitfalls
+
+**Tail out of range.** `ARGUMENTS: --tail must be an integer between 0 and 10000`.
+
+**`--toon` with `--follow`.** `ARGUMENTS: --toon cannot be combined with --follow; use --json`.
+
+**Logs unavailable.** `RUNTIME_FAILED: Application logs unavailable` usually means no container is running (stopped, scaled to zero, sleeping or crashing). Check `hostlier status APP`.
+
+**Missing early lines.** Follow mode polls bounded snapshots. For high-volume apps, use [telemetry](diagnostics.md) instead.
+
+**Older controllers.** An older controller may ignore `--tail` and return its default history; the CLI still trims to your requested count.
+
+## Related
+
+- [App lifecycle](app-lifecycle.md)
+- [Scale and monitor](scale-and-monitor.md)
+- [Diagnostics: doctor, telemetry, hosts](diagnostics.md)
