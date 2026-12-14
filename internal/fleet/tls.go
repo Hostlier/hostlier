@@ -93,12 +93,12 @@ func verifyPeer(raw [][]byte, pin string, usage x509.ExtKeyUsage) error {
 // IngressALPN identifies dedicated reverse HTTP/2 connections carrying public app traffic.
 const IngressALPN = "hostlier-ingress"
 
-// PostQuantumCurves prefers NIST FIPS 203 hybrid post-quantum key exchange for
-// TLS 1.3 fleet transport (SecP384r1MLKEM1024 -> X25519MLKEM768 -> SecP256r1MLKEM768),
+// PostQuantumCurves enforces NIST FIPS 203 hybrid post-quantum key exchange for
+// TLS 1.3 fleet transport (X25519MLKEM768 -> SecP384r1MLKEM1024 -> SecP256r1MLKEM768),
 // disallowing classical-only key exchange downgrade between Hostlier peers.
 var PostQuantumCurves = []tls.CurveID{
-	tls.SecP384r1MLKEM1024,
 	tls.X25519MLKEM768,
+	tls.SecP384r1MLKEM1024,
 	tls.SecP256r1MLKEM768,
 }
 
