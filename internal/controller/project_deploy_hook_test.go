@@ -62,10 +62,10 @@ func projectDeployFixture() int {
 }
 
 // describeReleaseFixture publishes the exact capability negotiated by the controller.
-func describeReleaseFixture() int {
+func describeReleaseFixture(hookEnabled bool) int {
 	capability := workflow.Capability{Version: 1, Name: "release-fixture", ConfigSchema: map[string]any{}, OutputSchema: map[string]any{}}
-	// The test installs an explicit capability marker to opt in.
-	if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), "hook-enabled")); err == nil {
+	// The test installs an explicit capability opt-in without relying on shared HOME state.
+	if hookEnabled {
 		capability.Hooks = []string{workflow.ProjectDeployHook}
 	}
 	// A partial capability document would invalidate discovery.
@@ -133,8 +133,13 @@ func loseReleaseHookResponse(t *testing.T, c *Controller, propose func() (int, m
 	if status, response := propose(); status == 200 || code(response) != "WORKFLOW_CAPABILITY" {
 		t.Fatal(status, response)
 	}
-	// Advertise the hook only after proving the default rejection.
-	if err := os.WriteFile(filepath.Join(packageDir, "hook-enabled"), nil, 0600); err != nil {
+	// Advertise the hook only after proving the default rejection, without relying on shared HOME state.
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper := "#!/bin/sh\nexec '" + strings.ReplaceAll(self, "'", `'\''`) + "' \"$1\" hook-enabled\n"
+	if err := os.WriteFile(filepath.Join(packageDir, "release-fixture"), []byte(wrapper), 0700); err != nil {
 		t.Fatal(err)
 	}
 	status, plan := propose()

@@ -14,13 +14,13 @@ import (
 
 // TestMain also supplies a real subprocess fixture for the executable package protocol.
 func TestMain(m *testing.M) {
-	// Package child processes handle just one protocol command.
-	if len(os.Args) == 2 {
+	// Package child processes handle just one protocol command (with an optional fixture flag).
+	if len(os.Args) == 2 || (len(os.Args) == 3 && os.Args[2] == "hook-enabled") {
 		// Keep capability discovery separate from resource and deploy execution.
 		switch os.Args[1] {
 		// Discovery publishes metadata without consuming private stdin.
 		case "describe":
-			os.Exit(describeReleaseFixture())
+			os.Exit(describeReleaseFixture(len(os.Args) == 3 && os.Args[2] == "hook-enabled"))
 		// Deployment receives the controller-pinned project.
 		case workflow.ProjectDeployHook:
 			os.Exit(projectDeployFixture())
