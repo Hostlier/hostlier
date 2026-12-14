@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -28,7 +29,7 @@ CMD ["node", "/app/server.mjs"]
 `
 
 const minionFunctionServerTemplate = `import http from "node:http";
-import * as userMod from "./__ENTRY__";
+import * as userMod from __ENTRY__;
 
 const port = Number(process.env.PORT || 8080);
 const maxBodyBytes = 1024 * 1024;
@@ -222,7 +223,11 @@ func writeMinionFunctionContext(projectRoot, entryPath, dir string) error {
 			return err
 		}
 	}
-	serverSource := strings.ReplaceAll(minionFunctionServerTemplate, "__ENTRY__", handlerName)
+	entryLiteral, err := json.Marshal("./" + handlerName)
+	if err != nil {
+		return err
+	}
+	serverSource := strings.ReplaceAll(minionFunctionServerTemplate, "__ENTRY__", string(entryLiteral))
 	// Write the generated Node 24 HTTP server entrypoint.
 	if err := os.WriteFile(filepath.Join(dir, "server.mjs"), []byte(serverSource), 0o600); err != nil {
 		return err

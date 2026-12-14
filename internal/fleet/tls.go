@@ -93,7 +93,17 @@ func verifyPeer(raw [][]byte, pin string, usage x509.ExtKeyUsage) error {
 // IngressALPN identifies dedicated reverse HTTP/2 connections carrying public app traffic.
 const IngressALPN = "hostlier-ingress"
 
-// TLS configures strict pin verification independently of public certificate authorities.
+// PostQuantumCurves prefers NIST FIPS 203 hybrid post-quantum key exchange for
+// TLS 1.3 fleet transport (SecP384r1MLKEM1024 -> X25519MLKEM768 -> SecP256r1MLKEM768),
+// disallowing classical-only key exchange downgrade between Hostlier peers.
+var PostQuantumCurves = []tls.CurveID{
+	tls.SecP384r1MLKEM1024,
+	tls.X25519MLKEM768,
+	tls.SecP256r1MLKEM768,
+}
+
+// TLS configures strict pin verification independently of public certificate authorities,
+// enforcing TLS 1.3 with hybrid post-quantum ML-KEM key exchange.
 func TLS(identity Identity, peerPin string, server bool) (*tls.Config, error) {
 	if !ValidPin(peerPin) {
 		return nil, errors.New("a SHA-256 fleet peer fingerprint is required")
@@ -102,7 +112,11 @@ func TLS(identity Identity, peerPin string, server bool) (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}
+	cfg := &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: PostQuantumCurves,
+		Certificates:     []tls.Certificate{cert},
+	}
 	usage := x509.ExtKeyUsageServerAuth
 	if server {
 		cfg.NextProtos = []string{"h2", "http/1.1"}
@@ -132,7 +146,7 @@ func ServerTLS(identity Identity, enrolled func(string) bool) (*tls.Config, erro
 	if err != nil {
 		return nil, err
 	}
-	return &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, NextProtos: []string{"h2", IngressALPN}, ClientAuth: tls.RequireAnyClientCert,
+	return &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: PostQuantumCurves, Certificates: []tls.Certificate{cert}, NextProtos: []string{"h2", IngressALPN}, ClientAuth: tls.RequireAnyClientCert,
 		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
 			if len(raw) == 0 {
 				return errors.New("fleet peer certificate required")

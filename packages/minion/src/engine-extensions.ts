@@ -385,6 +385,7 @@ export class MinionEngineTransport {
     try {
       response = await this.fetchImpl(`${this.httpOrigin}/v1/apps/${this.options.appId}/executions`, {
         method: 'POST',
+        redirect: 'error',
         headers,
         body: encoded,
         signal: combinedSignal,

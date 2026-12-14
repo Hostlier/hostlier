@@ -1,5 +1,6 @@
 import { createHash, createPrivateKey, createPublicKey, randomBytes, sign, timingSafeEqual } from 'node:crypto';
-import { lstat, readFile, stat } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
+import { lstat, open, readFile } from 'node:fs/promises';
 import { basename, isAbsolute } from 'node:path';
 import YAML from 'yaml';
 import { controllerRPC } from './grpc.js';
@@ -84,10 +85,17 @@ export async function controllerConnection({ credentialFile, socketPath, allowIn
     if (!info.isSocket() || info.mode & 0o077) throw new Error('Hostlier controller socket must be private');
   } else {
     if (typeof credentialFile !== 'string' || !credentialFile) throw new Error('credentialFile is required for direct Hostlier access');
-    const info = await stat(credentialFile);
-    if (!info.isFile() || info.mode & 0o077) throw new Error('Hostlier credential file must be private (mode 0600)');
+    const fd = await open(credentialFile, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW || 0));
+    let rawCredential;
+    try {
+      const info = await fd.stat();
+      if (!info.isFile() || info.mode & 0o077) throw new Error('Hostlier credential file must be private (mode 0600)');
+      rawCredential = await fd.readFile('utf8');
+    } finally {
+      await fd.close();
+    }
     let settings;
-    try { settings = JSON.parse(await readFile(credentialFile, 'utf8')); }
+    try { settings = JSON.parse(rawCredential); }
     catch (cause) { throw new Error('Invalid Hostlier credential file', { cause }); }
     origin = controllerOrigin(settings.controllerUrl, allowInsecureLocalhost);
     device = credential(settings.credential);
@@ -205,7 +213,10 @@ export async function controllerRunner(options) {
     } else if (command === 'deploy' || command === 'update') {
       const path = flagValue(args, '--file');
       if (!path) throw new Error('Hostlier project file required');
-      const project = YAML.parse(await readFile(path, 'utf8'));
+      const source = await readFile(path, 'utf8');
+      const document = YAML.parseDocument(source, { uniqueKeys: true, strict: true });
+      const project = document.toJS({ maxAliasCount: 0 });
+      if (document.errors.length || document.warnings.length || !project || typeof project !== 'object') throw new Error('Invalid Hostlier cloud project');
       return plan(project, command, signal);
     } else if (command === 'scale') {
       const cpu = flagValue(args, '--cpu');

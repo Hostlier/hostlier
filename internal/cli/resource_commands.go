@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"hostlier/internal/fsguard"
 	"hostlier/internal/model"
 )
 
@@ -265,6 +266,10 @@ func (s *session) downloadChunkedBackup(chunkPath, extraQuery, outputPath string
 		_ = os.Remove(outputPath)
 		return chunkDownloadResult{}, model.Err("BACKUP_OUTPUT", "Cannot close backup output file")
 	}
+	if err := fsguard.RestrictToOwner(outputPath, false); err != nil {
+		_ = os.Remove(outputPath)
+		return chunkDownloadResult{}, model.Err("BACKUP_OUTPUT", "Cannot restrict backup output file permissions")
+	}
 	if dir, err := os.Open(filepath.Dir(outputPath)); err == nil {
 		_ = dir.Sync()
 		dir.Close()
@@ -289,6 +294,10 @@ func writeBackupOutput(outputPath string, data []byte) error {
 	if writeErr != nil || closeErr != nil {
 		os.Remove(outputPath)
 		return model.Err("BACKUP_OUTPUT", "Cannot write backup output file")
+	}
+	if restrictErr := fsguard.RestrictToOwner(outputPath, false); restrictErr != nil {
+		os.Remove(outputPath)
+		return model.Err("BACKUP_OUTPUT", "Cannot restrict backup output file permissions")
 	}
 	directory, syncErr := os.Open(filepath.Dir(outputPath))
 	// Sync the containing directory after opening it successfully.

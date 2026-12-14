@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"hostlier/internal/appaccess"
+	"hostlier/internal/config"
 	"hostlier/internal/emailauth"
 	"hostlier/internal/model"
 	"hostlier/internal/store"
@@ -97,9 +98,18 @@ func (c *Controller) apiAppAccessTokenPermission(r *http.Request, p []string) (a
 }
 
 // attachInternalAccess lets a scheduled trigger reach its own invite-only app through the public edge.
-// Only routes recorded for the schedule's own app qualify, so a cron cannot unlock another app.
+// Only canonical HTTPS port-443 routes whose longest matching prefix belongs to the schedule's own app qualify.
 func (c *Controller) attachInternalAccess(req *http.Request, app string) bool {
-	if c.appAccess == nil || app == "" {
+	if c.appAccess == nil || app == "" || req == nil || req.URL == nil {
+		return false
+	}
+	if !strings.EqualFold(req.URL.Scheme, "https") {
+		return false
+	}
+	if port := req.URL.Port(); port != "" && port != "443" {
+		return false
+	}
+	if hasUnsafePathSegments(req.URL.Path) || (req.URL.RawPath != "" && hasUnsafePathSegments(req.URL.RawPath)) {
 		return false
 	}
 	settings, ok, err := c.store.AppAccess(app)
@@ -107,16 +117,87 @@ func (c *Controller) attachInternalAccess(req *http.Request, app string) bool {
 		return false
 	}
 	host := strings.ToLower(req.URL.Hostname())
-	for _, route := range settings.Routes {
-		if route.Host != host {
+	ownLen := longestRouteMatchLen(settings.Routes, host, req.URL.Path)
+	if ownLen == 0 {
+		return false
+	}
+	// Reject if another invite-only app owns a strictly more specific (longer) prefix on the same host.
+	if allApps, err := c.store.AppAccessApps(); err == nil {
+		for _, other := range allApps {
+			if other == app {
+				continue
+			}
+			otherSettings, ok, err := c.store.AppAccess(other)
+			if err != nil || !ok {
+				continue
+			}
+			if otherLen := longestRouteMatchLen(otherSettings.Routes, host, req.URL.Path); otherLen >= ownLen {
+				return false
+			}
+		}
+	}
+	// Also reject if any active non-invite-only application owns a more specific (or equal) prefix on the same host.
+	if c.otherAppOwnsMoreSpecificRoute(app, host, req.URL.Path, ownLen) {
+		return false
+	}
+	req.Header.Set(appaccess.TokenHeader, c.appAccess.InternalCredential(app))
+	return true
+}
+
+func (c *Controller) otherAppOwnsMoreSpecificRoute(app, host, reqPath string, ownLen int) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for name, other := range c.state.Applications {
+		if name == app || other == nil || other.Status == "deleted" {
 			continue
 		}
-		if route.Base == "/" || req.URL.Path == route.Base || strings.HasPrefix(req.URL.Path, strings.TrimSuffix(route.Base, "/")+"/") {
-			req.Header.Set(appaccess.TokenHeader, c.appAccess.InternalCredential(app))
+		for _, proj := range model.EndpointProjects(other.Spec) {
+			if proj.Route == "" {
+				continue
+			}
+			parsed, err := config.ParseRoute(proj.Route, nil, "")
+			if err != nil || !strings.EqualFold(parsed.Hostname, host) {
+				continue
+			}
+			base := parsed.Path
+			if base == "" {
+				base = "/"
+			}
+			if base == "/" || reqPath == base || strings.HasPrefix(reqPath, strings.TrimSuffix(base, "/")+"/") {
+				if len(base) >= ownLen {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func hasUnsafePathSegments(p string) bool {
+	if strings.Contains(p, "\\") || strings.Contains(strings.ToLower(p), "%2e") || strings.Contains(strings.ToLower(p), "%2f") {
+		return true
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "." || seg == ".." {
 			return true
 		}
 	}
 	return false
+}
+
+func longestRouteMatchLen(routes []store.AccessRoute, host, reqPath string) int {
+	best := 0
+	for _, route := range routes {
+		if route.Host != host {
+			continue
+		}
+		if route.Base == "/" || reqPath == route.Base || strings.HasPrefix(reqPath, strings.TrimSuffix(route.Base, "/")+"/") {
+			if len(route.Base) > best {
+				best = len(route.Base)
+			}
+		}
+	}
+	return best
 }
 
 // withoutInternalAccessOnRedirect keeps the internal credential from following a redirect to another target.

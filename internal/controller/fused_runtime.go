@@ -101,7 +101,7 @@ func (c *Controller) runtimeSecretAvailable(secret string) error {
 	return nil
 }
 
-// exchangeRuntimeFused redeems the consumed code once and never exposes execution tokens to the CLI.
+// exchangeRuntimeFused redeems the consumed code once outside c.mu and never exposes execution tokens to the CLI.
 func (c *Controller) exchangeRuntimeFused(r *http.Request, name string, private fusedOAuthPrivate, form url.Values) (any, error) {
 	var response fusedRuntimeResult
 	err := engineoauth.Request(r.Context(), "POST", private.Metadata.TokenEndpoint, "", "application/x-www-form-urlencoded", strings.NewReader(form.Encode()), &response)
@@ -128,6 +128,8 @@ func (c *Controller) exchangeRuntimeFused(r *http.Request, name string, private 
 
 // completeRuntimeFused atomically publishes the encrypted token and its public immutable app binding.
 func (c *Controller) completeRuntimeFused(name string, private fusedOAuthPrivate, connection model.FusedConnection, response fusedRuntimeResult) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	prior, stored, err := c.loadFusedPrivate(name)
 	// Cancellation or state replacement must never resurrect an old ceremony.
 	if err != nil {
@@ -162,7 +164,7 @@ func (c *Controller) completeRuntimeFused(name string, private fusedOAuthPrivate
 	}
 	revision := random()
 	generation := c.state.Generation
-	c.state.Secrets[connection.TokenSecret] = &Secret{Current: revision, Revisions: map[string]string{revision: encrypted}}
+	c.state.Secrets[connection.TokenSecret] = &Secret{Current: revision, Revisions: map[string]string{revision: encrypted}, FusedRuntimeToken: true}
 	c.state.FusedConnections[name] = &next
 	c.state.Generation++
 	// Failed durable publication restores memory so subsequent requests cannot use an unsaved credential.
@@ -192,7 +194,11 @@ func (c *Controller) revokeRuntimeFused(r *http.Request, connection *FusedOAuthC
 		token = private.Tokens.RefreshToken
 	}
 	form.Set("token", token)
-	return engineoauth.Request(r.Context(), "POST", private.Metadata.Issuer+"/oauth/runtime/revoke", "", "application/x-www-form-urlencoded", strings.NewReader(form.Encode()), nil)
+	revokeURL := private.Metadata.Issuer + "/oauth/runtime/revoke"
+	encoded := form.Encode()
+	return c.unlockedEngineCall(func() error {
+		return engineoauth.Request(r.Context(), "POST", revokeURL, "", "application/x-www-form-urlencoded", strings.NewReader(encoded), nil)
+	})
 }
 
 // fusedRuntimeResult is the version-bound execution credential returned once by Engine.

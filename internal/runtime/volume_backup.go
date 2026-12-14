@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"path"
 	"strings"
@@ -36,12 +37,17 @@ func randomHex8() string {
 	return hex.EncodeToString(b[:])
 }
 
+const maxVolumeTarEntries = 200000
+
 func safeTarRelPath(name string) (string, bool) {
-	if name == "" {
+	if name == "" || strings.ContainsAny(name, "\\\x00") || path.IsAbs(name) {
 		return "", false
 	}
-	if strings.Contains(name, "\\") || path.IsAbs(name) {
-		return "", false
+	// Reject raw traversal segments before lexical cleaning so symlink+.. sequences never escape during extraction.
+	for _, seg := range strings.Split(name, "/") {
+		if seg == ".." {
+			return "", false
+		}
 	}
 	clean := path.Clean(name)
 	if clean == "." {
@@ -63,46 +69,68 @@ func hasSymlinkParent(clean string, symlinks map[string]string) bool {
 	return false
 }
 
+// walkTarPath resolves rel from base component-by-component following any symlink encountered before collapsing "..".
+func walkTarPath(base, rel string, symlinks map[string]string, hops *int) (string, bool) {
+	if rel == "" || strings.ContainsAny(rel, "\\\x00") || path.IsAbs(rel) {
+		return "", false
+	}
+	cur := base
+	if cur == "." {
+		cur = ""
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			if cur == "" {
+				return "", false
+			}
+			if idx := strings.LastIndex(cur, "/"); idx >= 0 {
+				cur = cur[:idx]
+			} else {
+				cur = ""
+			}
+			continue
+		}
+		next := seg
+		if cur != "" {
+			next = cur + "/" + seg
+		}
+		if target, isLink := symlinks[next]; isLink {
+			*hops++
+			if *hops > 40 {
+				return "", false
+			}
+			resolved, ok := walkTarPath(cur, target, symlinks, hops)
+			if !ok {
+				return "", false
+			}
+			cur = resolved
+			continue
+		}
+		cur = next
+	}
+	return cur, true
+}
+
 // resolveTarSymlinkTarget iteratively resolves relative symlink chains within the archive root,
 // rejecting loops or any intermediate/final step that escapes root.
 func resolveTarSymlinkTarget(entry, linkname string, symlinks map[string]string) bool {
-	if linkname == "" || path.IsAbs(linkname) || strings.Contains(linkname, "\\") {
-		return false
-	}
-	cur := path.Clean(path.Join(path.Dir(entry), linkname))
-	if cur == ".." || strings.HasPrefix(cur, "../") || path.IsAbs(cur) {
-		return false
-	}
-	for hops := 0; hops < 40; hops++ {
-		parts := strings.Split(cur, "/")
-		rewritten := false
-		for i := range parts {
-			prefix := strings.Join(parts[:i+1], "/")
-			target, isLink := symlinks[prefix]
-			if !isLink {
-				continue
-			}
-			tail := strings.Join(parts[i+1:], "/")
-			next := path.Clean(path.Join(path.Dir(prefix), target, tail))
-			if next == ".." || strings.HasPrefix(next, "../") || path.IsAbs(next) {
-				return false
-			}
-			cur = next
-			rewritten = true
-			break
-		}
-		if !rewritten {
-			return true
-		}
-	}
-	return false
+	hops := 0
+	_, ok := walkTarPath(path.Dir(entry), linkname, symlinks, &hops)
+	return ok
 }
 
 // ValidateVolumeTar scans an entire tar stream and rejects corrupt archives, path traversal,
-// escaping symlinks/hardlinks (including chained symlinks), and unsupported special device files.
+// escaping symlinks/hardlinks (including chained/symlink+..), SUID/SGID bits, type-changing duplicates,
+// and unsupported special device files.
 func ValidateVolumeTar(src io.Reader) error {
 	tr := tar.NewReader(src)
 	symlinks := map[string]string{}
+	regularFiles := map[string]bool{}
+	entryTypes := map[string]byte{}
+	entries := 0
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -111,6 +139,13 @@ func ValidateVolumeTar(src io.Reader) error {
 		if err != nil {
 			return model.Err("VOLUME_ARCHIVE", "Corrupt volume backup archive")
 		}
+		entries++
+		if entries > maxVolumeTarEntries {
+			return model.Err("VOLUME_ARCHIVE", "Volume backup archive exceeds maximum entry count")
+		}
+		if hdr.Typeflag == tar.TypeXHeader || hdr.Typeflag == tar.TypeXGlobalHeader || hdr.Typeflag == tar.TypeGNULongName || hdr.Typeflag == tar.TypeGNULongLink {
+			continue
+		}
 		clean, ok := safeTarRelPath(hdr.Name)
 		if !ok {
 			return model.Err("VOLUME_ARCHIVE", "Unsafe path in volume backup archive")
@@ -118,22 +153,38 @@ func ValidateVolumeTar(src io.Reader) error {
 		if clean != "." && hasSymlinkParent(clean, symlinks) {
 			return model.Err("VOLUME_ARCHIVE", "Path traverses symlink in volume backup archive")
 		}
-		switch hdr.Typeflag {
-		case tar.TypeReg, tar.TypeRegA, tar.TypeGNUSparse, tar.TypeDir, tar.TypeXHeader, tar.TypeXGlobalHeader, tar.TypeGNULongName, tar.TypeGNULongLink:
+		if hdr.Mode&0o6000 != 0 {
+			return model.Err("VOLUME_ARCHIVE", "Setuid/setgid mode bits are not allowed in volume backup archive")
+		}
+		normType := hdr.Typeflag
+		if normType == tar.TypeRegA || normType == tar.TypeGNUSparse {
+			normType = tar.TypeReg
+		}
+		if prev, seen := entryTypes[clean]; seen && prev != normType {
+			return model.Err("VOLUME_ARCHIVE", "Archive entry changes file type on duplicate path")
+		}
+		entryTypes[clean] = normType
+		switch normType {
+		case tar.TypeReg:
+			if clean == "." {
+				return model.Err("VOLUME_ARCHIVE", "Unsafe path in volume backup archive")
+			}
+			regularFiles[clean] = true
+		case tar.TypeDir:
 		case tar.TypeSymlink:
-			if hdr.Linkname == "" || path.IsAbs(hdr.Linkname) || strings.Contains(hdr.Linkname, "\\") {
+			if clean == "." || hdr.Linkname == "" || path.IsAbs(hdr.Linkname) || strings.ContainsAny(hdr.Linkname, "\\\x00") {
 				return model.Err("VOLUME_ARCHIVE", "Unsafe symlink in volume backup archive")
 			}
-			resolved := path.Clean(path.Join(path.Dir(clean), hdr.Linkname))
-			if resolved == ".." || strings.HasPrefix(resolved, "../") || path.IsAbs(resolved) {
+			if !resolveTarSymlinkTarget(clean, hdr.Linkname, symlinks) {
 				return model.Err("VOLUME_ARCHIVE", "Symlink escapes volume root")
 			}
 			symlinks[clean] = hdr.Linkname
 		case tar.TypeLink:
 			linkClean, linkOK := safeTarRelPath(hdr.Linkname)
-			if !linkOK || linkClean == "." || hasSymlinkParent(linkClean, symlinks) {
+			if !linkOK || linkClean == "." || hasSymlinkParent(linkClean, symlinks) || !regularFiles[linkClean] {
 				return model.Err("VOLUME_ARCHIVE", "Unsafe hardlink in volume backup archive")
 			}
+			regularFiles[clean] = true
 		default:
 			return model.Err("VOLUME_ARCHIVE", "Unsupported special file in volume backup archive")
 		}
@@ -185,6 +236,32 @@ func (k *K3s) RestoreVolumeFrom(ctx context.Context, app, volume string, src io.
 		if _, err := seeker.Seek(0, io.SeekStart); err != nil {
 			return err
 		}
+	} else {
+		// Never skip archive validation on non-seekable streams: spool to a private temporary file and validate first.
+		spool, err := os.CreateTemp("", "hostlier-vol-validate-*.tar")
+		if err != nil {
+			return model.Err("VOLUME_ARCHIVE", "Cannot spool volume archive for validation")
+		}
+		spoolPath := spool.Name()
+		defer func() {
+			_ = spool.Close()
+			_ = os.Remove(spoolPath)
+		}()
+		_ = spool.Chmod(0600)
+		copied, err := io.Copy(spool, io.LimitReader(src, size+1))
+		if err != nil || copied > size {
+			return model.Err("VOLUME_ARCHIVE", "Volume backup archive size mismatch")
+		}
+		if _, err := spool.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		if err := ValidateVolumeTar(spool); err != nil {
+			return err
+		}
+		if _, err := spool.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		src = spool
 	}
 	ns := k.namespace(app)
 	claim := "data-" + volume
@@ -253,6 +330,7 @@ func (k *K3s) startVolumeHelperPod(ctx context.Context, app, ns, claim string, r
 					"runAsGroup":               0,
 					"readOnlyRootFilesystem":   true,
 					"allowPrivilegeEscalation": false,
+					"seccompProfile":           map[string]string{"type": "RuntimeDefault"},
 					"capabilities": map[string]any{
 						"drop": []string{"ALL"},
 						"add":  capsAdd,

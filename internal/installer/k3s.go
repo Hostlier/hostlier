@@ -110,7 +110,9 @@ for tool in "$iptables" "$ip6tables"; do
  "$tool" -C INPUT -p tcp -m multiport --dports 6443,10250 -m comment --comment hostlier-k3s-private -j REJECT 2>/dev/null || "$tool" -I INPUT 1 -p tcp -m multiport --dports 6443,10250 -m comment --comment hostlier-k3s-private -j REJECT
  "$tool" -C INPUT -p tcp -m multiport --dports 6443,10250 -m addrtype --src-type LOCAL -m comment --comment hostlier-k3s-local -j ACCEPT 2>/dev/null || "$tool" -I INPUT 1 -p tcp -m multiport --dports 6443,10250 -m addrtype --src-type LOCAL -m comment --comment hostlier-k3s-local -j ACCEPT
 done
-"$iptables" -C INPUT -s 10.42.0.0/16 -p tcp -m multiport --dports 6443,10250 -m comment --comment hostlier-k3s-pods -j ACCEPT 2>/dev/null || "$iptables" -I INPUT 1 -s 10.42.0.0/16 -p tcp -m multiport --dports 6443,10250 -m comment --comment hostlier-k3s-pods -j ACCEPT
+# Remove any legacy unscoped pod-CIDR rule so external NICs cannot spoof 10.42.0.0/16.
+while "$iptables" -D INPUT -s 10.42.0.0/16 -p tcp -m multiport --dports 6443,10250 -m comment --comment hostlier-k3s-pods -j ACCEPT 2>/dev/null; do :; done
+"$iptables" -C INPUT -i cni0 -s 10.42.0.0/16 -p tcp -m multiport --dports 6443,10250 -m comment --comment hostlier-k3s-pods -j ACCEPT 2>/dev/null || "$iptables" -I INPUT 1 -i cni0 -s 10.42.0.0/16 -p tcp -m multiport --dports 6443,10250 -m comment --comment hostlier-k3s-pods -j ACCEPT
 `,
 	}
 }

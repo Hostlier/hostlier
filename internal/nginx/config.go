@@ -70,7 +70,9 @@ type Route struct {
 }
 
 // safePath prevents configuration or command injection through administrator paths.
-func safePath(path string) bool { return regexp.MustCompile(`^/[A-Za-z0-9_./-]+$`).MatchString(path) }
+func safePath(p string) bool {
+	return regexp.MustCompile(`^/[A-Za-z0-9_./-]+$`).MatchString(p) && !strings.Contains(p, "..")
+}
 
 // hostServer renders one host and rejects unsafe upstreams before nginx parses configuration.
 func hostServer(o Options, host, controller, upstream string, routes []Route) (string, error) {
@@ -126,7 +128,7 @@ func controllerLocations(o Options, upstream string) (string, error) {
 		// The protobuf envelope adds bytes to the largest 2 MiB JSON request.
 		rpcLimit = " client_max_body_size 3m;"
 	}
-	rpc := fmt.Sprintf(" location ^~ %s {%s grpc_pass grpc://%s; grpc_set_header Host $host; grpc_read_timeout 600s; grpc_send_timeout 600s; }\n", controledge.RPCPrefix, rpcLimit, upstream)
+	rpc := fmt.Sprintf(" location ^~ %s {%s grpc_pass grpc://%s; grpc_set_header Host $host; grpc_set_header X-Forwarded-For $proxy_add_x_forwarded_for; grpc_set_header X-Forwarded-Proto $scheme; grpc_read_timeout 600s; grpc_send_timeout 600s; }\n", controledge.RPCPrefix, rpcLimit, upstream)
 	return " client_max_body_size " + limit + ";\n" + rpc + location, nil
 }
 

@@ -179,14 +179,15 @@ func (c *Controller) applySandboxAction(a *HumanApproval, request humanRequest) 
 	}
 	// The first matching live sandbox supplies provenance.
 	for _, g := range c.state.Authorizations {
-		// Ownership, device, host and liveness must all hold.
-		if g.Device != a.Actor || g.Host != host || !sandboxOwned(g, name) || !grantSwarmMatches(g,c.appSwarmID(name)) || !c.authorizationLive(g) {
+		// Only legacy deploy sandbox windows auto-approve lifecycle actions; action grants use explicit permissions and uses.
+		if g.Scope != "deploy" || g.Device != a.Actor || g.Host != host || !sandboxOwned(g, name) || !grantSwarmMatches(g, c.appSwarmID(name)) || !c.authorizationLive(g) || !g.hasRemainingUse() {
 			continue
 		}
 		// Remote hosts remain pinned to the enrolled identity.
 		if request.Target != nil && g.HostFingerprint != request.Target.Fingerprint {
 			continue
 		}
+		g.Uses++
 		c.approveWithGrant(a, g)
 		c.log("Sandbox app action authorized by bounded grant: "+g.ID, "", "info")
 		return true

@@ -244,6 +244,11 @@ func readBundle(input string) (map[string][]byte, error) {
 	defer file.Close()
 	reader := tar.NewReader(file)
 	files := map[string][]byte{}
+	const (
+		maxRecoveryEntries    = 10000
+		maxRecoveryTotalBytes = 512 << 20
+	)
+	var totalBytes int64
 	// Process each protected record with the same validation rules.
 	for {
 		header, err := reader.Next()
@@ -253,13 +258,23 @@ func readBundle(input string) (map[string][]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		if len(files) >= maxRecoveryEntries {
+			return nil, errors.New("recovery archive exceeds entry limit")
+		}
 		if err = validArchiveEntry(header, files); err != nil {
 			return nil, err
+		}
+		if header.Size > maxRecoveryTotalBytes-totalBytes {
+			return nil, errors.New("recovery archive exceeds total size limit")
 		}
 		data, err := io.ReadAll(io.LimitReader(reader, header.Size+1))
 		if err != nil {
 			return nil, err
 		}
+		if int64(len(data)) > header.Size {
+			return nil, errors.New("recovery entry exceeds declared size")
+		}
+		totalBytes += int64(len(data))
 		files[header.Name] = data
 	}
 	return verifyBundle(files)
@@ -268,7 +283,7 @@ func readBundle(input string) (map[string][]byte, error) {
 // validArchiveEntry rejects traversal, duplicate files and unbounded archive members.
 func validArchiveEntry(header *tar.Header, files map[string][]byte) error {
 	name := header.Name
-	if header.Typeflag != tar.TypeReg || name == "." || strings.Contains(name, "\\") || filepath.IsAbs(name) || filepath.ToSlash(filepath.Clean(name)) != name || strings.HasPrefix(name, "../") {
+	if header.Typeflag != tar.TypeReg || name == "." || name == ".." || strings.Contains(name, "\\") || filepath.IsAbs(name) || filepath.ToSlash(filepath.Clean(name)) != name || strings.HasPrefix(name, "../") {
 		return errors.New("unsafe recovery archive entry")
 	}
 	if _, exists := files[name]; exists {

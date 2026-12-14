@@ -1,5 +1,5 @@
 import {Button,EmptyState,Icon,StatusBadge,text} from './components.js';
-import {element,routeLink,Panel,Facts,CommandCard,LinkList,InventoryTable,Tabs,humanTime,values} from './primitives.js';
+import {element,routeLink,Panel,Facts,CommandCard,LinkList,InventoryTable,Tabs,humanTime,values,shellArgument} from './primitives.js';
 import {formatBytes,formatCpu,formatDuration,formatPercent,hashBadge,imageNode,UsageBar} from './format.js';
 import {extractNodeSummary} from './metrics.js';
 import {renderWorkflowsInventory,renderWorkflowDetail,renderFunctionsInventory} from './workloads.js';
@@ -483,7 +483,8 @@ export class DomainView {
   const renderIssued=result=>{
    if(!result?.credential){issuedBox.hidden=true;return;}
    const sdkJson=JSON.stringify({controllerUrl:result.controllerUrl,credential:result.credential,clientId:result.clientId},null,2);
-   const cliCmd=`printf '%s\\n' '${JSON.stringify({controllerUrl:result.controllerUrl,credential:result.credential,clientId:result.clientId}).replace(/'/g,"'\\''")}' | hostlier connect ${result.controllerUrl} --name ${(result.name||'device').replace(/[^a-zA-Z0-9._-]/g,'-')} --credential-stdin`;
+   const safeName=(result.name||'device').replace(/[^a-zA-Z0-9._-]/g,'-').replace(/^-+/,'')||'device';
+   const cliCmd=`hostlier connect ${shellArgument(result.controllerUrl)} --name ${shellArgument(safeName)} --credential-stdin < hostlier-credential.json`;
    issuedBox.hidden=false;
    issuedBox.replaceChildren();
    const copyBtn=(label,value)=>Button({label,onClick:e=>{navigator.clipboard?.writeText(value);e.currentTarget.textContent='Copied';setTimeout(()=>{e.currentTarget.textContent=label;},1500);}});
@@ -492,10 +493,10 @@ export class DomainView {
    const cliActions=element('div','inline-form-actions');cliActions.append(copyBtn('Copy CLI connect command',cliCmd),dismissBtn);
    issuedBox.append(
     element('strong','',`One-time credential for "${result.name}" (save now)`),
-    element('p','muted','For Cloud SDKs (save as hostlier-credential.json with 0600 permissions):'),
+    element('p','muted','Save as hostlier-credential.json with 0600 permissions (used by Cloud SDKs and CLI import):'),
     element('pre','code-block',sdkJson),
     sdkActions,
-    element('p','muted','To install on another device or agent CLI:'),
+    element('p','muted','To install on another device or agent CLI without putting the secret in shell history:'),
     element('pre','code-block',cliCmd),
     cliActions,
    );
@@ -683,11 +684,18 @@ export class DomainView {
   const connectRow=element('div','inline-form-row inline-form-row--end');connectRow.append(connLabel,connectBtn);
   const renderPendingFused=pending=>{
    if(!pending?.authorizationUrl)return;
+   let safeAuthUrl=null;
+   try{
+    const parsed=new URL(pending.authorizationUrl);
+    const isLoopback=parsed.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(parsed.hostname);
+    if((parsed.protocol==='https:'||isLoopback)&&!parsed.username&&!parsed.password)safeAuthUrl=parsed.href;
+   }catch{}
+   if(!safeAuthUrl)return;
    connFeedback.hidden=false;
    connFeedback.replaceChildren();
    connFeedback.className='proposal-feedback is-pending';
    const link=element('a','button button-primary','Open Fused sign-in & authorize ↗');
-   link.href=pending.authorizationUrl;link.target='_blank';link.rel='noopener noreferrer';
+   link.href=safeAuthUrl;link.target='_blank';link.rel='noopener noreferrer';
    const dismiss=Button({label:'Dismiss',onClick:()=>{this.pendingFusedAuth=null;connFeedback.hidden=true;}});
    const pendingActions=element('div','proposal-pending-actions');pendingActions.append(link,dismiss);
    connFeedback.append(element('p','',`Complete Fused sign-in in your browser for connection "${pending.name}". After authorizing, return here.`),pendingActions);

@@ -23,6 +23,23 @@ func (c *Controller) hasWorkflowRunGrant(actor string) bool {
 	return false
 }
 
+// hasWorkflowRunGrantForApp checks whether actor holds a live local workflows.run grant covering appName and its swarm.
+func (c *Controller) hasWorkflowRunGrantForApp(actor, appName string, requireUse bool) bool {
+	swarmID := c.appSwarmID(appName)
+	for _, g := range c.state.Authorizations {
+		if g.Device != actor || g.Host != "local" || g.Scope != "actions" || !c.authorizationLive(g) || !containsName(g.Actions, model.WorkflowsRun) {
+			continue
+		}
+		if requireUse && !g.hasRemainingUse() {
+			continue
+		}
+		if actionGrantUnscoped(g) || grantSwarmApp(g, swarmID, appName) {
+			return true
+		}
+	}
+	return false
+}
+
 // startWorkflowRuns adds a bounded durable executor only to runtimes supporting private pods.
 func (c *Controller) startWorkflowRuns() error {
 	// Controller-managed cron workflows (e.g. HTTP crons) run on all non-memory controllers.

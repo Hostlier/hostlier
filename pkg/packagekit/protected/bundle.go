@@ -59,6 +59,11 @@ func fileHash(path string) (string, error) {
 
 // Run executes a pinned tool directly with explicit argv and scoped credentials.
 func (b Bundle) Run(ctx context.Context, tool string, args []string, workspace string, environment map[string]string) ([]byte, error) {
+	return b.RunWithStdin(ctx, tool, args, workspace, environment, nil)
+}
+
+// RunWithStdin executes a pinned tool directly with explicit argv, scoped credentials, and optional stdin.
+func (b Bundle) RunWithStdin(ctx context.Context, tool string, args []string, workspace string, environment map[string]string, stdin io.Reader) ([]byte, error) {
 	if err := b.Validate(); err != nil {
 		return nil, err
 	}
@@ -74,6 +79,9 @@ func (b Bundle) Run(ctx context.Context, tool string, args []string, workspace s
 	command.WaitDelay = time.Second
 	if err := appendEnvironment(command, environment); err != nil {
 		return nil, err
+	}
+	if stdin != nil {
+		command.Stdin = stdin
 	}
 	output := &boundedBuffer{}
 	command.Stdout = output
@@ -198,7 +206,7 @@ func (b Bundle) validateEntry(path string, entry os.DirEntry, walkErr error) err
 	if err != nil {
 		return err
 	}
-	if info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0022 != 0 {
+	if info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0022 != 0 || !ownedByTrustedUser(info) {
 		return errors.New("unsafe bundle entry")
 	}
 	if entry.IsDir() {

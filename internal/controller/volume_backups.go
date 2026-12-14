@@ -475,6 +475,21 @@ func (c *Controller) triggerAppVolumeBackup(r *http.Request, app *Application, v
 	return rec, nil
 }
 
+func (c *Controller) reserveVolumeRestoreLocked(appName string) error {
+	if c.busy(appName) {
+		return model.Err("APP_BUSY", "Application has an active operation")
+	}
+	if c.volumeRestores == nil {
+		c.volumeRestores = map[string]bool{}
+	}
+	c.volumeRestores[appName] = true
+	return nil
+}
+
+func (c *Controller) releaseVolumeRestoreLocked(appName string) {
+	delete(c.volumeRestores, appName)
+}
+
 func (c *Controller) restoreAppVolume(r *http.Request, app *Application, volName string) (any, error) {
 	if _, ok := app.Spec.Volumes[volName]; !ok {
 		return nil, model.Err("NOT_FOUND", "Declared volume not found on application")
@@ -498,6 +513,9 @@ func (c *Controller) restoreAppVolume(r *http.Request, app *Application, volName
 		return nil, model.Err("UNSUPPORTED_OPERATION", "Volume restore unavailable on this runtime")
 	}
 	targetApp := app.Name
+	if err := c.reserveVolumeRestoreLocked(targetApp); err != nil {
+		return nil, err
+	}
 	blobName := vb.ID + ".volbackup"
 	backupID := vb.ID
 
@@ -509,6 +527,7 @@ func (c *Controller) restoreAppVolume(r *http.Request, app *Application, volName
 	spool, spoolPath, cleanup, err := c.newBackupSpoolFile("vol-restore-*.tar")
 	if err != nil {
 		c.mu.Lock()
+		c.releaseVolumeRestoreLocked(targetApp)
 		return nil, err
 	}
 	defer cleanup()
@@ -519,22 +538,41 @@ func (c *Controller) restoreAppVolume(r *http.Request, app *Application, volName
 	closeErr := spool.Close()
 	if decErr != nil || closeErr != nil {
 		c.mu.Lock()
+		c.releaseVolumeRestoreLocked(targetApp)
 		return nil, model.Err("BACKUP_UNAVAILABLE", "Volume backup could not be decrypted")
 	}
 
 	c.execMu.Lock()
-	ctx, cancel := context.WithTimeout(c.ctx, c.opts.LongOperationTimeout)
-	src, openErr := os.Open(spoolPath)
-	var restoreErr error
-	if openErr != nil {
-		restoreErr = openErr
-	} else {
-		restoreErr = mgr.RestoreVolumeFrom(ctx, targetApp, volName, src, size)
-		src.Close()
+	// Re-verify under c.mu after acquiring execMu that the application still exists, stays stopped, and declares volName.
+	c.mu.Lock()
+	currentApp := c.state.Applications[targetApp]
+	var verifyErr error
+	if currentApp == nil || currentApp.Status == "deleted" {
+		verifyErr = model.Err("NOT_FOUND", "Application no longer exists")
+	} else if _, hasVol := currentApp.Spec.Volumes[volName]; !hasVol {
+		verifyErr = model.Err("NOT_FOUND", "Declared volume no longer exists on application")
+	} else if currentApp.Status != "stopped" && model.DesiredReplicas(currentApp.Spec) > 0 {
+		verifyErr = model.Err("APP_BUSY", "Application is no longer stopped; aborting volume restore")
 	}
-	cancel()
+	c.mu.Unlock()
+
+	var restoreErr error
+	if verifyErr != nil {
+		restoreErr = verifyErr
+	} else {
+		ctx, cancel := context.WithTimeout(c.ctx, c.opts.LongOperationTimeout)
+		src, openErr := os.Open(spoolPath)
+		if openErr != nil {
+			restoreErr = openErr
+		} else {
+			restoreErr = mgr.RestoreVolumeFrom(ctx, targetApp, volName, src, size)
+			src.Close()
+		}
+		cancel()
+	}
 	c.execMu.Unlock()
 	c.mu.Lock()
+	c.releaseVolumeRestoreLocked(targetApp)
 	if restoreErr != nil {
 		return nil, restoreErr
 	}

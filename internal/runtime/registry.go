@@ -59,8 +59,8 @@ func (r *Runtime) registryToken(ctx context.Context, challenge, registry, reposi
 	// Read only the quoted attributes required by the registry authentication exchange.
 	field := func(key string) string { return challengeField(challenge, key) }
 	tokenURL, e := url.Parse(field("realm"))
-	// Require an HTTPS token-service URL before considering credential forwarding.
-	if e != nil || tokenURL.Scheme != "https" {
+	// Require an HTTPS token-service URL without userinfo or fragment even for anonymous challenges.
+	if e != nil || tokenURL.Scheme != "https" || tokenURL.Hostname() == "" || tokenURL.User != nil || tokenURL.Fragment != "" {
 		return "", model.Err("IMAGE_RESOLUTION", "Unsupported registry authentication challenge")
 	}
 	// Prevent credential delivery to a challenge-selected unapproved token origin.

@@ -63,7 +63,7 @@ func deploymentActions(action string, spec model.Project, prior *Application) []
 	if spec.Kind == model.CronKind || len(spec.Cron) > 0 || ((spec.Kind == model.FunctionKind || spec.Kind == model.WorkflowKind) && spec.Schedule != "") {
 		actions = append(actions, model.AppsCron)
 	}
-	if spec.Kind == model.WorkflowKind {
+	if spec.Kind == model.WorkflowKind || model.HasWorkflowCron(spec) {
 		actions = append(actions, model.WorkflowsRun)
 	}
 	if prior != nil {
@@ -120,8 +120,31 @@ func (c *Controller) actionIntent(a *HumanApproval, request humanRequest) (strin
 		return host, p[2], actions, true
 	}
 	if request.Method == "POST" && len(p) >= 4 && p[1] == "apps" && p[3] == "cron" {
-		if _, ok := cronActionPath(p); ok {
-			return host, p[2], []string{model.AppsCron}, true
+		if job, ok := cronActionPath(p); ok {
+			actions := []string{model.AppsCron}
+			var body cronActionRequest
+			if json.Unmarshal(request.Body, &body) == nil && body.Action == "run" {
+				isWorkflowCron := false
+				if !remote {
+					if spec, exists := cronSpec(c.state.Applications[p[2]], job); exists && model.CronWorkflowTarget(spec) != nil {
+						isWorkflowCron = true
+					}
+				} else {
+					var review struct {
+						Workflow map[string]any `json:"workflow"`
+					}
+					if json.Unmarshal(a.Review, &review) == nil && len(review.Workflow) > 0 {
+						isWorkflowCron = true
+					}
+				}
+				if isWorkflowCron {
+					if remote {
+						return host, "", nil, false
+					}
+					actions = append(actions, model.WorkflowsRun)
+				}
+			}
+			return host, p[2], actions, true
 		}
 	}
 	if request.Method == "POST" && len(p) >= 4 && p[1] == "apps" && (p[3] == "backups" || p[3] == "volumes") {
@@ -172,11 +195,17 @@ func (c *Controller) actionGrantAllows(g *Authorization, a *HumanApproval, reque
 	if strings.HasPrefix(inner, "/v1/swarms") {
 		return actionSwarmRequest(g, a, request)
 	}
+	parts := strings.Split(strings.Trim(inner, "/"), "/")
+	if len(parts) >= 4 && parts[1] == "apps" && (parts[3] == "backups" || parts[3] == "volumes") {
+		if !grantCoversApp(g, app) {
+			return false
+		}
+	}
 	if request.Method == "POST" && inner == "/v1/workflow-runs" {
 		return c.grantAllowsWorkflowStart(g, request.Body)
 	}
 	if plan, _, ok := c.planFromApproval(a, request); ok {
-		return c.planAllowedForActionGrant(g, plan) && grantAllowsPlan(g, plan, request)
+		return c.planAllowedForActionGrant(g, plan) && c.grantAllowsPlan(g, plan, request)
 	}
 	return true
 }

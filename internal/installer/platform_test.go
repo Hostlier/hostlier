@@ -121,7 +121,7 @@ func TestFirewalldActiveRefusedWithInstructions(t *testing.T) {
 		t.Fatal("active firewalld not detected")
 	}
 	problem := firewalldProblem(context.Background(), run)
-	for _, want := range []string{"firewalld is active", "firewall-cmd --permanent --add-port=80/tcp", "firewall-cmd --permanent --add-port=443/tcp", "firewall-cmd --permanent --zone=trusted --add-source=10.42.0.0/16", "firewall-cmd --permanent --zone=trusted --add-source=10.43.0.0/16", "firewall-cmd --reload", "systemctl disable --now firewalld"} {
+	for _, want := range []string{"firewalld is active", "firewall-cmd --permanent --add-port=80/tcp", "firewall-cmd --permanent --add-port=443/tcp", "firewall-cmd --permanent --zone=trusted --add-interface=cni0", "firewall-cmd --reload", "systemctl disable --now firewalld"} {
 		if !strings.Contains(problem, want) {
 			t.Fatalf("missing %q in %q", want, problem)
 		}
@@ -132,7 +132,7 @@ func TestFirewalldActiveRefusedWithInstructions(t *testing.T) {
 		}
 	}
 	// Once the operator has allowed everything (services count for the web ports), firewalld is accepted.
-	for _, call := range []string{"firewall-cmd --query-service=http", "firewall-cmd --query-port=443/tcp", "firewall-cmd --zone=trusted --query-source=10.42.0.0/16", "firewall-cmd --zone=trusted --query-source=10.43.0.0/16"} {
+	for _, call := range []string{"firewall-cmd --query-service=http", "firewall-cmd --query-port=443/tcp", "firewall-cmd --zone=trusted --query-interface=cni0"} {
 		allowed[call] = true
 	}
 	if problem := firewalldProblem(context.Background(), run); problem != "" {
@@ -215,7 +215,7 @@ func TestFirewalldQueryIgnoresZoneAdvisory(t *testing.T) {
 	advisory := "You're performing an operation over default zone ('public'),\nbut your connections/interfaces are in zone 'trusted' (see --get-active-zones)\nYou most likely need to use --zone=trusted option.\n\n"
 	run := func(_ context.Context, name string, args ...string) (string, bool) {
 		switch args[len(args)-1] {
-		case "--query-service=http", "--query-service=https", "--query-source=10.42.0.0/16", "--query-source=10.43.0.0/16":
+		case "--query-service=http", "--query-service=https", "--query-interface=cni0":
 			return advisory + "yes", true
 		}
 		return advisory + "no", false

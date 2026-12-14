@@ -178,6 +178,8 @@ func (c *Controller) commitSecretWrite(name, actor, swarmID, swarmName string, b
 	c.retainSecretRevision(name, revision, ciphertext)
 	c.state.Secrets[name].Owner = b.Owner
 	c.state.Secrets[name].SwarmID = swarmID
+	// User-uploaded secrets are never privileged Fused runtime token secrets.
+	c.state.Secrets[name].FusedRuntimeToken = false
 	c.state.Writes[key] = Write{signature, name, revision}
 	c.state.Generation++
 	c.log("Secret revision stored", "", "info")

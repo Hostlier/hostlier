@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"crypto/subtle"
 	"net/http"
 	"strings"
 	"time"
@@ -92,11 +93,11 @@ func (c *Controller) telemetryAuthority(r *http.Request) (TelemetryCollector, er
 	if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer hlt_") {
 		return TelemetryCollector{}, model.Err("UNAUTHORIZED", "Collector credential required")
 	}
-	hash := verifier(token)
+	hash := []byte(verifier(token))
 	// Visit the bounded inventory without serializing private credential material.
 	for _, record := range c.state.TelemetryCollectors {
 		// Only a live credential for this runtime may upload observations.
-		if record.Verifier == hash && !record.Revoked && c.opts.Now().Before(record.ExpiresAt) && record.Runtime == c.state.Runtime {
+		if subtle.ConstantTimeCompare([]byte(record.Verifier), hash) == 1 && !record.Revoked && c.opts.Now().Before(record.ExpiresAt) && record.Runtime == c.state.Runtime {
 			return record, nil
 		}
 	}

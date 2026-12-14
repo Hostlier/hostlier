@@ -45,7 +45,9 @@ func (c *Controller) makeResourceResizePlan(r *http.Request, actor string) (any,
 	changes := map[string]any{"resource": planned.Changes, "dependents": c.resourceDependents(body.Name), "maintenanceApproval": "Approval explicitly accepts database interruption; dependent applications may see errors during maintenance"}
 	plan := &Plan{ID: random(), Kind: "resource-resize", ResourceSpec: &planned.Spec, Changes: changes, Actor: actor, ExpiresAt: c.opts.Now().Add(c.opts.PlanTTL).UnixMilli(), Generation: c.state.Generation}
 	plan.Fingerprint = config.Fingerprint(plan)
-	c.state.Plans[plan.ID] = plan
+	if err := c.storePlanLocked(plan); err != nil {
+		return nil, err
+	}
 	return plan, nil
 }
 

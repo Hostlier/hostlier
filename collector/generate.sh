@@ -3,7 +3,7 @@
 set -eu
 cd "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 unset GOOS GOARCH GOARM GOARM64 GOAMD64 CGO_ENABLED GOFLAGS
-export GOTOOLCHAIN=go1.27.3 GOWORK=off
+export GOTOOLCHAIN=go1.27.3 GOWORK=off GOSUMDB=sum.golang.org GOPROXY=https://proxy.golang.org,direct
 mkdir -p dist
 # Generation runs on the laptop architecture. Cross-compilation happens in build.sh.
 go run go.opentelemetry.io/collector/cmd/builder@v0.164.0 \

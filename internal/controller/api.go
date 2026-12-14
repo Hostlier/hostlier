@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
@@ -80,8 +81,8 @@ func (c *Controller) dispatchResponse(r *http.Request, local bool) ([]byte, erro
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	out, err := c.dispatch(r, local)
-	// Read-only requests and stateless function invokes never write the aggregate or incur SQLite synchronization.
-	if err == nil && r.Method != http.MethodGet && r.Method != http.MethodHead && !nonMutatingPost(r) {
+	// Read-only requests, stateless function invokes, and pending poll responses never write the aggregate or incur SQLite synchronization.
+	if err == nil && r.Method != http.MethodGet && r.Method != http.MethodHead && !nonMutatingPost(r) && !nonMutatingPollResult(r, out) {
 		err = c.store.Save(c.state)
 		c.signalJobChange()
 		c.observations.notify()
@@ -99,8 +100,30 @@ func nonMutatingPost(r *http.Request) bool {
 	if r.Method != http.MethodPost {
 		return false
 	}
+	if r.URL.Path == "/v1/fleet-joins/poll" {
+		return true
+	}
 	p := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	return len(p) == 4 && p[0] == "v1" && p[1] == "functions" && p[3] == "invoke"
+}
+
+// nonMutatingPollResult reports whether a public polling endpoint returned a non-mutating status
+// (such as "pending") that must not append audit events or trigger full SQLite persistence.
+func nonMutatingPollResult(r *http.Request, out any) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	if r.URL.Path != "/v1/pairing/poll" && r.URL.Path != "/v1/access/pair/poll" {
+		return false
+	}
+	switch v := out.(type) {
+	case map[string]string:
+		return v["status"] == "pending"
+	case map[string]any:
+		s, _ := v["status"].(string)
+		return s != "" && s != "complete"
+	}
+	return false
 }
 
 // endpointNotFound returns a consistent typed error for unsupported API routes.
@@ -144,9 +167,10 @@ func (c *Controller) authenticate(r *http.Request, local, public bool) (string, 
 			return c.authenticateOAuthBearer(r, auth)
 		}
 		// Check enrolled client records while preserving credential privacy.
+		want := []byte(verifier(auth))
 		for _, client := range c.state.Clients {
-			// Match only live client credential verifiers.
-			if !client.Revoked && client.Verifier == verifier(auth) {
+			// Match only live client credential verifiers in constant time.
+			if !client.Revoked && subtle.ConstantTimeCompare([]byte(client.Verifier), want) == 1 {
 				if err := c.verifyClientAccess(r, client); err != nil {
 					return "", err
 				}
@@ -165,25 +189,9 @@ func (c *Controller) authenticate(r *http.Request, local, public bool) (string, 
 // enrollmentRate limits issuance and polling separately by source host, ignoring source ports.
 func (c *Controller) enrollmentRate(r *http.Request, p []string) error {
 
-	rateKey, _, splitErr := net.SplitHostPort(r.RemoteAddr)
-	// Use the source address directly when no host-port pair is available.
-	if splitErr != nil {
-		rateKey = r.RemoteAddr
-	}
 	// When traffic arrives via the local Caddy/Nginx reverse proxy on loopback, use the
 	// rightmost non-loopback IP from X-Forwarded-For so external clients do not share one bucket.
-	if ip := net.ParseIP(rateKey); ip != nil && ip.IsLoopback() {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			parts := strings.Split(xff, ",")
-			for i := len(parts) - 1; i >= 0; i-- {
-				candidate := strings.TrimSpace(parts[i])
-				if parsed := net.ParseIP(candidate); parsed != nil && !parsed.IsLoopback() {
-					rateKey = parsed.String()
-					break
-				}
-			}
-		}
-	}
+	rateKey := clientSourceIP(r)
 	limit := 60
 	// Keep polling in its own larger budget so it cannot exhaust issuance quota.
 	if len(p) == 3 && p[2] == "poll" {
@@ -254,8 +262,8 @@ func (c *Controller) dispatch(r *http.Request, local bool) (any, error) {
 // routeAPI is reachable only after authentication/preparation checks or durable human approval consumption.
 func (c *Controller) routeAPI(r *http.Request, p []string, actor string) (any, error) {
 	result, err := c.routeAPIAction(r, p, actor)
-	// Audit mutating management requests without appending state events for stateless function invokes.
-	if err == nil && r.Method != "GET" && r.Method != "HEAD" && !nonMutatingPost(r) {
+	// Audit mutating management requests without appending state events for stateless invokes or pending polls.
+	if err == nil && r.Method != "GET" && r.Method != "HEAD" && !nonMutatingPost(r) && !nonMutatingPollResult(r, result) {
 		c.log("Request completed: "+r.Method+" "+r.URL.Path, "", "info")
 		entry := &c.state.Events[len(c.state.Events)-1]
 		entry.Actor = actor
@@ -329,6 +337,9 @@ func emptyBody(r *http.Request) error {
 
 // busy protects applications that already have queued or running work.
 func (c *Controller) busy(name string) bool {
+	if c.volumeRestores[name] {
+		return true
+	}
 	// Inspect accepted operations as well as active state before allowing conflicting work.
 	for _, o := range c.state.Operations {
 		// Report only queued or running operations for the selected application.
@@ -437,9 +448,29 @@ func (c *Controller) authorizeDispatch(r *http.Request, p []string, public, loca
 	return nil
 }
 
-// servePublicSurface separates static and narrowly authenticated registry traffic from management APIs.
+// servePublicSurface isolates relay and tunnel hostnames first, then serves memory, app access, and public ceremonies.
 func (c *Controller) servePublicSurface(w http.ResponseWriter, r *http.Request, local bool) bool {
-	return c.serveMemory(w, r) || c.serveRelay(w, r, local) || c.serveAppAccess(w, r) || c.serveTunnel(w, r, local) || c.serveFusedCallback(w, r) || c.serveOAuthPublic(w, r) || c.serveAccessPage(w, r) || c.serveCollectorRegistry(w, r)
+	return c.serveRelay(w, r, local) || c.serveTunnel(w, r, local) || c.serveMemory(w, r) || c.serveAppAccess(w, r) || c.serveFusedCallback(w, r) || c.serveOAuthPublic(w, r) || c.serveAccessPage(w, r) || c.serveCollectorRegistry(w, r)
+}
+
+// clientSourceIP extracts the client IP for rate limiting, joining all X-Forwarded-For headers when behind a loopback proxy.
+func clientSourceIP(r *http.Request) string {
+	rateKey, _, splitErr := net.SplitHostPort(r.RemoteAddr)
+	if splitErr != nil {
+		rateKey = r.RemoteAddr
+	}
+	if ip := net.ParseIP(rateKey); ip != nil && ip.IsLoopback() {
+		if xff := strings.Join(r.Header.Values("X-Forwarded-For"), ","); xff != "" {
+			parts := strings.Split(xff, ",")
+			for i := len(parts) - 1; i >= 0; i-- {
+				candidate := strings.TrimSpace(parts[i])
+				if parsed := net.ParseIP(candidate); parsed != nil && !parsed.IsLoopback() {
+					return parsed.String()
+				}
+			}
+		}
+	}
+	return rateKey
 }
 
 // verifyClientAccess binds a signed request to both its device identity and deployment scope.

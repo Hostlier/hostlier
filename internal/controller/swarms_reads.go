@@ -8,13 +8,35 @@ import (
 	"hostlier/internal/model"
 )
 
+// cronLogsPath reports whether p targets a cron run log endpoint.
+func cronLogsPath(p []string) bool {
+	_, tail, ok := cronEndpoint(p)
+	return ok && len(tail) == 3 && tail[0] == "runs" && tail[2] == "logs"
+}
+
+// actionAllowsAppReadPath enforces fine-grained read permissions on action-scoped grants.
+func actionAllowsAppReadPath(g *Authorization, p []string) bool {
+	if (len(p) == 4 && p[3] == "logs") || cronLogsPath(p) {
+		return containsName(g.Actions, model.LogsRead)
+	}
+	if len(p) == 4 && p[3] == "usage" {
+		return containsName(g.Actions, model.MetricsRead)
+	}
+	if cronReadPath(p) {
+		return containsName(g.Actions, model.AppsRead) || containsName(g.Actions, model.AppsCron) || containsName(g.Actions, model.SwarmsView) || containsName(g.Actions, model.SwarmsManage)
+	}
+	return containsName(g.Actions, model.AppsRead) || containsName(g.Actions, model.SwarmsView) || containsName(g.Actions, model.SwarmsManage)
+}
+
 // swarmAppReadRoute checks named-app reads against current membership on the selected controller.
 func (c *Controller) swarmAppReadRoute(r *http.Request, p []string, g *Authorization, remote bool) bool {
 	if r.Method != "GET" || !(len(p) == 3 || len(p) == 4 && (p[3] == "logs" || p[3] == "usage") || cronReadPath(p)) {
 		return false
 	}
-	unscopedRead := g.Scope == "actions" && actionGrantUnscoped(g) && ((len(p) == 3 || cronReadPath(p)) && containsName(g.Actions, model.AppsRead) || len(p) == 4 && p[3] == "logs" && containsName(g.Actions, model.LogsRead) || len(p) == 4 && p[3] == "usage" && containsName(g.Actions, model.MetricsRead))
-	if unscopedRead {
+	if g.Scope == "actions" && !actionAllowsAppReadPath(g, p) {
+		return false
+	}
+	if g.Scope == "actions" && actionGrantUnscoped(g) {
 		return c.authorizationLive(g)
 	}
 	if !grantCoversApp(g, p[2]) && !(g.Scope == "actions" && (g.SwarmID != "" || containsName(g.Actions, model.SwarmsView) || containsName(g.Actions, model.SwarmsManage)) && len(g.Apps) == 0 && !sandboxGrant(g)) {

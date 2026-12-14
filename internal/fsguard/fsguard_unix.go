@@ -2,7 +2,10 @@
 
 package fsguard
 
-import "os"
+import (
+	"os"
+	"syscall"
+)
 
 // restrictToOwner applies owner-only permission bits.
 func restrictToOwner(path string, dir bool) error {
@@ -13,13 +16,24 @@ func restrictToOwner(path string, dir bool) error {
 	return os.Chmod(path, 0o600)
 }
 
-// ownerOnly rejects any group or other permission bit.
-func ownerOnly(_ string, info os.FileInfo) (bool, error) {
-	return info.Mode().Perm()&0o077 == 0, nil
+func trustedOwner(info os.FileInfo) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	return stat.Uid == uint32(os.Geteuid()) || stat.Uid == 0
 }
 
-// protectedFromOthers rejects group or other write; sticky ancestors only allow owners to replace entries.
+// ownerOnly rejects foreign owners and any group or other permission bit.
+func ownerOnly(_ string, info os.FileInfo) (bool, error) {
+	return trustedOwner(info) && info.Mode().Perm()&0o077 == 0, nil
+}
+
+// protectedFromOthers rejects foreign owners and group or other write; sticky root/owner ancestors only allow owners to replace entries.
 func protectedFromOthers(_ string, info os.FileInfo, scope Scope) (bool, error) {
+	if !trustedOwner(info) {
+		return false, nil
+	}
 	// Without group or other write bits nobody else can change the path.
 	if info.Mode().Perm()&0o022 == 0 {
 		return true, nil

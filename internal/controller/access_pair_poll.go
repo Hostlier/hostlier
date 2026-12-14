@@ -2,6 +2,7 @@ package controller
 
 import (
 	"crypto/ed25519"
+	"crypto/subtle"
 	"encoding/base64"
 	"hostlier/internal/emailauth"
 	"hostlier/internal/model"
@@ -28,7 +29,7 @@ func (c *Controller) pollCLIPairing(r *http.Request) (any, error) {
 	signature, _ := base64.RawStdEncoding.DecodeString(b.Signature)
 	message := "hostlier-cli-pair-v1|" + c.state.HumanRealm + "|" + p.ID + "|" + p.Challenge
 	// An opaque request ID or browser approval alone cannot collect credentials.
-	if verifier(b.Secret) != p.SecretHash || !ed25519.Verify(key, []byte(message), signature) {
+	if subtle.ConstantTimeCompare([]byte(verifier(b.Secret)), []byte(p.SecretHash)) != 1 || !ed25519.Verify(key, []byte(message), signature) {
 		return nil, model.Err("INVALID_ENROLLMENT", "CLI connection proof is invalid")
 	}
 	// Repeated pending polls neither issue credentials nor consume code attempts.

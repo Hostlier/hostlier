@@ -32,6 +32,18 @@ func init() {
 	relayWSDrainTimeoutNs.Store(int64(10 * time.Second))
 }
 
+// isRelayHost reports whether host belongs to a master-leased relay hostname that must never reach management APIs or gRPC.
+func (c *Controller) isRelayHost(raw string) bool {
+	host := canonicalHost(raw)
+	if host == "" {
+		return false
+	}
+	c.mu.Lock()
+	_, exists := c.state.RelayLeases[host]
+	c.mu.Unlock()
+	return exists
+}
+
 // serveRelay isolates master-leased public hostnames from management routes
 // and forwards requests over the target worker's dedicated reverse HTTP/2 pool.
 func (c *Controller) serveRelay(w http.ResponseWriter, r *http.Request, local bool) bool {
@@ -100,7 +112,11 @@ func headerHasToken(h http.Header, key, token string) bool {
 }
 
 func isWebSocketUpgrade(r *http.Request) bool {
-	return headerHasToken(r.Header, "Connection", "upgrade") && strings.EqualFold(strings.TrimSpace(r.Header.Get("Upgrade")), "websocket")
+	return r.Method == http.MethodGet &&
+		headerHasToken(r.Header, "Connection", "upgrade") &&
+		strings.EqualFold(strings.TrimSpace(r.Header.Get("Upgrade")), "websocket") &&
+		strings.TrimSpace(r.Header.Get("Sec-WebSocket-Key")) != "" &&
+		strings.TrimSpace(r.Header.Get("Sec-WebSocket-Version")) == "13"
 }
 
 func isInternalRelayHeader(k string) bool {
@@ -116,7 +132,7 @@ func stripRelayHeaders(h http.Header) {
 }
 
 func preservedForwardedFor(r *http.Request) string {
-	existing := strings.TrimSpace(r.Header.Get("X-Forwarded-For"))
+	existing := strings.TrimSpace(strings.Join(r.Header.Values("X-Forwarded-For"), ", "))
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		ip = r.RemoteAddr
@@ -430,11 +446,14 @@ func (c *Controller) workerServeRelayWebSocket(w http.ResponseWriter, r *http.Re
 	}
 	defer upConn.Close()
 
-	method := r.Header.Get(relayOriginMethodHeader)
-	if method == "" || method == http.MethodConnect {
-		method = http.MethodGet
+	outURL := &url.URL{
+		Scheme:   "http",
+		Host:     target,
+		Path:     r.URL.Path,
+		RawPath:  r.URL.RawPath,
+		RawQuery: r.URL.RawQuery,
 	}
-	outReq, err := http.NewRequest(method, "http://"+target+r.URL.RequestURI(), nil)
+	outReq, err := http.NewRequest(http.MethodGet, outURL.String(), nil)
 	if err != nil {
 		http.Error(w, "Bad request", http.StatusBadRequest)
 		return

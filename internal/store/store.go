@@ -5,6 +5,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -21,13 +22,16 @@ import (
 // ErrStateLocked indicates another controller process currently owns controller.lock.
 var ErrStateLocked = errors.New("controller state is already locked")
 
-// Store owns the exclusive writer lock and authenticated encryption state.
+// Store owns the exclusive writer lock and authenticated post-quantum encryption state.
 type Store struct {
-	db     *sql.DB
-	dir    string
-	lock   *os.File
-	aead   cipher.AEAD
-	macKey []byte
+	db      *sql.DB
+	dir     string
+	lock    *os.File
+	aead    cipher.AEAD // legacy v1 AES-256-GCM fallback for backwards-compatible reads
+	macKey  []byte
+	pqKey   *mlkem.DecapsulationKey1024
+	encKey  []byte
+	blobKey []byte
 }
 
 // Open locks state, loads its original encryption key and decodes the durable snapshot.
@@ -53,6 +57,11 @@ func Open(dir string, state any) (*Store, error) {
 	}
 	s.aead, err = cipher.NewGCM(block)
 	// Require authenticated GCM encryption before accepting state.
+	if err != nil {
+		return fail(err)
+	}
+	s.pqKey, s.encKey, s.blobKey, err = initPostQuantumKeys(key)
+	// Require post-quantum ML-KEM-1024 and HKDF-SHA512 subkeys before opening state.
 	if err != nil {
 		return fail(err)
 	}
@@ -107,18 +116,18 @@ func saveSnapshot(tx *sql.Tx, data []byte) error {
 	return archiveActivity(tx, data)
 }
 
-// Encrypt seals a secret with a fresh nonce and authenticated encryption.
+// Encrypt seals a secret using hybrid post-quantum ML-KEM-1024 + HKDF-SHA512 + AES-256-GCM.
 func (s *Store) Encrypt(value string) (string, error) {
-	nonce := make([]byte, s.aead.NonceSize())
-	// Never reuse a nonce when secure random generation fails.
-	if _, err := rand.Read(nonce); err != nil {
-		return "", err
-	}
-	return base64.StdEncoding.EncodeToString(s.aead.Seal(nonce, nonce, []byte(value), nil)), nil
+	return s.EncryptWithAAD(value, nil)
 }
 
-// Decrypt validates and authenticates an encrypted record before returning plaintext.
+// Decrypt validates and authenticates either a hybrid post-quantum record or a legacy v1 record.
 func (s *Store) Decrypt(value string) (string, error) {
+	return s.DecryptWithAAD(value, nil)
+}
+
+// decryptLegacy authenticates pre-PQ v1 AES-256-GCM records for seamless upgrades.
+func (s *Store) decryptLegacy(value string) (string, error) {
 	raw, err := base64.StdEncoding.DecodeString(value)
 	// Reject invalid base64 before attempting authenticated decryption.
 	if err != nil {

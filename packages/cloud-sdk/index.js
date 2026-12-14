@@ -388,7 +388,7 @@ export async function createHostlierCloud(options) {
     } else if (project.endpoints && Object.keys(project.endpoints).length) {
       const names = Object.keys(project.endpoints).sort();
       const primary = project.primaryEndpoint || ['http', 'main', 'default'].find(name => name in project.endpoints) || names[0];
-      for (const endpointName of Object.keys(routes)) if (!(endpointName in project.endpoints)) throw new Error('Route names an unknown endpoint');
+      for (const endpointName of Object.keys(routes)) if (!Object.hasOwn(project.endpoints, endpointName)) throw new Error('Route names an unknown endpoint');
       for (const [endpointName, endpoint] of Object.entries(project.endpoints)) {
         if (endpoint.exposure !== 'public' && endpoint.exposure !== 'internal') continue;
         let address = endpointName === primary ? route ?? routes[endpointName] : routes[endpointName];

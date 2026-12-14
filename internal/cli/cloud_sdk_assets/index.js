@@ -31971,14 +31971,15 @@ var require_src3 = __commonJS({
 // packages/cloud-sdk/index.js
 var import_yaml4 = __toESM(require_dist(), 1);
 import { createHash as createHash4 } from "node:crypto";
-import { mkdir as mkdir2, open as open3, readFile as readFile3, rename, rm as rm2, writeFile } from "node:fs/promises";
+import { mkdir as mkdir2, open as open4, readFile as readFile3, rename, rm as rm2, writeFile } from "node:fs/promises";
 import { dirname as dirname2, join as join2, resolve as resolve2 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 // packages/cloud-sdk/controller.js
 var import_yaml = __toESM(require_dist(), 1);
 import { createHash, createPrivateKey, createPublicKey, randomBytes, sign, timingSafeEqual } from "node:crypto";
-import { lstat, readFile, stat } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
+import { lstat, open, readFile } from "node:fs/promises";
 import { basename, isAbsolute } from "node:path";
 
 // packages/cloud-sdk/grpc.js
@@ -32166,11 +32167,18 @@ async function controllerConnection({ credentialFile, socketPath, allowInsecureL
     if (!info.isSocket() || info.mode & 63) throw new Error("Hostlier controller socket must be private");
   } else {
     if (typeof credentialFile !== "string" || !credentialFile) throw new Error("credentialFile is required for direct Hostlier access");
-    const info = await stat(credentialFile);
-    if (!info.isFile() || info.mode & 63) throw new Error("Hostlier credential file must be private (mode 0600)");
+    const fd = await open(credentialFile, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW || 0));
+    let rawCredential;
+    try {
+      const info = await fd.stat();
+      if (!info.isFile() || info.mode & 63) throw new Error("Hostlier credential file must be private (mode 0600)");
+      rawCredential = await fd.readFile("utf8");
+    } finally {
+      await fd.close();
+    }
     let settings;
     try {
-      settings = JSON.parse(await readFile(credentialFile, "utf8"));
+      settings = JSON.parse(rawCredential);
     } catch (cause) {
       throw new Error("Invalid Hostlier credential file", { cause });
     }
@@ -32297,7 +32305,10 @@ async function controllerRunner(options) {
     } else if (command === "deploy" || command === "update") {
       const path = flagValue(args, "--file");
       if (!path) throw new Error("Hostlier project file required");
-      const project = import_yaml.default.parse(await readFile(path, "utf8"));
+      const source = await readFile(path, "utf8");
+      const document = import_yaml.default.parseDocument(source, { uniqueKeys: true, strict: true });
+      const project = document.toJS({ maxAliasCount: 0 });
+      if (document.errors.length || document.warnings.length || !project || typeof project !== "object") throw new Error("Invalid Hostlier cloud project");
       return plan(project, command, signal);
     } else if (command === "scale") {
       const cpu = flagValue(args, "--cpu");
@@ -32904,6 +32915,9 @@ async function expandProjectVars(project, options = {}) {
       const out = {};
       for (const [rawKey, rawVal] of Object.entries(value)) {
         const key = rawKey.includes("${{") ? valueAsString(await expandString(rawKey, [""], false, false), rawKey) : rawKey;
+        if (key === "__proto__" || key === "constructor" || key === "prototype") {
+          throw new Error(`Unsafe project key ${key}`);
+        }
         const childInSecrets = inSecrets || atProject && key === "secrets";
         const childAllowSecret = allowSecret || childInSecrets;
         out[key] = await expandValue(rawVal, [...path, key], childInSecrets, childAllowSecret);
@@ -32921,7 +32935,7 @@ async function expandProjectVars(project, options = {}) {
 
 // packages/cloud-sdk/memory.js
 import { createHash as createHash2, createHmac } from "node:crypto";
-import { open } from "node:fs/promises";
+import { open as open2 } from "node:fs/promises";
 var exportName = "[a-z][a-z0-9-]{0,62}";
 var davPath = new RegExp(`^/memory/webdav/${exportName}/${exportName}/$`);
 var s3Path = new RegExp(`^/memory/s3/${exportName}$`);
@@ -32954,7 +32968,7 @@ x-amz-date:${timestamp}
   };
 }
 async function openHostlierMemory({ grantFile, controllerUrl, protocol = "webdav", allowInsecureLocalhost = false } = {}) {
-  const file = await open(grantFile, "r");
+  const file = await open2(grantFile, "r");
   let grant;
   try {
     const info = await file.stat();
@@ -33007,7 +33021,7 @@ async function openHostlierMemory({ grantFile, controllerUrl, protocol = "webdav
 var import_yaml3 = __toESM(require_dist(), 1);
 import { spawn } from "node:child_process";
 import { createHash as createHash3, randomBytes as randomBytes2 } from "node:crypto";
-import { link, lstat as lstat2, mkdir, open as open2, readFile as readFile2, readdir, rm } from "node:fs/promises";
+import { link, lstat as lstat2, mkdir, open as open3, readFile as readFile2, readdir, rm } from "node:fs/promises";
 import { dirname, isAbsolute as isAbsolute2, join, posix, resolve } from "node:path";
 import { createInterface } from "node:readline";
 var memoryName = /^[a-z][a-z0-9-]{0,62}$/;
@@ -33118,7 +33132,7 @@ async function openHostlierMemoryController(options = {}) {
       const path = grantPath(name);
       if (!named(exportName2) || typeof output !== "string" || !output || typeof readOnly !== "boolean" || !Number.isInteger(durationSeconds) || durationSeconds < 60 || durationSeconds > 2592e3) throw new Error("Grant requires an export, an output file, and durationSeconds from 60 to 2592000");
       const credentialsFile = resolve(output);
-      const file = await open2(credentialsFile, "wx", 384);
+      const file = await open3(credentialsFile, "wx", 384);
       let grant, saved = false;
       try {
         grant = await api.approved("POST", path, { export: exportName2, readOnly, durationSeconds }, signal);
@@ -33183,7 +33197,7 @@ async function startHostlierMemory(options = {}) {
   await mkdir(stateDirectory, { recursive: true, mode: 448 });
   if (!options.configPath) {
     const candidate = join(dirname(configPath), ".memory-config-" + randomBytes2(12).toString("hex"));
-    const file = await open2(candidate, "wx", 384);
+    const file = await open3(candidate, "wx", 384);
     try {
       try {
         await file.writeFile(JSON.stringify({ version: 1, domains: [hostname] }) + "\n");
@@ -33459,7 +33473,7 @@ async function atomicWrite(path, value) {
 async function locked(directory, task) {
   await mkdir2(directory, { recursive: true, mode: 448 });
   const lockPath = join2(directory, ".lock");
-  const lock = await open3(lockPath, "wx", 384).catch((error) => {
+  const lock = await open4(lockPath, "wx", 384).catch((error) => {
     if (error.code === "EEXIST") throw new Error("This instance is already being changed; inspect its operation before retrying");
     throw error;
   });
@@ -33625,7 +33639,7 @@ async function createHostlierCloud(options) {
     } else if (project.endpoints && Object.keys(project.endpoints).length) {
       const names = Object.keys(project.endpoints).sort();
       const primary = project.primaryEndpoint || ["http", "main", "default"].find((name2) => name2 in project.endpoints) || names[0];
-      for (const endpointName of Object.keys(routes)) if (!(endpointName in project.endpoints)) throw new Error("Route names an unknown endpoint");
+      for (const endpointName of Object.keys(routes)) if (!Object.hasOwn(project.endpoints, endpointName)) throw new Error("Route names an unknown endpoint");
       for (const [endpointName, endpoint] of Object.entries(project.endpoints)) {
         if (endpoint.exposure !== "public" && endpoint.exposure !== "internal") continue;
         let address = endpointName === primary ? route ?? routes[endpointName] : routes[endpointName];

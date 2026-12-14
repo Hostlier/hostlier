@@ -61,23 +61,39 @@ func (c *Controller) deployRuntimeFused(r *http.Request, name string) (any, erro
 	}
 	// Rotate expired management authority before publishing a version, retaining it only on the controller.
 	if !prior.ExpiresAt.After(c.opts.Now().Add(time.Minute)) {
-		if err := c.rotateFused(r, prior, &private); err != nil {
+		if err := c.rotateFused(r, name, prior, &private); err != nil {
 			return nil, err
+		}
+		prior = c.state.FusedConnections[name]
+		if prior == nil || prior.Status != "connected" || prior.Runtime == nil {
+			return nil, model.Err("FUSED_OAUTH", "Connection was modified or disconnected")
 		}
 	}
 	body, _ := json.Marshal(map[string]string{"manifest": input.Manifest})
 	var response fusedRuntimeResult
+	deployURL := private.Metadata.Issuer + "/oauth/runtime/deploy"
+	accessToken := private.Tokens.AccessToken
 	// Engine enforces the family, operations, provider versions and approved bucket ceiling on every update.
-	if err := engineoauth.Request(r.Context(), "POST", private.Metadata.Issuer+"/oauth/runtime/deploy", private.Tokens.AccessToken, "application/json", strings.NewReader(string(body)), &response); err != nil {
+	if err := c.unlockedEngineCall(func() error {
+		return engineoauth.Request(r.Context(), "POST", deployURL, accessToken, "application/json", strings.NewReader(string(body)), &response)
+	}); err != nil {
 		return nil, model.Err("FUSED_OAUTH", err.Error()+"; inspect the Fused app before retrying an uncertain deployment; broader access needs new consent")
 	}
+	// Re-verify live connection and secret slot after releasing c.mu during the outbound Engine request.
+	current := c.state.FusedConnections[name]
+	if current == nil || current.Status != "connected" || current.Runtime == nil || current.AppFamilyID != prior.AppFamilyID {
+		return nil, model.Err("FUSED_OAUTH", "Connection was modified or disconnected during deployment")
+	}
+	if err := c.runtimeSecretAvailable(input.SecretName); err != nil {
+		return nil, err
+	}
 	// A successful upstream response must still prove this exact app and approved routing scope.
-	if !response.valid(digest) || response.AppFamilyID != prior.AppFamilyID || !sameRuntimeBuckets(prior, response) {
+	if !response.valid(digest) || response.AppFamilyID != current.AppFamilyID || !sameRuntimeBuckets(current, response) {
 		return nil, model.Err("FUSED_OAUTH", "Deployment response does not match this app's consent")
 	}
 	connection.AppID = response.AppID
 	// Save both the new credential and public version binding as one durable controller transaction.
-	if err := c.completeRuntimeDeployment(name, prior, private, connection, response); err != nil {
+	if err := c.completeRuntimeDeployment(name, current, private, connection, response); err != nil {
 		return nil, err
 	}
 	return runtimeDeploymentStatus(name, c.state.FusedConnections[name]), nil
@@ -116,7 +132,7 @@ func (c *Controller) completeRuntimeDeployment(name string, prior *FusedOAuthCon
 		return err
 	}
 	revision, generation := random(), c.state.Generation
-	c.state.Secrets[connection.TokenSecret] = &Secret{Current: revision, Revisions: map[string]string{revision: encrypted}}
+	c.state.Secrets[connection.TokenSecret] = &Secret{Current: revision, Revisions: map[string]string{revision: encrypted}, FusedRuntimeToken: true}
 	c.state.FusedConnections[name] = &next
 	c.state.Generation++
 	// Disk failure must not expose an update that cannot survive controller restart.

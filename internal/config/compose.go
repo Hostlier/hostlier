@@ -45,9 +45,46 @@ func validateBindMounts(p model.Project) error {
 	return nil
 }
 
-// serverBindPath excludes implicit directories, traversal and platform-dependent path expansion.
+// deniedServerBindPrefixes blocks sensitive host system, kernel, runtime, and controller state trees from container bind mounts.
+var deniedServerBindPrefixes = []string{
+	"/etc",
+	"/proc",
+	"/sys",
+	"/dev",
+	"/run",
+	"/var/run",
+	"/boot",
+	"/root",
+	"/usr",
+	"/bin",
+	"/sbin",
+	"/lib",
+	"/lib64",
+	"/var/lib/hostlier",
+	"/var/lib/rancher",
+	"/etc/rancher",
+	"/private/etc",
+	"/private/var/run",
+	"/System",
+	"/Library",
+}
+
+// AllowedServerBindPath validates that a canonical absolute host path is outside denied system and controller directories.
+func AllowedServerBindPath(value string) bool {
+	if !strings.HasPrefix(value, "/") || value == "/" || path.Clean(value) != value || strings.ContainsAny(value, "\x00$\\") {
+		return false
+	}
+	for _, prefix := range deniedServerBindPrefixes {
+		if value == prefix || strings.HasPrefix(value, prefix+"/") {
+			return false
+		}
+	}
+	return true
+}
+
+// serverBindPath excludes implicit directories, traversal, platform-dependent expansion, and sensitive host trees.
 func serverBindPath(value string) bool {
-	return strings.HasPrefix(value, "/") && value != "/" && path.Clean(value) == value && !strings.ContainsAny(value, "\x00$\\")
+	return AllowedServerBindPath(value)
 }
 
 // validateSharedNetworks bounds namespace memberships and rejects ambiguous aliases across networks.

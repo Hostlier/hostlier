@@ -204,6 +204,10 @@ func (x *controllerInfraExecutor) restoreVolume(ctx context.Context, owner, appN
 		c.mu.Unlock()
 		return nil, model.Err("APP_BUSY", "Stop the application before restoring its volume")
 	}
+	if _, ok := app.Spec.Volumes[volName]; !ok {
+		c.mu.Unlock()
+		return nil, model.Err("NOT_FOUND", "Declared volume not found on application")
+	}
 	vb, ok := c.state.VolumeBackups[backupID]
 	if !ok || vb.Application != app.Name || vb.Volume != volName {
 		c.mu.Unlock()
@@ -215,9 +219,19 @@ func (x *controllerInfraExecutor) restoreVolume(ctx context.Context, owner, appN
 		return nil, model.Err("UNSUPPORTED_OPERATION", "Volume restore unavailable on this runtime")
 	}
 	targetApp := app.Name
+	if err := c.reserveVolumeRestoreLocked(targetApp); err != nil {
+		c.mu.Unlock()
+		return nil, err
+	}
 	blobName := vb.ID + ".volbackup"
 	resolvedID := vb.ID
 	c.mu.Unlock()
+
+	defer func() {
+		c.mu.Lock()
+		c.releaseVolumeRestoreLocked(targetApp)
+		c.mu.Unlock()
+	}()
 
 	// Decrypt outside c.mu so large volume restores do not stall controller RPCs.
 	spool, spoolPath, cleanup, err := c.newBackupSpoolFile("wf-vol-restore-*.tar")
@@ -235,13 +249,29 @@ func (x *controllerInfraExecutor) restoreVolume(ctx context.Context, owner, appN
 	}
 
 	c.execMu.Lock()
-	src, openErr := os.Open(spoolPath)
+	c.mu.Lock()
+	currentApp := c.state.Applications[targetApp]
+	var verifyErr error
+	if currentApp == nil || currentApp.Status == "deleted" {
+		verifyErr = model.Err("NOT_FOUND", "Application no longer exists")
+	} else if _, hasVol := currentApp.Spec.Volumes[volName]; !hasVol {
+		verifyErr = model.Err("NOT_FOUND", "Declared volume no longer exists on application")
+	} else if currentApp.Status != "stopped" && model.DesiredReplicas(currentApp.Spec) > 0 {
+		verifyErr = model.Err("APP_BUSY", "Application is no longer stopped; aborting volume restore")
+	}
+	c.mu.Unlock()
+
 	var restoreErr error
-	if openErr != nil {
-		restoreErr = openErr
+	if verifyErr != nil {
+		restoreErr = verifyErr
 	} else {
-		restoreErr = mgr.RestoreVolumeFrom(ctx, targetApp, volName, src, size)
-		src.Close()
+		src, openErr := os.Open(spoolPath)
+		if openErr != nil {
+			restoreErr = openErr
+		} else {
+			restoreErr = mgr.RestoreVolumeFrom(ctx, targetApp, volName, src, size)
+			src.Close()
+		}
 	}
 	c.execMu.Unlock()
 	if restoreErr != nil {

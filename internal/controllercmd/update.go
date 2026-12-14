@@ -4,7 +4,9 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -35,6 +37,10 @@ const (
 )
 
 var releaseTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$`)
+
+// releaseSigningPublicKeyHex may be injected at link time (-ldflags) or overridden via
+// HOSTLIER_RELEASE_SIGNING_PUBKEY to require Ed25519 detached signatures over release checksums.
+var releaseSigningPublicKeyHex string
 
 // githubAsset is trusted only after the official API and every asset coordinate are checked.
 type githubAsset struct {
@@ -180,15 +186,25 @@ func startVerifiedInit(ctx context.Context, executable string, installed install
 	return command.Run()
 }
 
-// withoutGitHubTokens keeps release credentials out of the installer process.
+// withoutGitHubTokens keeps release and ambient cloud/API credentials out of the installer process.
 func withoutGitHubTokens(environment []string) []string {
 	filtered := make([]string, 0, len(environment))
 	for _, entry := range environment {
-		if !strings.HasPrefix(entry, "GH_TOKEN=") && !strings.HasPrefix(entry, "GITHUB_TOKEN=") {
-			filtered = append(filtered, entry)
+		key, _, ok := strings.Cut(entry, "=")
+		if !ok || isSensitiveUpdateEnv(key) {
+			continue
 		}
+		filtered = append(filtered, entry)
 	}
 	return filtered
+}
+
+func isSensitiveUpdateEnv(key string) bool {
+	switch key {
+	case "GH_TOKEN", "GITHUB_TOKEN", "HOSTLIER_TOKEN", "HOSTLIER_API_KEY", "HOSTLIER_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY":
+		return true
+	}
+	return strings.HasPrefix(key, "AWS_") || strings.HasPrefix(key, "FUSED_")
 }
 
 // installedUpdateTarget preserves the existing hostname, proxy and runtime on upgrade.
@@ -324,6 +340,9 @@ func downloadControllerBundle(ctx context.Context, client *http.Client, release 
 	}
 	data, err := os.ReadFile(checksumPath)
 	if err != nil {
+		return "", err
+	}
+	if err = verifyReleaseSignature(ctx, client, release, name, data, stage); err != nil {
 		return "", err
 	}
 	want, err := parseReleaseChecksum(data, name)
@@ -485,4 +504,68 @@ func extractControllerFile(reader io.Reader, destination string, size int64, exe
 func checkedGitHubURL(raw, expectedHost, expectedPath string) bool {
 	parsed, err := url.Parse(raw)
 	return err == nil && parsed.Scheme == "https" && parsed.Host == expectedHost && parsed.Path == expectedPath && parsed.RawQuery == "" && parsed.Fragment == "" && parsed.User == nil
+}
+
+// releaseSigningKey returns the configured Ed25519 public key for detached checksum verification.
+func releaseSigningKey() (ed25519.PublicKey, bool, error) {
+	raw := strings.TrimSpace(releaseSigningPublicKeyHex)
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv("HOSTLIER_RELEASE_SIGNING_PUBKEY"))
+	}
+	if raw == "" {
+		return nil, false, nil
+	}
+	key, err := hex.DecodeString(raw)
+	if err != nil || len(key) != ed25519.PublicKeySize {
+		return nil, true, errors.New("invalid Hostlier release signing public key")
+	}
+	return ed25519.PublicKey(key), true, nil
+}
+
+// verifyReleaseSignature enforces detached Ed25519 verification over <archive>.sha256 when a
+// release signing public key is configured (via build ldflags or HOSTLIER_RELEASE_SIGNING_PUBKEY).
+func verifyReleaseSignature(ctx context.Context, client *http.Client, release githubRelease, archiveName string, checksumData []byte, stage string) error {
+	pub, configured, err := releaseSigningKey()
+	if err != nil {
+		return err
+	}
+	if !configured {
+		return nil
+	}
+	sigAsset, err := checkedReleaseAsset(release, archiveName+".sha256.sig")
+	if err != nil {
+		return errors.New("release signing key is configured but detached .sha256.sig asset is missing or invalid")
+	}
+	sigPath := filepath.Join(stage, sigAsset.Name)
+	if err := fetchReleaseAsset(ctx, client, sigAsset, sigPath, 1024); err != nil {
+		return fmt.Errorf("download release signature: %w", err)
+	}
+	rawSig, err := os.ReadFile(sigPath)
+	if err != nil {
+		return err
+	}
+	sig, err := decodeReleaseSignature(rawSig)
+	if err != nil || !ed25519.Verify(pub, checksumData, sig) {
+		return errors.New("release Ed25519 signature verification failed")
+	}
+	return nil
+}
+
+// decodeReleaseSignature accepts raw 64-byte, hex-encoded, or base64-encoded Ed25519 signatures.
+func decodeReleaseSignature(raw []byte) ([]byte, error) {
+	if len(raw) == ed25519.SignatureSize {
+		return raw, nil
+	}
+	text := strings.TrimSpace(string(raw))
+	if len(text) == ed25519.SignatureSize*2 {
+		if decoded, err := hex.DecodeString(text); err == nil && len(decoded) == ed25519.SignatureSize {
+			return decoded, nil
+		}
+	}
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding} {
+		if decoded, err := enc.DecodeString(text); err == nil && len(decoded) == ed25519.SignatureSize {
+			return decoded, nil
+		}
+	}
+	return nil, errors.New("invalid Ed25519 signature encoding")
 }

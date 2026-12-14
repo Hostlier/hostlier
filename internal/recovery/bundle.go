@@ -4,6 +4,7 @@ package recovery
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,7 +14,7 @@ import (
 )
 
 const MaxPlain = 90 << 20
-const MaxObject = MaxPlain + 1024
+const MaxObject = MaxPlain + 4096
 
 // Bundle authenticates native bytes together with engine, immutable image and restore evidence.
 type Bundle struct {
@@ -30,7 +31,8 @@ type Bundle struct {
 // Digest binds bytes without disclosing database content in public receipts.
 func Digest(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }
 
-// Seal uses an independently supplied recovery key; controller state alone cannot decrypt an offsite object.
+// Seal uses an independently supplied recovery key with hybrid ML-KEM-1024 + HKDF-SHA512 + AES-256-GCM;
+// controller state alone cannot decrypt an offsite object.
 func Seal(key []byte, b Bundle) ([]byte, error) {
 	b.Version = 1
 	b.SHA256 = Digest(b.Data)
@@ -39,13 +41,8 @@ func Seal(key []byte, b Bundle) ([]byte, error) {
 	if err != nil || len(plain) > MaxPlain {
 		return nil, errors.New("backup bundle too large")
 	}
-	block, err := aes.NewCipher(key)
+	aead, kemCT, err := sealRecoveryDEK(key, "hostlier-database-backup-pq1")
 	// Only explicit 256-bit recovery keys are accepted.
-	if err != nil || len(key) != 32 {
-		return nil, errors.New("invalid recovery key")
-	}
-	aead, err := cipher.NewGCM(block)
-	// Encryption setup failure cannot publish plaintext.
 	if err != nil {
 		return nil, err
 	}
@@ -55,16 +52,46 @@ func Seal(key []byte, b Bundle) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := append([]byte("HOSTLIER-S3-v1\x00"), nonce...)
-	return aead.Seal(out, nonce, plain, []byte("hostlier-database-backup-v1")), nil
+	kemHash := sha256.Sum256(kemCT)
+	aad := append([]byte("hostlier-database-backup-pq1\x00"), kemHash[:]...)
+	out := make([]byte, 0, len(bundlePQ1Magic)+len(kemCT)+len(nonce)+len(plain)+aead.Overhead())
+	out = append(out, bundlePQ1Magic...)
+	out = append(out, kemCT...)
+	out = append(out, nonce...)
+	return aead.Seal(out, nonce, plain, aad), nil
 }
 
-// Open checks authenticated metadata and content before any imported backup becomes visible.
+// Open checks authenticated metadata and content (supporting both hybrid PQ1 and legacy v1 envelopes)
+// before any imported backup becomes visible.
 func Open(key, data []byte) (Bundle, error) {
 	var b Bundle
+	if len(data) > MaxObject {
+		return b, errors.New("invalid backup envelope")
+	}
+	if len(data) >= len(bundlePQ1Magic)+mlkem.CiphertextSize1024+28 && string(data[:len(bundlePQ1Magic)]) == bundlePQ1Magic {
+		off := len(bundlePQ1Magic)
+		kemCT := data[off : off+mlkem.CiphertextSize1024]
+		off += mlkem.CiphertextSize1024
+		nonce := data[off : off+12]
+		ct := data[off+12:]
+		aead, err := openRecoveryDEK(key, kemCT, "hostlier-database-backup-pq1")
+		if err != nil {
+			return b, err
+		}
+		kemHash := sha256.Sum256(kemCT)
+		aad := append([]byte("hostlier-database-backup-pq1\x00"), kemHash[:]...)
+		plain, err := aead.Open(nil, nonce, ct, aad)
+		if err != nil {
+			return b, errors.New("backup authentication failed")
+		}
+		if !validBundle(plain, &b) {
+			return Bundle{}, errors.New("invalid backup content")
+		}
+		return b, nil
+	}
 	prefix := []byte("HOSTLIER-S3-v1\x00")
 	// Reject malformed objects before creating a decryptor.
-	if len(data) < len(prefix)+28 || len(data) > MaxObject || string(data[:len(prefix)]) != string(prefix) {
+	if len(data) < len(prefix)+28 || string(data[:len(prefix)]) != string(prefix) {
 		return b, errors.New("invalid backup envelope")
 	}
 	block, err := aes.NewCipher(key)

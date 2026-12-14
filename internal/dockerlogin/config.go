@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -85,10 +86,10 @@ func (s *Source) Lookup(ctx context.Context, registry string) (Credential, bool,
 	return inlineCredential(cfg.Auths, server)
 }
 
-// readConfig bounds local config reads and treats only absence as an anonymous configuration.
+// readConfig bounds local config reads, refuses symlinks, verifies owner UID, and treats only absence as anonymous.
 func (s *Source) readConfig() (dockerConfig, error) {
 	var cfg dockerConfig
-	file, err := os.OpenFile(filepath.Join(s.Directory, "config.json"), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	file, err := os.OpenFile(filepath.Join(s.Directory, "config.json"), os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	// A server without a Docker login continues to support public images.
 	if os.IsNotExist(err) {
 		return cfg, nil
@@ -102,6 +103,13 @@ func (s *Source) readConfig() (dockerConfig, error) {
 	// Devices and huge files are not valid Docker login configurations.
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
 		return cfg, failure("Docker config must be a regular file smaller than 1 MiB")
+	}
+	if s.UID != "" {
+		wantUID, parseErr := strconv.ParseUint(s.UID, 10, 32)
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if parseErr != nil || !ok || stat.Uid != uint32(wantUID) {
+			return cfg, failure("Docker config must be owned by the configured server user")
+		}
 	}
 	raw, err := io.ReadAll(io.LimitReader(file, 1<<20+1))
 	// Reject truncated, oversized or malformed configuration before credential selection.

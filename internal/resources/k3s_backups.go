@@ -196,11 +196,7 @@ func (m *K3sManager) backupEngine(ctx context.Context, item record, c model.Reso
 	case "postgres":
 		data, err = m.engineExec(ctx, item, `IFS= read -r PGPASSWORD; export PGPASSWORD; exec pg_dump -h 127.0.0.1 -U hostlier -d app --format=custom --no-owner --no-acl`, []byte(c.Password+"\n"))
 	case "redis":
-		_, err = m.engineExec(ctx, item, `IFS= read -r REDISCLI_AUTH; export REDISCLI_AUTH; exec redis-cli --user hostlier --rdb /tmp/hostlier-backup.rdb`, []byte(c.Password+"\n"))
-		// Read snapshot bytes only after Redis finishes generating its native RDB dump.
-		if err == nil {
-			data, err = m.engineExec(ctx, item, `cat /tmp/hostlier-backup.rdb`, nil)
-		}
+		data, err = m.engineExec(ctx, item, `umask 077; trap 'rm -f /tmp/hostlier-backup.rdb' EXIT; IFS= read -r REDISCLI_AUTH; export REDISCLI_AUTH; redis-cli --user hostlier --rdb /tmp/hostlier-backup.rdb >/dev/null && cat /tmp/hostlier-backup.rdb`, []byte(c.Password+"\n"))
 	case "neo4j":
 		// Dump the selected Neo4j database and read its native dump from the helper pod.
 		data, err = m.maintenance(ctx, item, c, func(helper string) ([]byte, error) {

@@ -31,8 +31,9 @@ func (c *Controller) secretCreationAllowed(g *Authorization, a *HumanApproval) b
 func (c *Controller) applySecretCreationAuthorization(a *HumanApproval) bool {
 	// Each grant must independently authorize the entire request.
 	for _, g := range c.state.Authorizations {
-		// Creation cannot borrow authority from another device or expired grant.
-		if g.Device != a.Actor || !c.authorizationLive(g) || !c.secretCreationAllowed(g, a) {
+		// Creation cannot borrow authority from another device, exhausted grant, or expired grant.
+		// Secret creation has its own finite CreateSecrets name bound rather than consuming deployment uses.
+		if g.Device != a.Actor || !c.authorizationLive(g) || !g.hasRemainingUse() || !c.secretCreationAllowed(g, a) {
 			continue
 		}
 		a.Status, a.Approver, a.CredentialID = "approved", g.KeyFingerprint, g.KeyFingerprint

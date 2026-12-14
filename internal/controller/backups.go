@@ -116,6 +116,8 @@ func (c *Controller) backupBytes(id string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+const maxInlineBackupExportBytes = 32 << 20
+
 // backupExport exposes backup bytes only through the authenticated export route,
 // enforcing strict service ownership isolation when the backup belongs to a service.
 func (c *Controller) backupExport(r *http.Request, p []string, actor string) (any, error) {
@@ -131,12 +133,25 @@ func (c *Controller) backupExport(r *http.Request, p []string, actor string) (an
 	if !c.actorCanAccessBackup(actor, record) {
 		return nil, model.Err("SCOPE_DENIED", "Backup is exclusively owned by another service")
 	}
-	data, err := c.backupBytes(record.ID)
+	if record.Size > maxInlineBackupExportBytes {
+		return nil, model.Err("BACKUP_TOO_LARGE", "Backup exceeds 32 MiB inline export limit; use chunked export instead")
+	}
+	backupID := record.ID
+	// Decrypt outside c.mu so large exports do not block controller RPCs.
+	c.wg.Add(1)
+	c.mu.Unlock()
+	var buf bytes.Buffer
+	_, err := c.store.DecryptBlobToWriter(backupID+".backup", &buf)
+	c.mu.Lock()
+	c.wg.Done()
 	// Reject this path: Backup could not be read.
 	if err != nil {
 		return nil, model.Err("BACKUP_UNAVAILABLE", "Backup could not be read")
 	}
-	out := map[string]any{"data": base64.StdEncoding.EncodeToString(data), "name": record.Name, "type": record.Type, "backupId": record.ID}
+	if int64(buf.Len()) > maxInlineBackupExportBytes {
+		return nil, model.Err("BACKUP_TOO_LARGE", "Backup exceeds 32 MiB inline export limit; use chunked export instead")
+	}
+	out := map[string]any{"data": base64.StdEncoding.EncodeToString(buf.Bytes()), "name": record.Name, "type": record.Type, "backupId": record.ID}
 	if record.OwnerApplication != "" {
 		out["ownerApplication"] = record.OwnerApplication
 	}

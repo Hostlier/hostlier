@@ -54,7 +54,8 @@ func prepareCollector(spec model.CollectorDeployment) (preparedCollector, error)
 
 // collectorOrigin permits the same authenticated HTTPS origin for image and telemetry delivery.
 func collectorOrigin(u *url.URL) bool {
-	return u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && (u.Path == "" || u.Path == "/")
+	h := u.Hostname()
+	return u.Scheme == "https" && h != "" && h != "." && h != ".." && !strings.Contains(u.Host, "..") && u.User == nil && u.RawQuery == "" && u.Fragment == "" && (u.Path == "" || u.Path == "/")
 }
 
 // prepareConfig validates bounded YAML and installs optional explicit exporter trust.

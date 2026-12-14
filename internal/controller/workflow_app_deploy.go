@@ -2,8 +2,10 @@ package controller
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"net/http"
+	"strings"
 
 	"hostlier/internal/model"
 	"hostlier/internal/workflowrun"
@@ -177,12 +179,52 @@ func (c *Controller) deleteWorkflowSchedule(target string) error {
 	return err
 }
 
-// authenticateWorkflowAPICaller verifies standard Hostlier API credentials for controller-authenticated workflow APIs.
-func (c *Controller) authenticateWorkflowAPICaller(r *http.Request) (string, error) {
-	actor, err := c.authenticate(r, false, false)
-	// Reject invalid or expired controller credentials before checking permissions.
-	if err != nil {
-		return "", err
+// authenticateWorkflowAPICallerLocked verifies Hostlier bearer, OAuth, and Ed25519 device credentials while c.mu is held.
+// Unlike c.authenticate, it does not invoke /v1/-only checkScopedRoute because workflow API requests arrive on custom route paths.
+func (c *Controller) authenticateWorkflowAPICallerLocked(r *http.Request) (string, error) {
+	auth := ""
+	if header := r.Header.Get("Authorization"); strings.HasPrefix(header, "Bearer ") {
+		auth = strings.TrimPrefix(header, "Bearer ")
 	}
-	return actor, nil
+	if auth == "" {
+		return "", model.Err("UNAUTHORIZED", "Authentication required")
+	}
+	if strings.HasPrefix(auth, "hl_oauth_") {
+		hash := verifier(auth)
+		now := c.opts.Now().UnixMilli()
+		for _, tok := range c.state.OAuthTokens {
+			if tok.Revoked || subtle.ConstantTimeCompare([]byte(tok.AccessHash), []byte(hash)) != 1 {
+				continue
+			}
+			if now >= tok.AccessExpiresAt {
+				return "", model.Err("UNAUTHORIZED", "OAuth access token expired")
+			}
+			oauthClient := c.state.OAuthClients[tok.OAuthClientID]
+			if oauthClient == nil || oauthClient.Revoked {
+				return "", model.Err("UNAUTHORIZED", "OAuth client revoked")
+			}
+			client := c.state.Clients[tok.ClientID]
+			if client == nil || client.Revoked {
+				return "", model.Err("UNAUTHORIZED", "OAuth credential revoked")
+			}
+			if client.DeploymentGrant != "" && !c.authorizationLive(c.state.Authorizations[client.DeploymentGrant]) {
+				return "", model.Err("UNAUTHORIZED", "CLI credential expired or revoked")
+			}
+			return client.ID, nil
+		}
+		return "", model.Err("UNAUTHORIZED", "Authentication required")
+	}
+	want := []byte(verifier(auth))
+	for _, client := range c.state.Clients {
+		if !client.Revoked && subtle.ConstantTimeCompare([]byte(client.Verifier), want) == 1 {
+			if err := c.verifyDeviceRequest(r, client); err != nil {
+				return "", err
+			}
+			if client.DeploymentGrant != "" && !c.authorizationLive(c.state.Authorizations[client.DeploymentGrant]) {
+				return "", model.Err("UNAUTHORIZED", "CLI credential expired or revoked")
+			}
+			return client.ID, nil
+		}
+	}
+	return "", model.Err("UNAUTHORIZED", "Authentication required")
 }

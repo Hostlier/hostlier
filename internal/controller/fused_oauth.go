@@ -166,6 +166,15 @@ func (c *Controller) loadFusedPrivate(name string) (*FusedOAuthConnection, fused
 	return v, private, err
 }
 
+// unlockedEngineCall releases c.mu across outbound Fused Engine HTTP requests so slow or hung upstreams cannot stall the controller.
+func (c *Controller) unlockedEngineCall(fn func() error) error {
+	c.wg.Add(1)
+	defer c.wg.Done()
+	c.mu.Unlock()
+	defer c.mu.Lock()
+	return fn()
+}
+
 // beginFused binds an owner-approved authorization attempt to the controller's canonical callback.
 func (c *Controller) beginFused(r *http.Request, name, actor string) (any, error) {
 	var input fusedConnectInput
@@ -191,8 +200,13 @@ func (c *Controller) beginFused(r *http.Request, name, actor string) (any, error
 	if c.fusedConnectionOccupied(name) {
 		return nil, model.Err("CONFLICT", "Fused connection exists; disconnect it first")
 	}
-	metadata, err := engineoauth.Discover(r.Context(), input.EngineURL)
-	if err != nil {
+	engineURL := input.EngineURL
+	var metadata engineoauth.Metadata
+	if err = c.unlockedEngineCall(func() error {
+		var discoverErr error
+		metadata, discoverErr = engineoauth.Discover(r.Context(), engineURL)
+		return discoverErr
+	}); err != nil {
 		return nil, model.Err("FUSED_OAUTH", err.Error())
 	}
 	// Runtime endpoints share the verified issuer but use the specialized manifest-scoped issuer.
@@ -204,6 +218,15 @@ func (c *Controller) beginFused(r *http.Request, name, actor string) (any, error
 	// Client registration must succeed before creating a pending attempt.
 	if err != nil {
 		return nil, err
+	}
+	// Re-check occupancy and secret reservation after releasing c.mu across discovery/registration.
+	if c.fusedConnectionOccupied(name) {
+		return nil, model.Err("CONFLICT", "Fused connection exists; disconnect it first")
+	}
+	if runtime != nil {
+		if err := c.runtimeSecretAvailable(runtime.SecretName); err != nil {
+			return nil, err
+		}
 	}
 	private.Runtime = runtime
 
@@ -247,20 +270,31 @@ func (c *Controller) refreshFused(r *http.Request, name string) (any, error) {
 	if v.Status != "connected" || private.Tokens.RefreshToken == "" {
 		return nil, model.Err("FUSED_OAUTH", "Reconnect this Engine to authorize access")
 	}
-	if err = c.rotateFused(r, v, &private); err != nil {
+	if err = c.rotateFused(r, name, v, &private); err != nil {
 		return nil, err
 	}
+	v = c.state.FusedConnections[name]
 	return map[string]any{"name": name, "status": v.Status, "expiresAt": v.ExpiresAt}, nil
 }
 
 // rotateFused saves rotated refresh tokens immediately, even if subsequent deployment preparation fails.
-func (c *Controller) rotateFused(r *http.Request, v *FusedOAuthConnection, private *fusedOAuthPrivate) error {
+func (c *Controller) rotateFused(r *http.Request, name string, v *FusedOAuthConnection, private *fusedOAuthPrivate) error {
 	form := fusedTokenForm(*private)
 	form.Set("grant_type", "refresh_token")
 	form.Set("refresh_token", private.Tokens.RefreshToken)
-	tokens, err := engineoauth.Exchange(r.Context(), private.Metadata.TokenEndpoint, form)
-	if err != nil {
+	tokenEndpoint := private.Metadata.TokenEndpoint
+	var tokens engineoauth.Tokens
+	if err := c.unlockedEngineCall(func() error {
+		var exchErr error
+		tokens, exchErr = engineoauth.Exchange(r.Context(), tokenEndpoint, form)
+		return exchErr
+	}); err != nil {
 		return model.Err("FUSED_OAUTH", err.Error()+"; reconnect if authorization expired or was revoked")
+	}
+	// Re-verify connection still exists after releasing c.mu.
+	current := c.state.FusedConnections[name]
+	if current == nil || current.Status != "connected" {
+		return model.Err("FUSED_OAUTH", "Connection was disconnected during refresh")
 	}
 	// Keep the current refresh token if Engine does not rotate it.
 	if tokens.RefreshToken == "" {
@@ -271,10 +305,10 @@ func (c *Controller) rotateFused(r *http.Request, v *FusedOAuthConnection, priva
 		return model.Err("FUSED_OAUTH", "Invalid app-deployment refresh response")
 	}
 	private.Tokens = tokens
-	if err = c.saveFusedPrivate(v, *private); err != nil {
+	if err := c.saveFusedPrivate(current, *private); err != nil {
 		return err
 	}
-	v.ExpiresAt = c.opts.Now().Add(time.Duration(tokens.ExpiresIn) * time.Second)
+	current.ExpiresAt = c.opts.Now().Add(time.Duration(tokens.ExpiresIn) * time.Second)
 	return c.store.Save(c.state)
 }
 
@@ -305,7 +339,11 @@ func (c *Controller) disconnectFused(r *http.Request, name string) (any, error) 
 			token = private.Tokens.AccessToken
 		}
 		form.Set("token", token)
-		if err = engineoauth.Request(r.Context(), "POST", private.Metadata.RevocationEndpoint, "", "application/x-www-form-urlencoded", strings.NewReader(form.Encode()), nil); err != nil {
+		revocationEndpoint := private.Metadata.RevocationEndpoint
+		encoded := form.Encode()
+		if err = c.unlockedEngineCall(func() error {
+			return engineoauth.Request(r.Context(), "POST", revocationEndpoint, "", "application/x-www-form-urlencoded", strings.NewReader(encoded), nil)
+		}); err != nil {
 			return nil, model.Err("FUSED_OAUTH", err.Error())
 		}
 	}

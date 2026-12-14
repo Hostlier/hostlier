@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -187,10 +188,11 @@ func (s *S3) ListTypedInfo(ctx context.Context, namespace, ext string) ([]TypedO
 	return items, nil
 }
 
-// PeekControllerMeta authenticates and reads only the encrypted header metadata of a HOSTLIER-CTRL-S3-v1 stream.
+// PeekControllerMeta authenticates and reads only the encrypted header metadata of a
+// HOSTLIER-CTRL-PQ1 or legacy HOSTLIER-CTRL-S3-v1 stream.
 func PeekControllerMeta(key []byte, src io.Reader) (ControllerBundleMeta, error) {
 	var meta ControllerBundleMeta
-	metaPlain, err := peekChunkedHeader(key, ctrlBundleMagic, "hostlier-ctrl-s3-v1", src)
+	metaPlain, err := peekChunkedHeader(key, ctrlBundlePQ1Magic, ctrlBundleMagic, "hostlier-ctrl-pq1", "hostlier-ctrl-s3-v1", src)
 	if err != nil {
 		return meta, err
 	}
@@ -200,35 +202,64 @@ func PeekControllerMeta(key []byte, src io.Reader) (ControllerBundleMeta, error)
 	return meta, nil
 }
 
-func peekChunkedHeader(key []byte, magic, aadPrefix string, src io.Reader) ([]byte, error) {
+func peekChunkedHeader(key []byte, pqMagic, legacyMagic, pqAAD, legacyAAD string, src io.Reader) ([]byte, error) {
 	if len(key) != 32 {
 		return nil, errors.New("invalid recovery key")
 	}
 	br := bufio.NewReaderSize(src, 4096)
-	magicBuf := make([]byte, len(magic))
-	if _, err := io.ReadFull(br, magicBuf); err != nil || string(magicBuf) != magic {
-		return nil, errors.New("invalid backup envelope")
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, errors.New("invalid recovery key")
-	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, err
-	}
-	var hdr [4]byte
-	if _, err = io.ReadFull(br, hdr[:]); err != nil {
-		return nil, errors.New("invalid backup envelope")
-	}
-	chunkSize := binary.BigEndian.Uint32(hdr[:])
-	if chunkSize == 0 || chunkSize > 64<<20 {
-		return nil, errors.New("invalid backup chunk size")
+	var aead cipher.AEAD
+	var aad []byte
+	var err error
+	if peekPQ, pErr := br.Peek(len(pqMagic)); pErr == nil && string(peekPQ) == pqMagic {
+		if _, err = io.ReadFull(br, make([]byte, len(pqMagic))); err != nil {
+			return nil, errors.New("invalid backup envelope")
+		}
+		var hdr [4]byte
+		if _, err = io.ReadFull(br, hdr[:]); err != nil {
+			return nil, errors.New("invalid backup envelope")
+		}
+		chunkSize := binary.BigEndian.Uint32(hdr[:])
+		if chunkSize == 0 || chunkSize > 64<<20 {
+			return nil, errors.New("invalid backup chunk size")
+		}
+		kemCT := make([]byte, mlkem.CiphertextSize1024)
+		if _, err = io.ReadFull(br, kemCT); err != nil {
+			return nil, errors.New("invalid backup envelope")
+		}
+		aead, err = openRecoveryDEK(key, kemCT, pqAAD)
+		if err != nil {
+			return nil, err
+		}
+		kemHash := sha256.Sum256(kemCT)
+		aad = append([]byte(pqAAD+"-meta\x00"), kemHash[:]...)
+	} else {
+		magicBuf := make([]byte, len(legacyMagic))
+		if _, err = io.ReadFull(br, magicBuf); err != nil || string(magicBuf) != legacyMagic {
+			return nil, errors.New("invalid backup envelope")
+		}
+		block, cErr := aes.NewCipher(key)
+		if cErr != nil {
+			return nil, errors.New("invalid recovery key")
+		}
+		aead, err = cipher.NewGCM(block)
+		if err != nil {
+			return nil, err
+		}
+		var hdr [4]byte
+		if _, err = io.ReadFull(br, hdr[:]); err != nil {
+			return nil, errors.New("invalid backup envelope")
+		}
+		chunkSize := binary.BigEndian.Uint32(hdr[:])
+		if chunkSize == 0 || chunkSize > 64<<20 {
+			return nil, errors.New("invalid backup chunk size")
+		}
+		aad = []byte(legacyAAD + "-meta")
 	}
 	baseNonce := make([]byte, aead.NonceSize())
 	if _, err = io.ReadFull(br, baseNonce); err != nil {
 		return nil, errors.New("invalid backup envelope")
 	}
+	var hdr [4]byte
 	if _, err = io.ReadFull(br, hdr[:]); err != nil {
 		return nil, errors.New("invalid backup envelope")
 	}
@@ -240,14 +271,14 @@ func peekChunkedHeader(key []byte, magic, aadPrefix string, src io.Reader) ([]by
 	if _, err = io.ReadFull(br, metaCipher); err != nil {
 		return nil, errors.New("invalid backup metadata")
 	}
-	metaPlain, err := aead.Open(nil, baseNonce, metaCipher, []byte(aadPrefix+"-meta"))
+	metaPlain, err := aead.Open(nil, baseNonce, metaCipher, aad)
 	if err != nil {
 		return nil, errors.New("backup authentication failed")
 	}
 	return metaPlain, nil
 }
 
-// SealControllerStream encrypts a controller metadata archive into HOSTLIER-CTRL-S3-v1.
+// SealControllerStream encrypts a controller metadata archive into hybrid post-quantum HOSTLIER-CTRL-PQ1.
 func SealControllerStream(key []byte, meta ControllerBundleMeta, payload io.Reader, dst io.Writer) error {
 	meta.Version = 1
 	if len(meta.ID) != 64 || meta.StateDirectory == "" || meta.Size <= 0 || len(meta.SHA256) != 64 {
@@ -257,13 +288,13 @@ func SealControllerStream(key []byte, meta ControllerBundleMeta, payload io.Read
 	if err != nil || len(metaPlain) > bundleV2MaxMeta {
 		return errors.New("invalid controller backup metadata")
 	}
-	return sealChunkedEnvelope(key, ctrlBundleMagic, "hostlier-ctrl-s3-v1", metaPlain, meta.Size, meta.SHA256, payload, dst)
+	return sealPQChunkedEnvelope(key, ctrlBundlePQ1Magic, "hostlier-ctrl-pq1", metaPlain, meta.Size, meta.SHA256, payload, dst)
 }
 
-// OpenControllerStream authenticates and decrypts a HOSTLIER-CTRL-S3-v1 controller metadata archive.
+// OpenControllerStream authenticates and decrypts a HOSTLIER-CTRL-PQ1 or legacy HOSTLIER-CTRL-S3-v1 archive.
 func OpenControllerStream(key []byte, src io.Reader, dst io.Writer) (ControllerBundleMeta, error) {
 	var meta ControllerBundleMeta
-	metaPlain, total, digest, err := openChunkedEnvelope(key, ctrlBundleMagic, "hostlier-ctrl-s3-v1", src, dst)
+	metaPlain, total, digest, err := openChunkedEnvelope(key, ctrlBundlePQ1Magic, ctrlBundleMagic, "hostlier-ctrl-pq1", "hostlier-ctrl-s3-v1", src, dst)
 	if err != nil {
 		return meta, err
 	}
@@ -273,7 +304,7 @@ func OpenControllerStream(key []byte, src io.Reader, dst io.Writer) (ControllerB
 	return meta, nil
 }
 
-// SealVolumeStream encrypts an application volume archive into HOSTLIER-VOL-S3-v1.
+// SealVolumeStream encrypts an application volume archive into hybrid post-quantum HOSTLIER-VOL-PQ1.
 func SealVolumeStream(key []byte, meta VolumeBundleMeta, payload io.Reader, dst io.Writer) error {
 	meta.Version = 1
 	if len(meta.ID) != 64 || meta.OwnerApplication == "" || meta.Volume == "" || meta.Size <= 0 || len(meta.SHA256) != 64 {
@@ -283,13 +314,13 @@ func SealVolumeStream(key []byte, meta VolumeBundleMeta, payload io.Reader, dst 
 	if err != nil || len(metaPlain) > bundleV2MaxMeta {
 		return errors.New("invalid volume backup metadata")
 	}
-	return sealChunkedEnvelope(key, volBundleMagic, "hostlier-vol-s3-v1", metaPlain, meta.Size, meta.SHA256, payload, dst)
+	return sealPQChunkedEnvelope(key, volBundlePQ1Magic, "hostlier-vol-pq1", metaPlain, meta.Size, meta.SHA256, payload, dst)
 }
 
-// OpenVolumeStream authenticates and decrypts a HOSTLIER-VOL-S3-v1 application volume archive.
+// OpenVolumeStream authenticates and decrypts a HOSTLIER-VOL-PQ1 or legacy HOSTLIER-VOL-S3-v1 archive.
 func OpenVolumeStream(key []byte, src io.Reader, dst io.Writer) (VolumeBundleMeta, error) {
 	var meta VolumeBundleMeta
-	metaPlain, total, digest, err := openChunkedEnvelope(key, volBundleMagic, "hostlier-vol-s3-v1", src, dst)
+	metaPlain, total, digest, err := openChunkedEnvelope(key, volBundlePQ1Magic, volBundleMagic, "hostlier-vol-pq1", "hostlier-vol-s3-v1", src, dst)
 	if err != nil {
 		return meta, err
 	}
@@ -299,15 +330,8 @@ func OpenVolumeStream(key []byte, src io.Reader, dst io.Writer) (VolumeBundleMet
 	return meta, nil
 }
 
-func sealChunkedEnvelope(key []byte, magic, aadPrefix string, metaPlain []byte, wantSize int64, wantSHA string, payload io.Reader, dst io.Writer) error {
-	if len(key) != 32 {
-		return errors.New("invalid recovery key")
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return errors.New("invalid recovery key")
-	}
-	aead, err := cipher.NewGCM(block)
+func sealPQChunkedEnvelope(key []byte, magic, aadPrefix string, metaPlain []byte, wantSize int64, wantSHA string, payload io.Reader, dst io.Writer) error {
+	aead, kemCT, err := sealRecoveryDEK(key, aadPrefix)
 	if err != nil {
 		return err
 	}
@@ -324,10 +348,15 @@ func sealChunkedEnvelope(key []byte, magic, aadPrefix string, metaPlain []byte, 
 	if _, err = bw.Write(hdr[:]); err != nil {
 		return err
 	}
+	if _, err = bw.Write(kemCT); err != nil {
+		return err
+	}
 	if _, err = bw.Write(baseNonce); err != nil {
 		return err
 	}
-	metaCipher := aead.Seal(nil, baseNonce, metaPlain, []byte(aadPrefix+"-meta"))
+	kemHash := sha256.Sum256(kemCT)
+	metaAAD := append([]byte(aadPrefix+"-meta\x00"), kemHash[:]...)
+	metaCipher := aead.Seal(nil, baseNonce, metaPlain, metaAAD)
 	binary.BigEndian.PutUint32(hdr[:], uint32(len(metaCipher)))
 	if _, err = bw.Write(hdr[:]); err != nil {
 		return err
@@ -337,8 +366,9 @@ func sealChunkedEnvelope(key []byte, magic, aadPrefix string, metaPlain []byte, 
 	}
 
 	metaHash := sha256.Sum256(metaPlain)
-	aad := make([]byte, 0, len(aadPrefix)+len("-chunk")+32+9)
+	aad := make([]byte, 0, len(aadPrefix)+len("-chunk")+64+9)
 	aad = append(aad, aadPrefix+"-chunk"...)
+	aad = append(aad, kemHash[:]...)
 	aad = append(aad, metaHash[:]...)
 	aad = append(aad, make([]byte, 9)...)
 	idxOff := len(aad) - 9
@@ -384,31 +414,64 @@ func sealChunkedEnvelope(key []byte, magic, aadPrefix string, metaPlain []byte, 
 	return bw.Flush()
 }
 
-func openChunkedEnvelope(key []byte, magic, aadPrefix string, src io.Reader, dst io.Writer) ([]byte, int64, string, error) {
+func openChunkedEnvelope(key []byte, pqMagic, legacyMagic, pqAAD, legacyAAD string, src io.Reader, dst io.Writer) ([]byte, int64, string, error) {
 	if len(key) != 32 {
 		return nil, 0, "", errors.New("invalid recovery key")
 	}
 	br := bufio.NewReaderSize(src, 256*1024)
-	magicBuf := make([]byte, len(magic))
-	if _, err := io.ReadFull(br, magicBuf); err != nil || string(magicBuf) != magic {
-		return nil, 0, "", errors.New("invalid backup envelope")
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, 0, "", errors.New("invalid recovery key")
-	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, 0, "", err
-	}
+	var aead cipher.AEAD
+	var chunkSize uint32
+	var metaAAD []byte
+	var chunkAADBase []byte
+	var err error
 	var hdr [4]byte
-	if _, err = io.ReadFull(br, hdr[:]); err != nil {
-		return nil, 0, "", errors.New("invalid backup envelope")
+
+	if peekPQ, pErr := br.Peek(len(pqMagic)); pErr == nil && string(peekPQ) == pqMagic {
+		if _, err = io.ReadFull(br, make([]byte, len(pqMagic))); err != nil {
+			return nil, 0, "", errors.New("invalid backup envelope")
+		}
+		if _, err = io.ReadFull(br, hdr[:]); err != nil {
+			return nil, 0, "", errors.New("invalid backup envelope")
+		}
+		chunkSize = binary.BigEndian.Uint32(hdr[:])
+		if chunkSize == 0 || chunkSize > 64<<20 {
+			return nil, 0, "", errors.New("invalid backup chunk size")
+		}
+		kemCT := make([]byte, mlkem.CiphertextSize1024)
+		if _, err = io.ReadFull(br, kemCT); err != nil {
+			return nil, 0, "", errors.New("invalid backup envelope")
+		}
+		aead, err = openRecoveryDEK(key, kemCT, pqAAD)
+		if err != nil {
+			return nil, 0, "", err
+		}
+		kemHash := sha256.Sum256(kemCT)
+		metaAAD = append([]byte(pqAAD+"-meta\x00"), kemHash[:]...)
+		chunkAADBase = append([]byte(pqAAD+"-chunk"), kemHash[:]...)
+	} else {
+		magicBuf := make([]byte, len(legacyMagic))
+		if _, err = io.ReadFull(br, magicBuf); err != nil || string(magicBuf) != legacyMagic {
+			return nil, 0, "", errors.New("invalid backup envelope")
+		}
+		block, cErr := aes.NewCipher(key)
+		if cErr != nil {
+			return nil, 0, "", errors.New("invalid recovery key")
+		}
+		aead, err = cipher.NewGCM(block)
+		if err != nil {
+			return nil, 0, "", err
+		}
+		if _, err = io.ReadFull(br, hdr[:]); err != nil {
+			return nil, 0, "", errors.New("invalid backup envelope")
+		}
+		chunkSize = binary.BigEndian.Uint32(hdr[:])
+		if chunkSize == 0 || chunkSize > 64<<20 {
+			return nil, 0, "", errors.New("invalid backup chunk size")
+		}
+		metaAAD = []byte(legacyAAD + "-meta")
+		chunkAADBase = []byte(legacyAAD + "-chunk")
 	}
-	chunkSize := binary.BigEndian.Uint32(hdr[:])
-	if chunkSize == 0 || chunkSize > 64<<20 {
-		return nil, 0, "", errors.New("invalid backup chunk size")
-	}
+
 	baseNonce := make([]byte, aead.NonceSize())
 	if _, err = io.ReadFull(br, baseNonce); err != nil {
 		return nil, 0, "", errors.New("invalid backup envelope")
@@ -424,14 +487,14 @@ func openChunkedEnvelope(key []byte, magic, aadPrefix string, src io.Reader, dst
 	if _, err = io.ReadFull(br, metaCipher); err != nil {
 		return nil, 0, "", errors.New("invalid backup metadata")
 	}
-	metaPlain, err := aead.Open(nil, baseNonce, metaCipher, []byte(aadPrefix+"-meta"))
+	metaPlain, err := aead.Open(nil, baseNonce, metaCipher, metaAAD)
 	if err != nil {
 		return nil, 0, "", errors.New("backup authentication failed")
 	}
 
 	metaHash := sha256.Sum256(metaPlain)
-	aad := make([]byte, 0, len(aadPrefix)+len("-chunk")+32+9)
-	aad = append(aad, aadPrefix+"-chunk"...)
+	aad := make([]byte, 0, len(chunkAADBase)+32+9)
+	aad = append(aad, chunkAADBase...)
 	aad = append(aad, metaHash[:]...)
 	aad = append(aad, make([]byte, 9)...)
 	idxOff := len(aad) - 9

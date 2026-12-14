@@ -1,7 +1,9 @@
 package appaccess
 
 import (
+	"crypto/hmac"
 	"html/template"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -9,6 +11,8 @@ import (
 	"strings"
 	"time"
 )
+
+const maxFormBodyBytes = 16384
 
 // ServeHTTP answers the edge check and the sign-in pages under PathPrefix.
 // The edge strips the app's route prefix and sets AppHeader and BaseHeader, overwriting client values.
@@ -31,9 +35,23 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if r.Method == http.MethodPost && !sameOrigin(r, host) {
-		http.Error(w, "Cross-site request refused", http.StatusForbidden)
-		return
+	if r.Method == http.MethodPost {
+		if !sameOrigin(r, host) {
+			http.Error(w, "Cross-site request refused", http.StatusForbidden)
+			return
+		}
+		if ct := r.Header.Get("Content-Type"); ct != "" {
+			media, _, err := mime.ParseMediaType(ct)
+			if err != nil || strings.HasPrefix(media, "multipart/") || media != "application/x-www-form-urlencoded" {
+				http.Error(w, "Unsupported content type", http.StatusUnsupportedMediaType)
+				return
+			}
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxFormBodyBytes)
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "Request body too large or malformed", http.StatusRequestEntityTooLarge)
+			return
+		}
 	}
 	page := pageData{App: app, Display: s.displayName(app), Action: actionPrefix(base), Next: safeNext(base, rawNext(r)), Expires: friendlyDuration(s.Settings.CodeTTL)}
 	if r.Method == http.MethodPost {
@@ -70,6 +88,12 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == PathPrefix+"verify":
 		s.verify(w, r, page, base)
 	case r.Method == http.MethodPost && r.URL.Path == PathPrefix+"signout":
+		if c, err := r.Cookie(CookieName(app)); err == nil && c.Value != "" {
+			if _, valid := s.ParseSession(app, c.Value); valid && !hmac.Equal([]byte(r.PostFormValue("csrf")), []byte(s.csrf(app, c.Value))) {
+				http.Error(w, "Cross-site request refused", http.StatusForbidden)
+				return
+			}
+		}
 		http.SetCookie(w, sessionCookie(app, base, "", -1))
 		page.Error = "You are signed out."
 		s.render(w, http.StatusOK, "email", page)
@@ -90,7 +114,7 @@ func (s *Service) sendCode(w http.ResponseWriter, r *http.Request, page pageData
 }
 
 func (s *Service) begin(r *http.Request, app, email, host, linkHash string) (string, string) {
-	id, err := s.Begin(r.Context(), app, email, host, linkHash)
+	id, err := s.beginWithKey(r.Context(), app, email, host, linkHash, clientIPKey(r))
 	if err != nil {
 		return id, err.Error()
 	}
@@ -99,7 +123,7 @@ func (s *Service) begin(r *http.Request, app, email, host, linkHash string) (str
 
 func (s *Service) verify(w http.ResponseWriter, r *http.Request, page pageData, base string) {
 	page.ID = r.PostFormValue("id")
-	email, err := s.Verify(page.App, page.ID, r.PostFormValue("code"))
+	email, err := s.verifyWithKey(page.App, page.ID, r.PostFormValue("code"), clientIPKey(r))
 	ttl, ok := s.SessionTTL(page.App)
 	if err != nil || !ok {
 		page.Error = "That code is invalid or expired. Request a new one."
@@ -122,14 +146,48 @@ func requestHost(r *http.Request) string {
 	return host
 }
 
-// sameOrigin refuses cross-site form posts when the browser tells us the origin.
+func clientIPKey(r *http.Request) string {
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		ip = r.RemoteAddr
+	}
+	if parsed := net.ParseIP(ip); parsed != nil && parsed.IsLoopback() {
+		if xff := strings.Join(r.Header.Values("X-Forwarded-For"), ","); xff != "" {
+			parts := strings.Split(xff, ",")
+			for i := len(parts) - 1; i >= 0; i-- {
+				candidate := strings.TrimSpace(parts[i])
+				if cip := net.ParseIP(candidate); cip != nil && !cip.IsLoopback() {
+					return cip.String()
+				}
+			}
+		}
+	}
+	return ip
+}
+
+// sameOrigin refuses cross-site form posts using Sec-Fetch-Site and exact scheme + host Origin matching.
 func sameOrigin(r *http.Request, host string) bool {
+	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs == "cross-site" {
+		return false
+	}
 	origin := r.Header.Get("Origin")
-	if origin == "" || origin == "null" {
-		return origin == ""
+	if origin == "" {
+		return true
+	}
+	if origin == "null" {
+		return false
 	}
 	parsed, err := url.Parse(origin)
-	return err == nil && strings.EqualFold(parsed.Hostname(), host)
+	if err != nil || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return false
+	}
+	if parsed.Scheme != "https" {
+		return false
+	}
+	if _, reqPort, err := net.SplitHostPort(r.Host); err == nil && reqPort != "" && reqPort != "443" {
+		return strings.EqualFold(parsed.Host, r.Host)
+	}
+	return strings.EqualFold(parsed.Hostname(), host) && (parsed.Port() == "" || parsed.Port() == "443")
 }
 
 func actionPrefix(base string) string { return strings.TrimSuffix(base, "/") + PathPrefix }
@@ -172,6 +230,7 @@ type pageData struct {
 func (s *Service) render(w http.ResponseWriter, status int, name string, data pageData) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.WriteHeader(status)

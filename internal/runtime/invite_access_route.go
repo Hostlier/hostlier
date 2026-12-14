@@ -109,11 +109,19 @@ func (r *Runtime) inviteAccessEdgeRoute(a appRecord) (map[string]any, error) {
 	return withInviteAccess(route, a.Spec, r.options.ControllerUpstream)
 }
 
-// stripAccessCredentials runs after the access check so Hostlier tokens never reach the app.
-// Other Authorization values pass through because functions and workflow APIs use their own bearer auth.
+// stripAccessCredentials runs after the access check so Hostlier tokens and invite session cookies never reach the app.
+// Other Authorization values and application cookies pass through unchanged.
 func stripAccessCredentials() map[string]any {
 	return map[string]any{"handler": "subroute", "routes": []any{
-		map[string]any{"handle": []any{map[string]any{"handler": "headers", "request": map[string]any{"delete": []string{"Hostlier-Access-Token"}}}}},
+		map[string]any{"handle": []any{map[string]any{"handler": "headers", "request": map[string]any{
+			"delete": []string{"Hostlier-Access-Token"},
+			"replace": map[string]any{
+				"Cookie": []any{
+					map[string]any{"search_regexp": `(?:^|;\s*)hostlier_access_[^=;\s]+=[^;]*`, "replace": ""},
+					map[string]any{"search_regexp": `^;\s*`, "replace": ""},
+				},
+			},
+		}}}},
 		map[string]any{"match": []any{map[string]any{"header_regexp": map[string]any{"Authorization": map[string]any{"pattern": `(?i)^\s*bearer\s+hla_`}}}}, "handle": []any{map[string]any{"handler": "headers", "request": map[string]any{"delete": []string{"Authorization"}}}}},
 	}}
 }

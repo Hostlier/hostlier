@@ -69,9 +69,12 @@ func ownedK3sInputRule(line string) bool {
 		return true
 	}
 	const local = `-A INPUT -p tcp -m multiport --dports 6443,10250 -m addrtype --src-type LOCAL -m comment --comment hostlier-k3s-local -j ACCEPT`
-	const pods = `-A INPUT -s 10.42.0.0/16 -p tcp -m multiport --dports 6443,10250 -m comment --comment hostlier-k3s-pods -j ACCEPT`
+	const pods = `-A INPUT -s 10.42.0.0/16 -i cni0 -p tcp -m multiport --dports 6443,10250 -m comment --comment hostlier-k3s-pods -j ACCEPT`
+	const podsAlt = `-A INPUT -i cni0 -s 10.42.0.0/16 -p tcp -m multiport --dports 6443,10250 -m comment --comment hostlier-k3s-pods -j ACCEPT`
+	// Recognize legacy unscoped rule during upgrade until k3s-firewall.sh replaces it with the cni0-bound rule.
+	const podsLegacy = `-A INPUT -s 10.42.0.0/16 -p tcp -m multiport --dports 6443,10250 -m comment --comment hostlier-k3s-pods -j ACCEPT`
 	const private = `-A INPUT -p tcp -m multiport --dports 6443,10250 -m comment --comment hostlier-k3s-private -j REJECT`
-	return line == local || line == pods || line == private || line == private+" --reject-with icmp-port-unreachable" || line == private+" --reject-with icmp6-port-unreachable"
+	return line == local || line == pods || line == podsAlt || line == podsLegacy || line == private || line == private+" --reject-with icmp-port-unreachable" || line == private+" --reject-with icmp6-port-unreachable"
 }
 
 // firewallView captures policy and INPUT rules from one IP-family tool.

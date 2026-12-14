@@ -74,10 +74,15 @@ func outputSchema(names []string) map[string]any {
 	return map[string]any{"type": "object", "additionalProperties": false, "properties": props}
 }
 
-// validate refuses unknown bundles without interpreting paths or commands.
+// validate refuses unknown bundles and unsafe variable names without interpreting paths or commands.
 func (p *Package) validate(c Config) error {
 	if _, ok := p.catalog[c.Bundle]; !ok {
 		return errors.New("unknown installed bundle")
+	}
+	for k := range c.Variables {
+		if !bindingName.MatchString(k) {
+			return errors.New("invalid variable name")
+		}
 	}
 	return nil
 }
@@ -110,7 +115,7 @@ func (p *Package) session(c packagekit.Call[Config, State]) (*protected.Store, E
 	if err != nil {
 		return nil, Execution{}, nil, err
 	}
-	e := Execution{Installed: p.catalog[c.Config.Bundle], Workspace: workspace, Backend: backend, Owner: c.Request.Key, Operation: operation(c.Request), Variables: map[string]string{}, Environment: map[string]string{}}
+	e := Execution{Installed: p.catalog[c.Config.Bundle], Workspace: workspace, Backend: backend, Owner: c.Request.Key, Operation: operation(c.Request), Variables: map[string]string{}, Environment: map[string]string{}, SecretVariables: map[string]bool{}}
 	if err = e.Installed.Bundle.Materialize(workspace); err != nil {
 		clean()
 		return nil, e, nil, err
@@ -124,14 +129,30 @@ func (p *Package) session(c packagekit.Call[Config, State]) (*protected.Store, E
 
 // configureExecution resolves known variables and explicitly mapped credentials.
 func configureExecution(e *Execution, c packagekit.Call[Config, State]) error {
+	if e.Variables == nil {
+		e.Variables = map[string]string{}
+	}
+	if e.SecretVariables == nil {
+		e.SecretVariables = map[string]bool{}
+	}
+	if e.Environment == nil {
+		e.Environment = map[string]string{}
+	}
 	for k, v := range c.Config.Variables {
+		if !bindingName.MatchString(k) {
+			return errors.New("invalid variable name")
+		}
 		e.Variables[k] = v
 	}
 	for k, v := range c.Request.Inputs {
+		if !bindingName.MatchString(k) {
+			return errors.New("invalid input variable name")
+		}
 		if _, ok := e.Variables[k]; ok {
 			return errors.New("duplicate input variable")
 		}
 		e.Variables[k] = v
+		e.SecretVariables[k] = true
 	}
 	for alias, value := range c.Request.Secrets {
 		env, ok := e.Installed.SecretEnvironment[alias]

@@ -55,10 +55,17 @@ export async function startMinionDev(configFile: string, options: DevOptions = {
   if (options.signal?.aborted) throw new Error('Minion dev was cancelled');
   await mkdir(resolve(root, '.minion'), { recursive: true });
   const directory = await mkdtemp(resolve(root, '.minion/dev-'));
-  let upstream = 0, sequence = 0, closed = false, current: ChildProcess | undefined;
+  let upstream = 0, boundPort = 0, sequence = 0, closed = false, current: ChildProcess | undefined;
   let currentDirectory: string | undefined, watcher: FSWatcher | undefined, debounce: NodeJS.Timeout | undefined;
   let activeBuild: Promise<void> | undefined, queued = false, closing: Promise<void> | undefined;
   const proxy = createServer((incoming, outgoing) => {
+    // Reject DNS-rebinding requests carrying a non-loopback Host header.
+    const host = (incoming.headers.host ?? '').toLowerCase();
+    if (!boundPort || (host !== `127.0.0.1:${boundPort}` && host !== `localhost:${boundPort}`)) {
+      outgoing.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+      outgoing.end('Forbidden host');
+      return;
+    }
     // An incomplete initial build cannot receive application traffic.
     if (!upstream) { outgoing.writeHead(503); outgoing.end('Minion is starting'); return; }
     const forward = request({ hostname: '127.0.0.1', port: upstream, path: incoming.url, method: incoming.method, headers: incoming.headers }, response => {
@@ -156,7 +163,8 @@ export async function startMinionDev(configFile: string, options: DevOptions = {
   options.signal?.addEventListener('abort', abort, { once: true });
   try {
     await new Promise<void>((accept, reject) => { proxy.once('error', reject); proxy.listen(port, '127.0.0.1', accept); });
-    url = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`;
+    boundPort = (proxy.address() as { port: number }).port;
+    url = `http://127.0.0.1:${boundPort}`;
     await rebuild(true);
     if (closed) throw new Error('Minion dev was cancelled');
     watcher = watch(root, { recursive: true }, (_event, filename) => {

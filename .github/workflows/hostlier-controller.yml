@@ -379,6 +379,10 @@ jobs:
       - name: Publish a tagged GitHub Release
         run: |
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo 'Expected a vMAJOR.MINOR.PATCH tag'; exit 1; }
+          release_flags=(--latest)
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            release_flags=(--prerelease --latest=false)
+          fi
           gh release create "$GITHUB_REF_NAME" \
             release-assets/hostlier-controller-linux-*.tar.gz \
             release-assets/hostlier-controller-linux-*.tar.gz.sha256 \
@@ -387,4 +391,4 @@ jobs:
             release-assets/hostlier-cli-*.tar.gz.sha256 \
             release-assets/hostlier-cli-windows-*.zip \
             release-assets/hostlier-cli-windows-*.zip.sha256 \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --latest --generate-notes
+            --repo "$GITHUB_REPOSITORY" --verify-tag "${release_flags[@]}" --generate-notes

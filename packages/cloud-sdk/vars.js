@@ -487,6 +487,9 @@ export async function expandProjectVars(project, options = {}) {
       const out = {};
       for (const [rawKey, rawVal] of Object.entries(value)) {
         const key = rawKey.includes('${{') ? valueAsString(await expandString(rawKey, [''], false, false), rawKey) : rawKey;
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+          throw new Error(`Unsafe project key ${key}`);
+        }
         const childInSecrets = inSecrets || (atProject && key === 'secrets');
         const childAllowSecret = allowSecret || childInSecrets;
         out[key] = await expandValue(rawVal, [...path, key], childInSecrets, childAllowSecret);

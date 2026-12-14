@@ -79,8 +79,8 @@ func inviteAccessGuard(route Route, base string) (string, string, error) {
 	return head, "auth_request " + check + "; error_page 401 = " + named + "; " + stripAccessCredentials(grpc), nil
 }
 
-// stripAccessCredentials keeps Hostlier tokens from reaching the app after auth_request has used them.
-// Other Authorization values pass through because functions and workflow APIs use their own bearer auth.
+// stripAccessCredentials keeps Hostlier tokens and invite session cookies from reaching the app after auth_request has used them.
+// Other Authorization values and application cookies pass through unchanged.
 // Every app location sets its own proxy headers, so adding these does not drop inherited ones.
 func stripAccessCredentials(grpc bool) string {
 	directive := "proxy_set_header"
@@ -88,5 +88,8 @@ func stripAccessCredentials(grpc bool) string {
 		directive = "grpc_set_header"
 	}
 	return `set $hostlier_authorization $http_authorization; if ($http_authorization ~* "^\s*bearer\s+hla_") { set $hostlier_authorization ""; } ` +
-		directive + ` Authorization $hostlier_authorization; ` + directive + ` Hostlier-Access-Token "";`
+		`set $hostlier_cookie $http_cookie; ` +
+		`if ($hostlier_cookie ~* "^(.*);\s*hostlier_access_[^=;\s]+=[^;]*(.*)$") { set $hostlier_cookie "$1$2"; } ` +
+		`if ($hostlier_cookie ~* "^hostlier_access_[^=;\s]+=[^;]*(?:;\s*)?(.*)$") { set $hostlier_cookie "$1"; } ` +
+		directive + ` Authorization $hostlier_authorization; ` + directive + ` Hostlier-Access-Token ""; ` + directive + ` Cookie $hostlier_cookie;`
 }

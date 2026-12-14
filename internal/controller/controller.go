@@ -629,6 +629,14 @@ func (c *Controller) reconcileState(conf model.ServerConfig) error {
 		c.state.PrivateFingerprint = nextPrivate
 		c.state.Generation++
 	}
+	// Preserve FusedRuntimeToken classification for live runtime bindings migrated from older state.
+	for _, conn := range c.state.FusedConnections {
+		if conn != nil && conn.Status == "connected" && conn.Runtime != nil && conn.Runtime.TokenSecret != "" {
+			if s := c.state.Secrets[conn.Runtime.TokenSecret]; s != nil && s.Owner == "" {
+				s.FusedRuntimeToken = true
+			}
+		}
+	}
 	return c.migrateSecretWrites()
 }
 

@@ -110,6 +110,10 @@ func onlyTrustedHold(path string, rights uint32, anyOwner bool) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	// An untrusted owner always retains implicit WRITE_DAC/READ_CONTROL even with a narrow DACL.
+	if !anyOwner && !owner.Equals(user) && !isTrusted(owner) {
+		return false, nil
+	}
 	trusted := trustedPrincipals(owner, user, anyOwner)
 	// Walk every entry and classify who it grants rights to.
 	for i := uint32(0); i < uint32(dacl.AceCount); i++ {

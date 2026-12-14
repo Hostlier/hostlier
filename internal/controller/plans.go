@@ -105,10 +105,61 @@ func (c *Controller) makePlan(r *http.Request, actor string) (any, error) {
 		}
 	}
 	plan.Fingerprint = config.Fingerprint(plan)
-	c.state.Plans[plan.ID] = plan
+	if err := c.storePlanLocked(plan); err != nil {
+		return nil, err
+	}
 	copy := *plan
 	copy.Actor = ""
 	return &copy, nil
+}
+
+const (
+	maxRetainedPlans = 500
+	maxActorPlans    = 100
+)
+
+// prunePlansLocked removes expired plans that are not referenced by active provisioning jobs.
+func (c *Controller) prunePlansLocked() bool {
+	if len(c.state.Plans) == 0 {
+		return false
+	}
+	protected := map[string]bool{}
+	for _, job := range c.state.ProvisioningJobs {
+		if job != nil && job.PlanID != "" && provisioningActive(job.Status) {
+			protected[job.PlanID] = true
+		}
+	}
+	now := c.opts.Now().UnixMilli()
+	pruned := false
+	for id, p := range c.state.Plans {
+		if protected[id] {
+			continue
+		}
+		if p == nil || (p.ExpiresAt > 0 && p.ExpiresAt <= now) {
+			delete(c.state.Plans, id)
+			pruned = true
+		}
+	}
+	return pruned
+}
+
+// storePlanLocked prunes expired plans and enforces bounded per-actor and global plan capacity.
+func (c *Controller) storePlanLocked(plan *Plan) error {
+	c.prunePlansLocked()
+	actorCount := 0
+	for _, existing := range c.state.Plans {
+		if existing != nil && existing.Actor == plan.Actor {
+			actorCount++
+		}
+	}
+	if actorCount >= maxActorPlans {
+		return model.Err("RATE_LIMITED", "Too many active plans for this credential; wait for earlier plans to expire")
+	}
+	if len(c.state.Plans) >= maxRetainedPlans {
+		return model.Err("RATE_LIMITED", "Controller active plan limit reached; wait for earlier plans to expire")
+	}
+	c.state.Plans[plan.ID] = plan
+	return nil
 }
 
 // pinDeploymentWorkload resolves all application and namespace images before hook review.

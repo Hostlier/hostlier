@@ -60,191 +60,255 @@ verify_sha256() {
   fi
 }
 
-repo=${HOSTLIER_REPO:-Hostlier/hostlier}
-version=${HOSTLIER_VERSION:-latest}
-download_only=0
-dest_dir=./hostlier-controller-release
-non_interactive=0
+verify_tar_archive() {
+  archive=$1
+  tar -tzf "$archive" | while IFS= read -r entry; do
+    case "$entry" in
+      /*|..|../*|*/..|*/../*|*\\*) die "unsafe archive path: $entry" ;;
+    esac
+  done
+  tar -tvzf "$archive" | while IFS= read -r line; do
+    case "$line" in
+      -*|d*) ;;
+      *) die "unsupported archive entry type (links and special files are rejected)" ;;
+    esac
+  done
+}
 
-# Separate script options from flags forwarded to `hostlier-controller init` while preserving quoting.
-count=$#
-i=0
-while [ "$i" -lt "$count" ]; do
-  arg=$1
-  shift
-  i=$((i + 1))
-  case "$arg" in
-    --version)
-      [ "$i" -lt "$count" ] || die "--version requires a value"
-      version=$1
-      shift
-      i=$((i + 1))
+validate_repo() {
+  r=$1
+  case "$r" in
+    */*)
+      case "$r" in
+        */*/*|*[!A-Za-z0-9._/-]*) die "invalid repository: $r" ;;
+      esac
+      owner=${r%/*}
+      name=${r#*/}
+      case "$owner" in
+        ""|.|..|*..*) die "invalid repository owner: $r" ;;
+      esac
+      case "$name" in
+        ""|.|..|*..*) die "invalid repository name: $r" ;;
+      esac
       ;;
-    --version=*)
-      version=${arg#*=}
+    *) die "invalid repository: $r" ;;
+  esac
+}
+
+validate_base_url() {
+  u=$1
+  case "$u" in
+    https://*)
+      return 0
       ;;
-    --repo)
-      [ "$i" -lt "$count" ] || die "--repo requires a value"
-      repo=$1
-      shift
-      i=$((i + 1))
-      ;;
-    --repo=*)
-      repo=${arg#*=}
-      ;;
-    --download-only)
-      download_only=1
-      ;;
-    --dir)
-      [ "$i" -lt "$count" ] || die "--dir requires a value"
-      dest_dir=$1
-      shift
-      i=$((i + 1))
-      ;;
-    --dir=*)
-      dest_dir=${arg#*=}
-      ;;
-    -h|--help)
-      usage
-      exit 0
-      ;;
-    --)
-      while [ "$i" -lt "$count" ]; do
-        case "$1" in
-          --dry-run|--yes) non_interactive=1 ;;
-        esac
-        set -- "$@" "$1"
-        shift
-        i=$((i + 1))
-      done
-      break
+    http://127.0.0.1:*|http://127.0.0.1/*|http://localhost:*|http://localhost/*)
+      [ "${HOSTLIER_ALLOW_INSECURE_TEST_URL:-0}" = "1" ] || die "release base URL must use https:// (set HOSTLIER_ALLOW_INSECURE_TEST_URL=1 for local testing)"
+      return 0
       ;;
     *)
-      case "$arg" in
-        --dry-run|--yes) non_interactive=1 ;;
-      esac
-      set -- "$@" "$arg"
+      die "release base URL must use https://: $u"
       ;;
   esac
-done
+}
 
-case "$repo" in
-  */*)
-    case "$repo" in
-      */*/*|*[!A-Za-z0-9._/-]*) die "invalid repository: $repo" ;;
+download_file() {
+  url=$1
+  dest=$2
+  case "$url" in
+    https://*)
+      curl --proto '=https' --tlsv1.2 -fsSL "$url" -o "$dest" || die "failed to download $url"
+      ;;
+    *)
+      curl --proto '=http,https' -fsSL "$url" -o "$dest" || die "failed to download $url"
+      ;;
+  esac
+}
+
+main() {
+  repo=${HOSTLIER_REPO:-Hostlier/hostlier}
+  version=${HOSTLIER_VERSION:-latest}
+  download_only=0
+  dest_dir=./hostlier-controller-release
+  non_interactive=0
+
+  # Separate script options from flags forwarded to `hostlier-controller init` while preserving quoting.
+  count=$#
+  i=0
+  while [ "$i" -lt "$count" ]; do
+    arg=$1
+    shift
+    i=$((i + 1))
+    case "$arg" in
+      --version)
+        [ "$i" -lt "$count" ] || die "--version requires a value"
+        version=$1
+        shift
+        i=$((i + 1))
+        ;;
+      --version=*)
+        version=${arg#*=}
+        ;;
+      --repo)
+        [ "$i" -lt "$count" ] || die "--repo requires a value"
+        repo=$1
+        shift
+        i=$((i + 1))
+        ;;
+      --repo=*)
+        repo=${arg#*=}
+        ;;
+      --download-only)
+        download_only=1
+        ;;
+      --dir)
+        [ "$i" -lt "$count" ] || die "--dir requires a value"
+        dest_dir=$1
+        shift
+        i=$((i + 1))
+        ;;
+      --dir=*)
+        dest_dir=${arg#*=}
+        ;;
+      -h|--help)
+        usage
+        exit 0
+        ;;
+      --)
+        while [ "$i" -lt "$count" ]; do
+          case "$1" in
+            --dry-run|--yes) non_interactive=1 ;;
+          esac
+          set -- "$@" "$1"
+          shift
+          i=$((i + 1))
+        done
+        break
+        ;;
+      *)
+        case "$arg" in
+          --dry-run|--yes) non_interactive=1 ;;
+        esac
+        set -- "$@" "$arg"
+        ;;
     esac
-    ;;
-  *) die "invalid repository: $repo" ;;
-esac
+  done
 
-if [ "$version" != "latest" ]; then
-  case "$version" in
-    v[0-9]*)
-      case "$version" in
-        *[!A-Za-z0-9._-]*) die "invalid release version: $version" ;;
-      esac
-      ;;
-    *) die "release version must be 'latest' or a tag like v0.1.11" ;;
+  validate_repo "$repo"
+
+  if [ "$version" != "latest" ]; then
+    case "$version" in
+      v[0-9]*)
+        case "$version" in
+          *..*|*[!A-Za-z0-9._-]*) die "invalid release version: $version" ;;
+        esac
+        ;;
+      *) die "release version must be 'latest' or a tag like v0.1.11" ;;
+    esac
+  fi
+
+  case "$(uname -s)" in
+    Linux) os=linux ;;
+    Darwin) os=darwin ;;
+    *) die "unsupported operating system: $(uname -s) (supported: Linux, macOS)" ;;
   esac
-fi
 
-case "$(uname -s)" in
-  Linux) os=linux ;;
-  Darwin) os=darwin ;;
-  *) die "unsupported operating system: $(uname -s) (supported: Linux, macOS)" ;;
-esac
+  case "$(uname -m)" in
+    x86_64|amd64) arch=amd64 ;;
+    arm64|aarch64) arch=arm64 ;;
+    *) die "unsupported architecture: $(uname -m) (supported: amd64, arm64)" ;;
+  esac
 
-case "$(uname -m)" in
-  x86_64|amd64) arch=amd64 ;;
-  arm64|aarch64) arch=arm64 ;;
-  *) die "unsupported architecture: $(uname -m) (supported: amd64, arm64)" ;;
-esac
-
-if [ "$download_only" -eq 0 ]; then
-  if [ "$os" = "darwin" ] && [ "$(id -u)" -eq 0 ]; then
-    die "on macOS, run install-controller.sh as your logged-in user (without sudo)"
-  fi
-  if [ "$#" -eq 0 ]; then
-    if [ "$os" = "linux" ] && [ ! -f /var/lib/hostlier/installation.json ]; then
-      die "pass --domain YOUR_DOMAIN for a new installation (or run with --help)"
+  if [ "$download_only" -eq 0 ]; then
+    if [ "$os" = "darwin" ] && [ "$(id -u)" -eq 0 ]; then
+      die "on macOS, run install-controller.sh as your logged-in user (without sudo)"
     fi
-    if [ "$os" = "darwin" ] && [ ! -f "${HOME:-}/.hostlier/control-plane/config.yaml" ]; then
-      die "pass --domain YOUR_DOMAIN for a new macOS control plane (or run with --help)"
+    if [ "$#" -eq 0 ]; then
+      if [ "$os" = "linux" ] && [ ! -f /var/lib/hostlier/installation.json ]; then
+        die "pass --domain YOUR_DOMAIN for a new installation (or run with --help)"
+      fi
+      if [ "$os" = "darwin" ] && [ ! -f "${HOME:-}/.hostlier/control-plane/config.yaml" ]; then
+        die "pass --domain YOUR_DOMAIN for a new macOS control plane (or run with --help)"
+      fi
     fi
   fi
-fi
 
-need_cmd curl
-need_cmd awk
-if [ "$os" = "linux" ]; then
-  need_cmd tar
-fi
-
-if [ -n "${HOSTLIER_RELEASE_BASE_URL:-}" ]; then
-  base_url=${HOSTLIER_RELEASE_BASE_URL%/}
-elif [ "$version" = "latest" ]; then
-  base_url="https://github.com/${repo}/releases/latest/download"
-else
-  base_url="https://github.com/${repo}/releases/download/${version}"
-fi
-
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT HUP INT TERM
-
-if [ "$os" = "linux" ]; then
-  asset="hostlier-controller-linux-${arch}.tar.gz"
-else
-  asset="hostlier-controller-darwin-${arch}"
-fi
-
-printf 'Downloading %s (%s)...\n' "$asset" "$version"
-curl -fsSL "$base_url/$asset" -o "$tmp/$asset" || die "failed to download $base_url/$asset"
-curl -fsSL "$base_url/$asset.sha256" -o "$tmp/$asset.sha256" || die "failed to download $base_url/$asset.sha256"
-
-printf 'Verifying SHA-256 checksum...\n'
-(cd "$tmp" && verify_sha256 "$asset" "$asset.sha256")
-
-mkdir -p "$tmp/bundle"
-if [ "$os" = "linux" ]; then
-  tar -xzf "$tmp/$asset" -C "$tmp/bundle"
-  [ -f "$tmp/bundle/hostlier-controller" ] || die "archive is missing hostlier-controller"
-  [ -d "$tmp/bundle/collector-image" ] || die "archive is missing collector-image/"
-  chmod 0755 "$tmp/bundle/hostlier-controller"
-  controller_bin="$tmp/bundle/hostlier-controller"
-else
-  mv "$tmp/$asset" "$tmp/bundle/hostlier-controller"
-  chmod 0755 "$tmp/bundle/hostlier-controller"
-  controller_bin="$tmp/bundle/hostlier-controller"
-fi
-
-if [ "$download_only" -eq 1 ]; then
-  [ -n "$dest_dir" ] && [ "$dest_dir" != "/" ] || die "invalid destination directory: $dest_dir"
-  mkdir -p "$dest_dir"
-  rm -rf "$dest_dir/hostlier-controller" "$dest_dir/collector-image"
-  mv "$tmp/bundle/hostlier-controller" "$dest_dir/hostlier-controller"
-  if [ -d "$tmp/bundle/collector-image" ]; then
-    mv "$tmp/bundle/collector-image" "$dest_dir/collector-image"
-  fi
-  printf 'Downloaded verified controller release to %s\n' "$dest_dir"
+  need_cmd curl
+  need_cmd awk
   if [ "$os" = "linux" ]; then
-    printf 'Run: sudo %s/hostlier-controller init --domain apps.example.com --dry-run\n' "$dest_dir"
-  else
-    printf 'Run: %s/hostlier-controller init --domain apps.example.com --dry-run\n' "$dest_dir"
+    need_cmd tar
   fi
-  exit 0
-fi
 
-if [ "$os" = "linux" ] && [ "$(id -u)" -ne 0 ]; then
-  command -v sudo >/dev/null 2>&1 || die "installing on Linux requires root privileges; re-run with sudo"
-  if [ ! -t 0 ] && [ "$non_interactive" -eq 0 ] && ( : < /dev/tty ) 2>/dev/null; then
-    sudo "$controller_bin" init "$@" < /dev/tty
+  if [ -n "${HOSTLIER_RELEASE_BASE_URL:-}" ]; then
+    base_url=${HOSTLIER_RELEASE_BASE_URL%/}
+  elif [ "$version" = "latest" ]; then
+    base_url="https://github.com/${repo}/releases/latest/download"
   else
-    sudo "$controller_bin" init "$@"
+    base_url="https://github.com/${repo}/releases/download/${version}"
   fi
-else
-  if [ ! -t 0 ] && [ "$non_interactive" -eq 0 ] && ( : < /dev/tty ) 2>/dev/null; then
-    "$controller_bin" init "$@" < /dev/tty
+  validate_base_url "$base_url"
+
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+
+  if [ "$os" = "linux" ]; then
+    asset="hostlier-controller-linux-${arch}.tar.gz"
   else
-    "$controller_bin" init "$@"
+    asset="hostlier-controller-darwin-${arch}"
   fi
-fi
+
+  printf 'Downloading %s (%s)...\n' "$asset" "$version"
+  download_file "$base_url/$asset" "$tmp/$asset"
+  download_file "$base_url/$asset.sha256" "$tmp/$asset.sha256"
+
+  printf 'Verifying SHA-256 checksum...\n'
+  (cd "$tmp" && verify_sha256 "$asset" "$asset.sha256")
+
+  mkdir -p "$tmp/bundle"
+  if [ "$os" = "linux" ]; then
+    verify_tar_archive "$tmp/$asset"
+    tar -xzf "$tmp/$asset" -C "$tmp/bundle"
+    [ -f "$tmp/bundle/hostlier-controller" ] && [ ! -L "$tmp/bundle/hostlier-controller" ] || die "archive is missing regular hostlier-controller binary"
+    [ -d "$tmp/bundle/collector-image" ] && [ ! -L "$tmp/bundle/collector-image" ] || die "archive is missing collector-image/"
+    chmod 0755 "$tmp/bundle/hostlier-controller"
+    controller_bin="$tmp/bundle/hostlier-controller"
+  else
+    mv "$tmp/$asset" "$tmp/bundle/hostlier-controller"
+    [ -f "$tmp/bundle/hostlier-controller" ] && [ ! -L "$tmp/bundle/hostlier-controller" ] || die "downloaded controller binary is invalid"
+    chmod 0755 "$tmp/bundle/hostlier-controller"
+    controller_bin="$tmp/bundle/hostlier-controller"
+  fi
+
+  if [ "$download_only" -eq 1 ]; then
+    [ -n "$dest_dir" ] && [ "$dest_dir" != "/" ] || die "invalid destination directory: $dest_dir"
+    mkdir -p "$dest_dir"
+    rm -rf "$dest_dir/hostlier-controller" "$dest_dir/collector-image"
+    mv "$tmp/bundle/hostlier-controller" "$dest_dir/hostlier-controller"
+    if [ -d "$tmp/bundle/collector-image" ]; then
+      mv "$tmp/bundle/collector-image" "$dest_dir/collector-image"
+    fi
+    printf 'Downloaded verified controller release to %s\n' "$dest_dir"
+    if [ "$os" = "linux" ]; then
+      printf 'Run: sudo %s/hostlier-controller init --domain apps.example.com --dry-run\n' "$dest_dir"
+    else
+      printf 'Run: %s/hostlier-controller init --domain apps.example.com --dry-run\n' "$dest_dir"
+    fi
+    exit 0
+  fi
+
+  if [ "$os" = "linux" ] && [ "$(id -u)" -ne 0 ]; then
+    command -v sudo >/dev/null 2>&1 || die "installing on Linux requires root privileges; re-run with sudo"
+    if [ ! -t 0 ] && [ "$non_interactive" -eq 0 ] && ( : < /dev/tty ) 2>/dev/null; then
+      sudo "$controller_bin" init "$@" < /dev/tty
+    else
+      sudo "$controller_bin" init "$@"
+    fi
+  else
+    if [ ! -t 0 ] && [ "$non_interactive" -eq 0 ] && ( : < /dev/tty ) 2>/dev/null; then
+      "$controller_bin" init "$@" < /dev/tty
+    else
+      "$controller_bin" init "$@"
+    fi
+  fi
+}
+
+main "$@"

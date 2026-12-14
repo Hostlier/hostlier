@@ -15,6 +15,7 @@ import (
 type FleetJoin struct {
 	Request  fleet.JoinRequest `json:"request"`
 	Approved bool              `json:"approved"`
+	SourceIP string            `json:"-"`
 }
 
 // publicFleetJoin permits only request creation and capability-authenticated polling.
@@ -121,10 +122,17 @@ func (c *Controller) requestFleetJoin(r *http.Request) (any, error) {
 		}
 		return c.reviewFleetJoin(code)
 	}
-	if len(c.state.FleetJoins) >= 100 {
+	sourceIP := clientSourceIP(r)
+	perIP := 0
+	for _, existing := range c.state.FleetJoins {
+		if sourceIP != "" && existing.SourceIP == sourceIP {
+			perIP++
+		}
+	}
+	if len(c.state.FleetJoins) >= 100 || perIP >= maxPendingPerIP {
 		return nil, model.Err("RATE_LIMITED", "Too many pending controller joins; retry after existing requests expire")
 	}
-	c.state.FleetJoins[code] = &FleetJoin{Request: request}
+	c.state.FleetJoins[code] = &FleetJoin{Request: request, SourceIP: sourceIP}
 	c.log("Controller join requested: "+request.Name+" code "+code, "", "info")
 	return c.reviewFleetJoin(code)
 }

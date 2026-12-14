@@ -79,11 +79,15 @@ test('prepare lock rejects contract drift behind an alias rename and preserves p
 test('prepare emits only public metadata and strips extra configuration credentials', async t => {
   const key = 'fixture-build-management-credential';
   const previous = process.env.FUSED_API_KEY;
+  const previousEngine = process.env.FUSED_ENGINE_URL;
   process.env.FUSED_API_KEY = key;
+  process.env.FUSED_ENGINE_URL = 'https://engine.example.test';
   t.after(() => {
-    // Restore the caller's environment exactly, including absence of the variable.
+    // Restore the caller's environment exactly, including absence of the variables.
     if (previous === undefined) delete process.env.FUSED_API_KEY;
     else process.env.FUSED_API_KEY = previous;
+    if (previousEngine === undefined) delete process.env.FUSED_ENGINE_URL;
+    else process.env.FUSED_ENGINE_URL = previousEngine;
   });
   t.mock.method(globalThis, 'fetch', async (_input: unknown, init: RequestInit) => {
     const request = JSON.parse(String(init.body));
@@ -137,4 +141,21 @@ test('saved contract login stays on its original TLS origin and expires', async 
   }
   await writeFile(path, JSON.stringify({ ...login, api_key_expires_at: '2000-01-01' }));
   assert.equal(await contractAPIKey(login.engine_url, dir), undefined);
+});
+
+test('ambient FUSED_API_KEY is never sent to an unpinned or mismatched engine origin', async t => {
+  const priorKey = process.env.FUSED_API_KEY;
+  const priorEngine = process.env.FUSED_ENGINE_URL;
+  t.after(() => {
+    if (priorKey === undefined) delete process.env.FUSED_API_KEY; else process.env.FUSED_API_KEY = priorKey;
+    if (priorEngine === undefined) delete process.env.FUSED_ENGINE_URL; else process.env.FUSED_ENGINE_URL = priorEngine;
+  });
+  const emptyDir = await directory(t);
+  process.env.FUSED_API_KEY = 'secret-key';
+  delete process.env.FUSED_ENGINE_URL;
+  assert.equal(await contractAPIKey('https://attacker.example', emptyDir), undefined);
+  process.env.FUSED_ENGINE_URL = 'https://trusted.example';
+  assert.equal(await contractAPIKey('https://trusted.example', emptyDir), 'secret-key');
+  assert.equal(await contractAPIKey('https://attacker.example', emptyDir), undefined);
+  assert.equal(await contractAPIKey('http://trusted.example', emptyDir), undefined);
 });

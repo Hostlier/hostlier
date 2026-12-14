@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"hostlier/internal/client"
+	"hostlier/internal/fsguard"
 	"hostlier/internal/model"
 )
 
@@ -83,6 +84,12 @@ func (s *session) memoryCommand() error {
 			return err
 		}
 		if err = f.Sync(); err != nil {
+			return err
+		}
+		if err = f.Close(); err != nil {
+			return err
+		}
+		if err = fsguard.RestrictToOwner(filename, false); err != nil {
 			return err
 		}
 		success = true

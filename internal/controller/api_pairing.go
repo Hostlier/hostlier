@@ -1,11 +1,14 @@
 package controller
 
 import (
+	"crypto/subtle"
 	"net/http"
 
 	"hostlier/internal/model"
 	"hostlier/internal/store"
 )
+
+const maxPendingPerIP = 15
 
 // apiPairing routes authenticated requests for enrollment administration.
 func (c *Controller) apiPairing(r *http.Request, p []string, actor string) (any, error) {
@@ -83,13 +86,14 @@ func (c *Controller) pairingRequests(r *http.Request, p []string) (any, error) {
 	if err := required(b.Name); err != nil {
 		return nil, err
 	}
-	// Keep outstanding enrollment challenges within the configured state bound.
-	if err := c.limitPendingEnrollments(); err != nil {
+	// Keep outstanding enrollment challenges within global and per-IP bounds.
+	sourceIP := clientSourceIP(r)
+	if err := c.limitPendingEnrollments(sourceIP); err != nil {
 		return nil, err
 	}
 	id, code, secret := random(), random()[:16], random()
 	expires := c.opts.Now().Add(c.opts.PairingTTL).UnixMilli()
-	c.state.Requests[id] = &Enrollment{ID: id, Name: b.Name, Verifier: verifier(secret), CodeHash: verifier(code), Status: "pending", ExpiresAt: expires}
+	c.state.Requests[id] = &Enrollment{ID: id, Name: b.Name, Verifier: verifier(secret), CodeHash: verifier(code), Status: "pending", ExpiresAt: expires, SourceIP: sourceIP}
 	return map[string]any{"requestId": id, "code": code, "requestSecret": secret, "expiresAt": expires}, nil
 }
 
@@ -100,10 +104,11 @@ func (c *Controller) pairingInspect(r *http.Request, p []string) (any, error) {
 		return nil, err
 	}
 	var found *Enrollment
+	wantCode := []byte(verifier(b.Code))
 	// Examine enrollment challenges without exposing their private verification material.
 	for _, e := range c.state.Requests {
-		// Find a challenge by its approval-code verifier.
-		if e.CodeHash == verifier(b.Code) {
+		// Find a challenge by its approval-code verifier in constant time.
+		if subtle.ConstantTimeCompare([]byte(e.CodeHash), wantCode) == 1 {
 			found = e
 		}
 	}
@@ -132,7 +137,7 @@ func (c *Controller) pairingPoll(r *http.Request, p []string) (any, error) {
 		return nil, err
 	}
 	// Reject this path: Enrollment invalid or expired.
-	if e.Verifier != verifier(b.RequestSecret) {
+	if subtle.ConstantTimeCompare([]byte(e.Verifier), []byte(verifier(b.RequestSecret))) != 1 {
 		return nil, model.Err("INVALID_ENROLLMENT", "Enrollment invalid or expired")
 	}
 	// Return pending enrollment status without issuing a credential.
@@ -164,9 +169,10 @@ func (c *Controller) pairingCancel(r *http.Request, p []string) (any, error) {
 	return map[string]any{"cancelled": true}, nil
 }
 
-// limitPendingEnrollments prunes invalid challenges and bounds outstanding enrollment state.
-func (c *Controller) limitPendingEnrollments() error {
+// limitPendingEnrollments prunes invalid challenges and bounds outstanding enrollment state globally and per source IP.
+func (c *Controller) limitPendingEnrollments(sourceIP string) error {
 	active := 0
+	perIP := 0
 	// Prune obsolete challenge records before the registry becomes too large.
 	if len(c.state.Requests) >= 1000 {
 		// Examine enrollment challenges without exposing their private verification material.
@@ -182,10 +188,13 @@ func (c *Controller) limitPendingEnrollments() error {
 		// Count only challenges that can still be approved or consumed.
 		if c.valid(e) == nil {
 			active++
+			if sourceIP != "" && e.SourceIP == sourceIP {
+				perIP++
+			}
 		}
 	}
 	// Reject this path: Too many pending requests.
-	if active >= 100 {
+	if active >= 100 || perIP >= maxPendingPerIP {
 		return model.Err("ENROLLMENT_LIMIT", "Too many pending requests")
 	}
 

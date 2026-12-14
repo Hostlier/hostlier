@@ -61,7 +61,10 @@ func (c *Controller) prepareFusedClient(r *http.Request, input fusedConnectInput
 		ExpiresAt    time.Time `json:"client_id_expires_at"`
 	}
 	// Fused's documented local-client registration endpoint is bound to the discovered issuer.
-	err := engineoauth.Request(r.Context(), "POST", metadata.Issuer+registrationPath, "", "application/json", strings.NewReader(string(body)), &registration)
+	regURL := metadata.Issuer + registrationPath
+	err := c.unlockedEngineCall(func() error {
+		return engineoauth.Request(r.Context(), "POST", regURL, "", "application/json", strings.NewReader(string(body)), &registration)
+	})
 	// Failed registration cannot produce usable client credentials.
 	if err != nil {
 		return private, model.Err("FUSED_OAUTH", err.Error())
@@ -130,16 +133,26 @@ func (c *Controller) exchangeFusedRelay(r *http.Request, name, code string, priv
 	form.Set("code_verifier", private.Verifier)
 	// Runtime grants deliver an independent execution token directly into the secret store.
 	if private.Runtime != nil {
-		return c.exchangeRuntimeFused(r, name, private, form)
+		var out any
+		err := c.unlockedEngineCall(func() error {
+			var exchErr error
+			out, exchErr = c.exchangeRuntimeFused(r, name, private, form)
+			return exchErr
+		})
+		return out, err
 	}
-	tokens, err := engineoauth.Exchange(r.Context(), private.Metadata.TokenEndpoint, form)
-	// Exchange failure leaves the consumed attempt unavailable for replay.
-	if err != nil {
+	tokenEndpoint := private.Metadata.TokenEndpoint
+	var tokens engineoauth.Tokens
+	if err := c.unlockedEngineCall(func() error {
+		var exchErr error
+		tokens, exchErr = engineoauth.Exchange(r.Context(), tokenEndpoint, form)
+		return exchErr
+	}); err != nil {
 		return nil, model.Err("FUSED_OAUTH", err.Error())
 	}
 	private.Tokens = tokens
 	// Report success only after the token state is durably published.
-	if err = c.completeFusedAttemptLocked(name, private); err != nil {
+	if err := c.completeFusedAttemptLocked(name, private); err != nil {
 		return nil, err
 	}
 	return map[string]any{"name": name, "status": "connected", "clientExpiresAt": private.ClientExpiresAt}, nil

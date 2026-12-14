@@ -169,7 +169,9 @@ func (c *Controller) makeResourcePlanFromRequest(ctx context.Context, body resou
 	}
 	plan := &Plan{RestoreBackupID: body.RestoreBackupID, ID: random(), Kind: "resource", ResourceSpec: &planned.Spec, Changes: planned.Changes, Actor: actor, ExpiresAt: c.opts.Now().Add(c.opts.PlanTTL).UnixMilli(), Generation: c.state.Generation}
 	plan.Fingerprint = config.Fingerprint(plan)
-	c.state.Plans[plan.ID] = plan
+	if err := c.storePlanLocked(plan); err != nil {
+		return nil, err
+	}
 	return map[string]any{"id": plan.ID, "kind": "resource", "spec": planned.Spec, "changes": plan.Changes, "fingerprint": plan.Fingerprint, "expiresAt": plan.ExpiresAt, "generation": plan.Generation, "restoreBackupId": plan.RestoreBackupID}, nil
 }
 

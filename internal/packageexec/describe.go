@@ -5,10 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"hostlier/internal/fsguard"
 	"hostlier/pkg/workflow"
 	"io"
+	"os"
 	"os/exec"
-	"path/filepath"
 	"time"
 )
 
@@ -26,10 +27,16 @@ func (r Runner) Describe(ctx context.Context, name string) (workflow.Capability,
 func (r Runner) describeSnapshot(ctx context.Context, path, name string) (workflow.Capability, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	homeDir, err := os.MkdirTemp("", "hostlier-pkg-desc-*")
+	if err != nil {
+		return workflow.Capability{}, errors.New("package discovery failed")
+	}
+	defer os.RemoveAll(homeDir)
+	_ = fsguard.RestrictToOwner(homeDir, true)
 	command := exec.CommandContext(ctx, path, "describe")
 	// Isolate the child's process tree so cancellation also stops grandchildren.
 	isolateProcessTree(command)
-	command.Env = append([]string{"PATH=" + systemPath()}, isolatedEnvironment(filepath.Dir(path))...)
+	command.Env = append([]string{"PATH=" + systemPath()}, isolatedEnvironment(homeDir)...)
 	command.Stderr = io.Discard
 	command.WaitDelay = time.Second
 	output := &limitedOutput{limit: 1048576}

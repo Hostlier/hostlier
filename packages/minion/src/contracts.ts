@@ -96,12 +96,22 @@ function createSchemaScope(sharedContracts: Record<string, unknown>): SchemaScop
     function normalize(value: JsonSchema, depth: number): JsonSchema {
       if (depth > 64) throw new Error('Fused schema exceeds type-generation depth');
       if (typeof value === 'boolean') return value;
-      const result: Record<string, unknown> = { ...value };
-      delete result.$defs; delete result.definitions;
+      const result: Record<string, unknown> = Object.create(null);
+      for (const [k, v] of Object.entries(value)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === '$defs' || k === 'definitions') continue;
+        result[k] = v;
+      }
       if (typeof value.$ref === 'string') result.$ref = '#/$defs/' + reference(value.$ref);
       for (const [key, item] of Object.entries(value)) {
-        if (schemaMaps.has(key)) result[key] = Object.fromEntries(Object.entries(record(item)).map(([name, child]) => [name, normalize(typeof child === 'boolean' ? child : record(child), depth + 1)]));
-        else if (schemaValues.has(key) && (typeof item === 'boolean' || item && typeof item === 'object' && !Array.isArray(item))) result[key] = normalize(item as JsonSchema, depth + 1);
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+        if (schemaMaps.has(key)) {
+          const safeMap: Record<string, unknown> = Object.create(null);
+          for (const [name, child] of Object.entries(record(item))) {
+            if (name === '__proto__' || name === 'constructor' || name === 'prototype') continue;
+            safeMap[name] = normalize(typeof child === 'boolean' ? child : record(child), depth + 1);
+          }
+          result[key] = safeMap;
+        } else if (schemaValues.has(key) && (typeof item === 'boolean' || item && typeof item === 'object' && !Array.isArray(item))) result[key] = normalize(item as JsonSchema, depth + 1);
         else if (schemaArrays.has(key) && Array.isArray(item)) result[key] = item.map(child => normalize(typeof child === 'boolean' ? child : record(child), depth + 1));
       }
       return result;
@@ -145,7 +155,7 @@ function bodyRoot(value: JsonSchema, definitions: Record<string, JsonSchema>, se
 function withDefinitions(value: JsonSchema, shared: Record<string, JsonSchema>): JsonSchema {
   // Boolean schemas cannot reference a shared dictionary.
   if (typeof value === 'boolean') return value;
-  const definitions = { ...shared, ...record(value.definitions), ...record(value.$defs) };
+  const definitions: Record<string, unknown> = Object.assign(Object.create(null), shared, record(value.definitions), record(value.$defs));
   const kept: Record<string, JsonSchema> = Object.create(null);
   const { $defs: _defs, definitions: _legacy, ...root } = value;
   const pending: unknown[] = [root];

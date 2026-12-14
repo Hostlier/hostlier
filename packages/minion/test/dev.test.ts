@@ -4,6 +4,7 @@ import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/prom
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { request as httpRequest } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { createRequire } from 'node:module';
@@ -54,6 +55,18 @@ test('dev serves on loopback, reloads source and config, retains a healthy app a
   assert.match(await (await fetch(server.url)).text(), /Development test/);
   const foreign = await fetch(server.url + '/api/actions/read', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://other.example.test' }, body: '{}' });
   assert.equal(foreign.status, 403);
+
+  // Reject DNS-rebinding Host headers pointing at a non-loopback hostname.
+  const devPort = Number(new URL(server.url).port);
+  const rebindStatus = await new Promise<number>((accept, reject) => {
+    const req = httpRequest({ hostname: '127.0.0.1', port: devPort, path: '/healthz', headers: { Host: `evil.example:${devPort}` } }, res => {
+      res.resume();
+      accept(res.statusCode ?? 0);
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  assert.equal(rebindStatus, 403);
 
   let before = events.length;
   await writeFile(resolve(root, 'app.ts'), app('second'));

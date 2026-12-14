@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"hostlier/internal/fsguard"
 	"hostlier/internal/model"
 	"hostlier/internal/packageexec"
 	"hostlier/internal/workflowrun"
@@ -263,6 +264,10 @@ func (s *session) exportWorkflowHistory(path string) error {
 	closeErr := file.Close()
 	// Remove failed exports so a partial history cannot look like a completed snapshot.
 	if err = errors.Join(err, syncErr, closeErr); err != nil {
+		_ = os.Remove(output)
+		return err
+	}
+	if err = fsguard.RestrictToOwner(output, false); err != nil {
 		_ = os.Remove(output)
 		return err
 	}

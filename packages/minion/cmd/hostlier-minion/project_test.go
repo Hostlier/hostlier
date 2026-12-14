@@ -197,3 +197,16 @@ func TestMinionPathBasedRoute(t *testing.T) {
 		t.Fatalf("unexpected planned path route env: %+v", planned.Env)
 	}
 }
+
+// TestLegacyCodeDefinedPlanDoesNotExecuteUntrustedNodeModules refuses pre-approval RCE via project node_modules.
+func TestLegacyCodeDefinedPlanDoesNotExecuteUntrustedNodeModules(t *testing.T) {
+	root := t.TempDir()
+	// Legacy fused block omitting declarative services with a hostile project-local node_modules compiler.
+	fixture(t, filepath.Join(root, "minion.json"), `{"name":"legacy","route":"legacy.example.com","fused":{"engineUrl":"https://engine.example.com","grpcUrl":"https://engine.example.com","tokenSecret":"tok","version":"1.0.0"}}`)
+	installed := filepath.Join(root, "node_modules", "@fused", "minion", "dist", "src")
+	fixture(t, filepath.Join(installed, "cli.js"), `throw new Error("must not execute during plan");`)
+	t.Setenv("HOSTLIER_ALLOW_UNTRUSTED_MINION_PLAN_COMPILER", "")
+	if _, err := plan(packagekit.ProjectPlanRequest{Version: 1, Architecture: "amd64", ProjectDir: root}); err == nil || !strings.Contains(err.Error(), "Declare fused.services") {
+		t.Fatalf("expected legacy code-defined plan to refuse untrusted project node_modules, got: %v", err)
+	}
+}

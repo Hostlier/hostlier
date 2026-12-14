@@ -99,12 +99,17 @@ func (r Runner) invoke(ctx context.Context, req workflow.Request, expected strin
 	if err != nil {
 		return workflow.Response{}, "", err
 	}
+	homeDir, err := os.MkdirTemp("", "hostlier-pkg-home-*")
+	if err != nil {
+		return workflow.Response{}, "", errors.New("cannot prepare isolated package home")
+	}
+	defer os.RemoveAll(homeDir)
+	_ = fsguard.RestrictToOwner(homeDir, true)
 	command := exec.CommandContext(ctx, path, entry)
 	// Isolate child processes in their own process group so timeouts terminate grandchildren too.
-	// Isolate the child's process tree so cancellation also stops grandchildren.
 	isolateProcessTree(command)
-	// Point HOME to the ephemeral snapshot directory so package runtimes cannot poison r.Directory.
-	command.Env = append([]string{"PATH=" + systemPath()}, isolatedEnvironment(filepath.Dir(path))...)
+	// Point HOME to a dedicated ephemeral 0700 directory so package runtimes cannot poison r.Directory.
+	command.Env = append([]string{"PATH=" + systemPath()}, isolatedEnvironment(homeDir)...)
 	command.Stdin = bytes.NewReader(data)
 	command.Stderr = io.Discard
 	command.WaitDelay = time.Second
@@ -181,18 +186,25 @@ func (r Runner) snapshot(name, expected string) (string, string, func(), error) 
 	return path, digest, cleanup, err
 }
 
-// packagePath validates the administrator-controlled installation before reading executable bytes.
+// packagePath validates the administrator-controlled installation and its ancestry before reading executable bytes.
 func (r Runner) packagePath(name string) (string, error) {
 	// Project-supplied package names can never escape the installation directory.
 	if !packageName.MatchString(name) {
 		return "", errors.New("invalid package name")
 	}
-	directory, err := os.Lstat(r.Directory)
-	// A writable or redirected installation directory invalidates all contained packages.
-	if err != nil || !directory.IsDir() || !protected(r.Directory, directory, fsguard.Contents) {
+	absDir, err := filepath.Abs(r.Directory)
+	if err != nil {
 		return "", errors.New("unsafe package directory")
 	}
-	path := filepath.Join(r.Directory, name)
+	if err := checkAncestry(absDir, true); err != nil {
+		return "", errors.New("unsafe package directory")
+	}
+	directory, err := os.Lstat(absDir)
+	// A writable or redirected installation directory invalidates all contained packages.
+	if err != nil || !directory.IsDir() || !protected(absDir, directory, fsguard.Contents) {
+		return "", errors.New("unsafe package directory")
+	}
+	path := filepath.Join(absDir, name)
 	info, err := os.Lstat(path)
 	// Only ordinary executable files writable by their owner are trusted installations.
 	if err != nil || !info.Mode().IsRegular() || !protected(path, info, fsguard.Contents) || !fsguard.Executable(info) {
@@ -201,17 +213,17 @@ func (r Runner) packagePath(name string) (string, error) {
 	return path, nil
 }
 
-// readPackage bounds executable bytes after validating the protected installation path.
+// readPackage bounds executable bytes after opening with O_NOFOLLOW and re-verifying fstat metadata.
 func (r Runner) readPackage(name string) ([]byte, error) {
 	path, err := r.packagePath(name)
 	// Refuse reads outside a validated administrator-controlled installation.
 	if err != nil {
 		return nil, err
 	}
-	file, err := os.Open(path)
+	file, err := openVerifiedRegular(path)
 	// Keep all reads bounded even if a file changes after metadata inspection.
 	if err != nil {
-		return nil, errors.New("cannot open package")
+		return nil, err
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, 128*1024*1024+1))

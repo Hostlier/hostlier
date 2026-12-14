@@ -155,7 +155,7 @@ func inspectFirewall(ctx context.Context, p *Plan) {
 			p.Errors = append(p.Errors, problem)
 			return
 		}
-		p.Warnings = append(p.Warnings, "firewalld stays operator-managed; it already allows TCP 80/443 and the K3s networks 10.42.0.0/16 and 10.43.0.0/16 in the trusted zone.")
+		p.Warnings = append(p.Warnings, "firewalld stays operator-managed; it already allows TCP 80/443 and the K3s pod bridge interface cni0 in the trusted zone.")
 		inspectPacketFiltering(ctx, p)
 		return
 	}

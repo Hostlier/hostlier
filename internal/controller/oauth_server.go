@@ -28,6 +28,7 @@ type OAuthClient struct {
 	SecretHash   string   `json:"secretHash,omitempty"`
 	CreatedAt    int64    `json:"createdAt"`
 	Revoked      bool     `json:"revoked"`
+	SourceIP     string   `json:"-"`
 }
 
 // OAuthToken binds hashed OAuth bearer/refresh tokens to a controller Client and Authorization grant.
@@ -58,6 +59,7 @@ type oauthAuthRequest struct {
 	Issuer        string
 	GrantedScope  deploymentScope
 	ExpiresAt     time.Time
+	SourceIP      string
 }
 
 // serveOAuthPublic serves OAuth 2.0 discovery, RFC 7591 registration, authorization, token, and revocation routes.
@@ -233,6 +235,28 @@ func (c *Controller) serveOAuthRegister(w http.ResponseWriter, r *http.Request) 
 	if c.state.OAuthClients == nil {
 		c.state.OAuthClients = map[string]*OAuthClient{}
 	}
+	sourceIP := clientSourceIP(r)
+	if sourceIP != "" {
+		perIPClients := 0
+		for _, existing := range c.state.OAuthClients {
+			if existing != nil && !existing.Revoked && existing.SourceIP == sourceIP {
+				perIPClients++
+			}
+		}
+		if perIPClients >= maxPendingPerIP {
+			c.pruneOAuthClientsForIP(sourceIP)
+			perIPClients = 0
+			for _, existing := range c.state.OAuthClients {
+				if existing != nil && !existing.Revoked && existing.SourceIP == sourceIP {
+					perIPClients++
+				}
+			}
+			if perIPClients >= maxPendingPerIP {
+				oauthWriteError(w, http.StatusTooManyRequests, "temporarily_unavailable", "Too many OAuth clients registered from this address")
+				return
+			}
+		}
+	}
 	if len(c.state.OAuthClients) >= 200 {
 		c.pruneOAuthClients()
 	}
@@ -254,6 +278,7 @@ func (c *Controller) serveOAuthRegister(w http.ResponseWriter, r *http.Request) 
 		AuthMethod:   authMethod,
 		SecretHash:   secretHash,
 		CreatedAt:    c.opts.Now().UnixMilli(),
+		SourceIP:     sourceIP,
 	}
 	c.state.OAuthClients[id] = rec
 	// Do not increment c.state.Generation on unauthenticated client registration so
@@ -308,7 +333,14 @@ func (c *Controller) serveOAuthAuthorize(w http.ResponseWriter, r *http.Request)
 	if c.access.OAuthRequests == nil {
 		c.access.OAuthRequests = map[string]*oauthAuthRequest{}
 	}
-	if len(c.access.OAuthRequests) >= 100 {
+	sourceIP := clientSourceIP(r)
+	perIP := 0
+	for _, existing := range c.access.OAuthRequests {
+		if sourceIP != "" && existing.SourceIP == sourceIP {
+			perIP++
+		}
+	}
+	if len(c.access.OAuthRequests) >= 100 || perIP >= maxPendingPerIP {
 		oauthWriteError(w, http.StatusTooManyRequests, "temporarily_unavailable", "Too many pending OAuth authorization requests")
 		return
 	}
@@ -321,6 +353,7 @@ func (c *Controller) serveOAuthAuthorize(w http.ResponseWriter, r *http.Request)
 		CodeChallenge: challenge,
 		Scope:         reqScope,
 		State:         state,
+		SourceIP:      sourceIP,
 		ExpiresAt:     c.opts.Now().Add(10 * time.Minute),
 	}
 	http.Redirect(w, r, "/connect?oauth="+url.QueryEscape(id), http.StatusFound)
@@ -704,6 +737,29 @@ func (c *Controller) oauthRefreshToken(w http.ResponseWriter, params map[string]
 		"refresh_token": nextRefresh,
 		"scope":         tok.Scope,
 	})
+}
+
+// pruneOAuthClientsForIP removes stale/unreferenced registrations created by the same source IP so one IP cannot evict other clients.
+func (c *Controller) pruneOAuthClientsForIP(sourceIP string) {
+	inUse := map[string]bool{}
+	now := c.opts.Now().UnixMilli()
+	for _, tok := range c.state.OAuthTokens {
+		if !tok.Revoked && tok.RefreshExpiresAt > now {
+			inUse[tok.OAuthClientID] = true
+		}
+	}
+	nowTime := c.opts.Now()
+	for _, req := range c.access.OAuthRequests {
+		if nowTime.Before(req.ExpiresAt) {
+			inUse[req.ClientID] = true
+		}
+	}
+	for id, cl := range c.state.OAuthClients {
+		if cl == nil || cl.SourceIP != sourceIP || inUse[id] {
+			continue
+		}
+		delete(c.state.OAuthClients, id)
+	}
 }
 
 // pruneOAuthClients removes revoked or stale unreferenced dynamic OAuth clients so the cap cannot be exhausted.

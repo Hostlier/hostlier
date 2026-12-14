@@ -174,8 +174,58 @@ func (c *Controller) proxyHost(r *http.Request, id, inner, actor string) (any, e
 		if strings.HasPrefix(inner, "/v1/swarms") {
 			return c.filterFleetSwarms(actor, host, inner, result)
 		}
+		if inner == "/v1/apps" {
+			return c.filterFleetApps(actor, host, result)
+		}
 	}
 	return result, err
+}
+
+// filterFleetApps applies master-side grants to a member's GET /v1/apps inventory so narrowed grants cannot see sibling apps.
+func (c *Controller) filterFleetApps(actor string, host HostRecord, result any) (any, error) {
+	if c.unrestrictedSwarmActor(actor) {
+		return result, nil
+	}
+	for _, g := range c.state.Authorizations {
+		if g.Device == actor && g.Host == host.Name && g.HostFingerprint == host.Fingerprint && g.Scope == "actions" && c.authorizationLive(g) && containsName(g.Actions, model.AppsRead) && actionGrantUnscoped(g) {
+			return result, nil
+		}
+	}
+	data, err := json.Marshal(result)
+	if err != nil {
+		return nil, err
+	}
+	var envelope struct {
+		Applications []*Application `json:"applications"`
+	}
+	if err := json.Unmarshal(data, &envelope); err != nil {
+		return nil, err
+	}
+	visible := func(app *Application) bool {
+		if app == nil {
+			return false
+		}
+		swarmID := model.SwarmName(app.SwarmID)
+		for _, g := range c.state.Authorizations {
+			if g.Device != actor || g.Host != host.Name || g.HostFingerprint != host.Fingerprint || !c.authorizationLive(g) {
+				continue
+			}
+			if g.Scope == "actions" && !containsName(g.Actions, model.AppsRead) && !containsName(g.Actions, model.SwarmsView) && !containsName(g.Actions, model.SwarmsManage) {
+				continue
+			}
+			if grantManagesSwarm(g, swarmID) || grantSwarmApp(g, swarmID, app.Name) {
+				return true
+			}
+		}
+		return false
+	}
+	apps := []*Application{}
+	for _, app := range envelope.Applications {
+		if visible(app) {
+			apps = append(apps, app)
+		}
+	}
+	return map[string]any{"applications": apps}, nil
 }
 
 // fleetRequest pins both peers, preserves actor identity and never retries an ambiguous mutation.

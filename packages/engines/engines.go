@@ -231,11 +231,18 @@ func (p Package) plan(ctx context.Context, req workflow.Request, c Config) (work
 		Credentials:        creds,
 	}
 	raw, _ := json.Marshal(value)
-	summary := "Provision owned " + p.Engine + " access; retain data on app deletion"
+	summary := []string{"Provision owned " + p.Engine + " access; retain data on app deletion"}
 	if p.Engine == "postgres" && c.Mode == "new-database" {
-		summary = "Provision PostgreSQL database " + c.Database + " with an owned role; retain data on app deletion"
+		summary[0] = "Provision PostgreSQL database " + c.Database + " with an owned role; retain data on app deletion"
 	}
-	return workflow.Prepared{Digest: value.Fingerprint, Summary: []string{summary}, Payload: raw}, nil
+	if p.Engine == "postgres" && c.Mode != "new-instance" {
+		if u, uErr := connection("postgres", req); uErr == nil && u.Query().Get("sslmode") == "require" {
+			if ca, caErr := privateAlias(req, "caCertificatePEM"); caErr == nil && ca == "" {
+				summary = append(summary, "WARNING: PostgreSQL sslmode=require encrypts traffic without verifying server certificate identity; use sslmode=verify-full (or supply caCertificatePEM) to prevent TLS MITM.")
+			}
+		}
+	}
+	return workflow.Prepared{Digest: value.Fingerprint, Summary: summary, Payload: raw}, nil
 }
 
 // manager preserves the server state root for owner-scoped network identities.

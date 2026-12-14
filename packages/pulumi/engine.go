@@ -14,6 +14,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/pulumi/pulumi/sdk/v3/go/auto"
@@ -80,14 +82,94 @@ func stack(ctx context.Context, e iac.Execution, create bool) (auto.Stack, error
 	if err != nil {
 		return s, errors.New("pulumi stack unavailable")
 	}
-	config := auto.ConfigMap{}
-	for k, v := range e.Variables {
-		config[k] = auto.ConfigValue{Value: v}
+	project, err := projectName(e)
+	if err != nil {
+		return s, err
 	}
-	if err = s.SetAllConfig(ctx, config); err != nil {
-		return s, errors.New("pulumi configuration failed")
+	plaintext, secrets, err := buildStackConfig(project, e)
+	if err != nil {
+		return s, err
+	}
+	if len(plaintext) > 0 {
+		if err = s.SetAllConfig(ctx, plaintext); err != nil {
+			return s, errors.New("pulumi configuration failed")
+		}
+	}
+	if len(secrets) > 0 {
+		keys := make([]string, 0, len(secrets))
+		for k := range secrets {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		cmd := ws.PulumiCommand()
+		workDir := filepath.Join(e.Workspace, "program")
+		for _, k := range keys {
+			if _, _, _, err = cmd.Run(ctx, workDir, strings.NewReader(secrets[k]), nil, nil, nil, "config", "set", "--stack", stackName(e), "--secret", k); err != nil {
+				return s, errors.New("pulumi secret configuration failed")
+			}
+		}
 	}
 	return s, nil
+}
+
+var (
+	pulumiProjectNamePattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+	pulumiVariableNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
+)
+
+// projectName extracts and validates the project name from the pinned Pulumi.yaml file.
+func projectName(e iac.Execution) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(e.Workspace, "program", "Pulumi.yaml"))
+	if err != nil {
+		return "", errors.New("pulumi project file unreadable")
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		// Require top-level `name:` without leading indentation.
+		if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+			continue
+		}
+		if !strings.HasPrefix(trimmed, "name:") {
+			continue
+		}
+		value := strings.TrimSpace(strings.TrimPrefix(trimmed, "name:"))
+		if idx := strings.Index(value, " #"); idx >= 0 {
+			value = strings.TrimSpace(value[:idx])
+		}
+		if len(value) >= 2 && ((value[0] == '"' && value[len(value)-1] == '"') || (value[0] == '\'' && value[len(value)-1] == '\'')) {
+			value = value[1 : len(value)-1]
+		}
+		if !pulumiProjectNamePattern.MatchString(value) {
+			return "", errors.New("invalid pulumi project name")
+		}
+		return value, nil
+	}
+	return "", errors.New("missing pulumi project name")
+}
+
+// buildStackConfig validates variable names, qualifies every key into the project namespace,
+// and separates secret inputs so they are never placed on process argv.
+func buildStackConfig(project string, e iac.Execution) (auto.ConfigMap, map[string]string, error) {
+	if !pulumiProjectNamePattern.MatchString(project) {
+		return nil, nil, errors.New("invalid pulumi project name")
+	}
+	plaintext := auto.ConfigMap{}
+	secrets := map[string]string{}
+	for k, v := range e.Variables {
+		if !pulumiVariableNamePattern.MatchString(k) {
+			return nil, nil, errors.New("invalid pulumi variable name")
+		}
+		qualified := project + ":" + k
+		if e.SecretVariables[k] {
+			secrets[qualified] = v
+		} else {
+			plaintext[qualified] = auto.ConfigValue{Value: v}
+		}
+	}
+	return plaintext, secrets, nil
 }
 
 // Plan stores the actual native update plan and exposes only aggregate operation counts.

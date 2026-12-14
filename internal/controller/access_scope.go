@@ -68,8 +68,8 @@ func (c *Controller) checkScopedRoute(r *http.Request, device *Client) error {
 func (c *Controller) sandboxRouteAllowed(r *http.Request, device string) bool {
 	// Only windows granted to this exact device count.
 	for _, g := range c.state.Authorizations {
-		// Ended windows and exact-name windows add nothing beyond the credential's own grant.
-		if g.Device == device && sandboxGrant(g) && c.authorizationLive(g) && c.scopedRouteAllowed(r, g) {
+		// Only legacy deploy sandbox windows widen routes via sandboxRouteAllowed; action grants use actionRouteAllowed.
+		if g.Scope == "deploy" && g.Device == device && sandboxGrant(g) && c.authorizationLive(g) && c.scopedRouteAllowed(r, g) {
 			return true
 		}
 	}
@@ -142,25 +142,36 @@ func (c *Controller) scopedPlanInput(r *http.Request, g *Authorization) bool {
 	return deployOnlyActions(deploymentActions(input.Action, input.Spec, c.state.Applications[input.Spec.Name])) && scopedProject(input.Spec, grantSecrets(g, input.Spec.Name)) && sandboxRoutesAllowed(g, input.Spec) && !c.statefulSource(input.Spec.Name)
 }
 
+// isFusedRuntimeSecret reports whether name refers to an authentic controller-provisioned Fused runtime token secret within grant scope.
+func (c *Controller) isFusedRuntimeSecret(g *Authorization, name string) bool {
+	if name == "" {
+		return false
+	}
+	s := c.state.Secrets[name]
+	return s != nil && s.FusedRuntimeToken && grantSwarmMatches(g, s.SwarmID)
+}
+
 // scopedProject checks nested secret references and forbids preparation with data-bearing effects.
 func scopedProject(p model.Project, allowed []string) bool {
-	return scopedProjectOptions(p, allowed, false, false, false, false)
+	return scopedProjectOptions(p, allowed, false, false, false, false, nil)
 }
 
 // scopedProjectForGrant applies explicit volume, cron and Fused permissions granted on an action token.
-func scopedProjectForGrant(p model.Project, g *Authorization) bool {
+func (c *Controller) scopedProjectForGrant(p model.Project, g *Authorization) bool {
 	allowVolumes := g.Scope == "actions" && containsName(g.Actions, model.AppsVolumes)
 	allowCron := g.Scope == "actions" && containsName(g.Actions, model.AppsCron)
 	allowFused := g.Scope == "actions" && containsName(g.Actions, model.FusedDeploy)
 	allowWorkflows := g.Scope == "actions" && containsName(g.Actions, model.WorkflowsRun)
-	return scopedProjectOptions(p, g.Secrets, allowVolumes, allowCron, allowFused, allowWorkflows)
+	return scopedProjectOptions(p, g.Secrets, allowVolumes, allowCron, allowFused, allowWorkflows, func(name string) bool {
+		return c.isFusedRuntimeSecret(g, name)
+	})
 }
 
-func scopedProjectOptions(p model.Project, allowed []string, allowVolumes, allowCron, allowFused, allowWorkflows bool) bool {
+func scopedProjectOptions(p model.Project, allowed []string, allowVolumes, allowCron, allowFused, allowWorkflows bool, fusedSecretAllowed func(string) bool) bool {
 	if p.Kind == "memory" || len(p.Exports) > 0 {
 		return false
 	}
-	if !allowWorkflows && p.Kind == model.WorkflowKind {
+	if !allowWorkflows && (p.Kind == model.WorkflowKind || model.HasWorkflowCron(p)) {
 		return false
 	}
 	if !allowCron && (p.Kind == model.CronKind || len(p.Cron) > 0 || ((p.Kind == model.FunctionKind || p.Kind == model.WorkflowKind) && p.Schedule != "")) {
@@ -173,13 +184,21 @@ func scopedProjectOptions(p model.Project, allowed []string, allowVolumes, allow
 	if !allowVolumes && len(p.Volumes) > 0 {
 		return false
 	}
-	// Native Fused bindings are checked before they are lowered to environment references.
-	if p.Fused != nil && !allowFused && !containsName(allowed, p.Fused.TokenSecret) {
-		return false
+	// Native Fused bindings may only omit g.Secrets when fused.deploy is granted AND the secret is an authentic Fused runtime token.
+	if p.Fused != nil {
+		if !(allowFused && fusedSecretAllowed != nil && fusedSecretAllowed(p.Fused.TokenSecret)) && !containsName(allowed, p.Fused.TokenSecret) {
+			return false
+		}
 	}
 	// Function gateway auth secrets must also be named in the owner's explicit grant.
 	if authSecret := model.FunctionAuthSecretName(p.Auth); authSecret != "" && !containsName(allowed, authSecret) {
 		return false
+	}
+	// Workflow API gateway auth secrets must also be named in the owner's explicit grant.
+	if p.API != nil {
+		if apiSecret := model.FunctionAuthSecretName(p.API.Auth); apiSecret != "" && !containsName(allowed, apiSecret) {
+			return false
+		}
 	}
 	// Managed config files backed by controller secrets must also be named in the owner's explicit grant.
 	for _, cfg := range p.Configs {
@@ -195,7 +214,7 @@ func scopedProjectOptions(p model.Project, allowed []string, allowVolumes, allow
 	}
 	// Sidecars inherit the same limits rather than creating a second authority boundary.
 	for _, member := range p.Sidecars {
-		if !scopedProjectOptions(member, allowed, allowVolumes, allowCron, allowFused, allowWorkflows) {
+		if !scopedProjectOptions(member, allowed, allowVolumes, allowCron, allowFused, allowWorkflows, fusedSecretAllowed) {
 			return false
 		}
 	}

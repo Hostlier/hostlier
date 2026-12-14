@@ -178,7 +178,7 @@ func validateSSHConnection(c client.SSHConnection) error {
 	}
 	// Validate every configured value at this trust boundary.
 	for _, path := range []string{c.ConfigFile, c.IdentityFile, c.KnownHostsFile} {
-		if strings.ContainsAny(path, "\x00\r\n") {
+		if strings.ContainsAny(path, "\x00\r\n\"") {
 			return model.Err("ARGUMENTS", "Invalid SSH file path")
 		}
 	}
@@ -199,7 +199,7 @@ func (s *session) shellSSHArguments(c client.SSHConnection) []string {
 		args = append(args, "-i", c.IdentityFile, "-o", "IdentitiesOnly=yes")
 	}
 	if c.KnownHostsFile != "" {
-		args = append(args, "-o", "UserKnownHostsFile="+c.KnownHostsFile, "-o", "GlobalKnownHostsFile="+os.DevNull)
+		args = append(args, "-o", fmt.Sprintf("UserKnownHostsFile=%q", c.KnownHostsFile), "-o", "GlobalKnownHostsFile="+os.DevNull)
 	}
 	if c.Port != 0 {
 		args = append(args, "-p", fmt.Sprint(c.Port))

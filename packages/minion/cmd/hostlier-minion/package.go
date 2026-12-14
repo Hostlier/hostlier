@@ -204,6 +204,10 @@ func compile(req packagekit.ProjectPackageRequest, app projectFile, script, dest
 	cmd := exec.Command("node", args...)
 	cmd.Dir = req.ProjectDir
 	cmd.Stderr = os.Stderr
+	// Apps without Fused declarations never receive catalog or Fused credentials during build.
+	if app.Fused == nil {
+		cmd.Env = withoutFusedCredentials()
+	}
 	// Report the failed build without copying compiler output into the public result.
 	if err := cmd.Run(); err != nil {
 		return errors.New("Minion build failed; run hostlier minion build for compiler diagnostics")
@@ -248,15 +252,21 @@ func applyLegacyTarget(app projectFile, arch, dest, route string) error {
 	return nil
 }
 
-// withoutFusedCredentials prevents non-catalog stages from inheriting Fused API credentials.
+// withoutFusedCredentials prevents non-catalog stages from inheriting Fused, cloud, or config credentials.
 func withoutFusedCredentials() []string {
 	env := []string{}
 	// Start from the hook runner's restricted environment.
 	for _, value := range os.Environ() {
-		// Only the catalog-aware build step needs Fused variables.
-		if !strings.HasPrefix(value, "FUSED_") {
-			env = append(env, value)
+		key, _, ok := strings.Cut(value, "=")
+		if !ok {
+			continue
 		}
+		if strings.HasPrefix(key, "FUSED_") || strings.HasPrefix(key, "AWS_") ||
+			key == "XDG_CONFIG_HOME" || key == "GH_TOKEN" || key == "GITHUB_TOKEN" ||
+			key == "HOSTLIER_TOKEN" || key == "HOSTLIER_API_KEY" || key == "HOSTLIER_KEY" {
+			continue
+		}
+		env = append(env, value)
 	}
 	return env
 }

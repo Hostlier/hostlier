@@ -53,6 +53,17 @@ func decodeEvidence(engine string, version, data []byte) (model.DatabaseEvidence
 	return out, nil
 }
 
+func validateEvidenceCredentials(c model.ResourceCredentials) error {
+	safeIdent := regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+	if !safeIdent.MatchString(c.Username) || (c.Database != "" && !safeIdent.MatchString(c.Database)) {
+		return model.Err("RECOVERY_VERIFY", "Invalid database credential identifiers")
+	}
+	if c.Password == "" || strings.ContainsAny(c.Password, "\r\n\x00") {
+		return model.Err("RECOVERY_VERIFY", "Invalid database credential password")
+	}
+	return nil
+}
+
 // Evidence performs the same verification inside the selected Kubernetes deployment.
 func (m *K3sManager) Evidence(ctx context.Context, name string, c model.ResourceContext) (model.DatabaseEvidence, error) {
 	m.mu.Lock()
@@ -61,10 +72,13 @@ func (m *K3sManager) Evidence(ctx context.Context, name string, c model.Resource
 	if err != nil {
 		return model.DatabaseEvidence{}, err
 	}
+	if err := validateEvidenceCredentials(c.Credentials); err != nil {
+		return model.DatabaseEvidence{}, err
+	}
 	versionCmd, dataCmd := evidenceCommands(item.Type, c.Credentials)
 	// Keep asynchronous work bound to the controller lifetime.
 	run := func(command []string) ([]byte, error) {
-		args := []string{"exec", "-i", "deployment/engine", "-n", item.Network, "--", "sh", "-c", "read -r auth; export " + authEnv(item.Type, c.Credentials)[0][:strings.Index(authEnv(item.Type, c.Credentials)[0], "=")+1] + "\"$auth\"; exec \"$@\"", "hostlier"}
+		args := []string{"exec", "-i", "deployment/engine", "-n", item.Network, "--", "sh", "-c", "IFS= read -r auth; export " + authEnv(item.Type, c.Credentials)[0][:strings.Index(authEnv(item.Type, c.Credentials)[0], "=")+1] + "\"$auth\"; exec \"$@\"", "hostlier"}
 		args = append(args, command...)
 		return m.run(ctx, args, []byte(c.Credentials.Password+"\n"))
 	}

@@ -77,7 +77,8 @@ func (s *Server) recordFusedExecution(approvalID string, result any) {
 func (s *Server) serveFusedCallback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 	if len(r.URL.RawQuery) >= 8192 {
 		http.Error(w, "Invalid OAuth callback", http.StatusBadRequest)
 		return

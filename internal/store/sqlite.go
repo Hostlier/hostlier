@@ -1,6 +1,7 @@
 package store
 
 import (
+	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -63,7 +64,7 @@ func (s *Store) openDatabase(state any) error {
 	if version != 1 {
 		return fmt.Errorf("unsupported controller SQLite schema version %d", version)
 	}
-	if check != s.Authenticate("controller-key-check-v1") {
+	if subtle.ConstantTimeCompare([]byte(check), []byte(s.Authenticate("controller-key-check-v1"))) != 1 {
 		return errors.New("incorrect secret encryption key")
 	}
 	if err := json.Unmarshal(payload, state); err != nil {

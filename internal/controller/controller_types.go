@@ -97,6 +97,7 @@ type Controller struct {
 	observations           *statusCapture
 	human                  humanSecurity
 	appAccess              *appaccess.Service
+	volumeRestores         map[string]bool
 	mu                     sync.Mutex
 	opts                   Options
 	state                  State

@@ -219,3 +219,39 @@ func fixtureManifest(t *testing.T, bundleRoot string) protected.Bundle {
 	}
 	return b
 }
+
+// TestBuildStackConfigQualifiesProjectAndSeparatesSecrets prevents provider-namespace injection and argv secret leakage.
+func TestBuildStackConfigQualifiesProjectAndSeparatesSecrets(t *testing.T) {
+	work := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(work, "program"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "program", "Pulumi.yaml"), []byte(fixtureProgram), 0600); err != nil {
+		t.Fatal(err)
+	}
+	project, err := projectName(iac.Execution{Workspace: work})
+	if err != nil || project != "hostlier-local" {
+		t.Fatalf("projectName() = %q, %v", project, err)
+	}
+	plaintext, secrets, err := buildStackConfig(project, iac.Execution{
+		Variables:       map[string]string{"env": "prod", "api_token": "super-secret"},
+		SecretVariables: map[string]bool{"api_token": true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plaintext["hostlier-local:env"].Value != "prod" {
+		t.Fatalf("expected qualified plaintext key, got %+v", plaintext)
+	}
+	if _, leaked := plaintext["hostlier-local:api_token"]; leaked {
+		t.Fatal("secret variable placed in plaintext ConfigMap")
+	}
+	if secrets["hostlier-local:api_token"] != "super-secret" {
+		t.Fatalf("expected qualified secret key, got %+v", secrets)
+	}
+	for _, bad := range []string{"aws:region", "pulumi:config", "--secret", "foo.bar", "-flag"} {
+		if _, _, err := buildStackConfig(project, iac.Execution{Variables: map[string]string{bad: "val"}}); err == nil {
+			t.Fatalf("buildStackConfig accepted unsafe key %q", bad)
+		}
+	}
+}

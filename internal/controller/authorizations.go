@@ -223,7 +223,7 @@ func (c *Controller) applyAuthorization(a *HumanApproval, request humanRequest) 
 	}
 	// Evaluate each retained grant without expanding its signed scope.
 	for _, grant := range c.state.Authorizations {
-		if !c.grantMatches(grant, a.Actor, host, plan.Spec.Name) || !grantAllowsPlan(grant, plan, request) {
+		if !c.grantMatches(grant, a.Actor, host, plan.Spec.Name) || !c.grantAllowsPlan(grant, plan, request) {
 			continue
 		}
 		grant.Uses++
@@ -234,9 +234,20 @@ func (c *Controller) applyAuthorization(a *HumanApproval, request humanRequest) 
 	}
 }
 
-// grantAllowsPlan checks host pinning, secret exposure and sandbox routes for one plan.
+// grantAllowsPlan checks host pinning, secret exposure and sandbox routes for one plan without controller Fused secret lookup.
 func grantAllowsPlan(grant *Authorization, plan Plan, request humanRequest) bool {
-	if plan.Spec.Kind == model.WorkflowKind && !(grant.Scope == "actions" && containsName(grant.Actions, model.WorkflowsRun)) {
+	return grantAllowsPlanWithFused(grant, plan, request, nil)
+}
+
+// grantAllowsPlan checks host pinning, verified Fused runtime secret exposure and sandbox routes for one plan.
+func (c *Controller) grantAllowsPlan(grant *Authorization, plan Plan, request humanRequest) bool {
+	return grantAllowsPlanWithFused(grant, plan, request, func(name string) bool {
+		return c.isFusedRuntimeSecret(grant, name)
+	})
+}
+
+func grantAllowsPlanWithFused(grant *Authorization, plan Plan, request humanRequest, isFusedSecret func(string) bool) bool {
+	if (plan.Spec.Kind == model.WorkflowKind || model.HasWorkflowCron(plan.Spec)) && !(grant.Scope == "actions" && containsName(grant.Actions, model.WorkflowsRun)) {
 		return false
 	}
 	if (plan.Spec.Kind == model.CronKind || len(plan.Spec.Cron) > 0 || ((plan.Spec.Kind == model.FunctionKind || plan.Spec.Kind == model.WorkflowKind) && plan.Spec.Schedule != "")) && !(grant.Scope == "actions" && containsName(grant.Actions, model.AppsCron)) {
@@ -254,19 +265,19 @@ func grantAllowsPlan(grant *Authorization, plan Plan, request humanRequest) bool
 		return false
 	}
 	allowed := append([]string{}, grantSecrets(grant, plan.Spec.Name)...)
-	if grant.Scope == "actions" && containsName(grant.Actions, model.FusedDeploy) {
-		allowed = appendFusedTokenSecrets(allowed, plan.Spec)
+	if grant.Scope == "actions" && containsName(grant.Actions, model.FusedDeploy) && isFusedSecret != nil {
+		allowed = appendFusedTokenSecrets(allowed, plan.Spec, isFusedSecret)
 	}
 	return allowedPlanSecrets(plan, allowed) && sandboxRoutesAllowed(grant, plan.Spec)
 }
 
-// appendFusedTokenSecrets admits native Fused runtime token secrets when fused.deploy is granted.
-func appendFusedTokenSecrets(allowed []string, spec model.Project) []string {
-	if spec.Fused != nil && spec.Fused.TokenSecret != "" {
+// appendFusedTokenSecrets admits only verified native Fused runtime token secrets when fused.deploy is granted.
+func appendFusedTokenSecrets(allowed []string, spec model.Project, isFusedSecret func(string) bool) []string {
+	if spec.Fused != nil && spec.Fused.TokenSecret != "" && isFusedSecret(spec.Fused.TokenSecret) {
 		allowed = append(allowed, spec.Fused.TokenSecret)
 	}
 	for _, member := range spec.Sidecars {
-		allowed = appendFusedTokenSecrets(allowed, member)
+		allowed = appendFusedTokenSecrets(allowed, member, isFusedSecret)
 	}
 	return allowed
 }
@@ -356,7 +367,7 @@ func (c *Controller) grantMatches(grant *Authorization, actor, host, app string)
 
 // statelessPlan excludes provisioning or replacing data-bearing workloads from deployment windows.
 func statelessPlan(p Plan) bool {
-	return p.ID != "" && p.Kind == "" && p.Spec.Kind != model.WorkflowKind && len(p.Workflow) == 0 && len(p.Dependencies) == 0 && !model.HasVolumes(p.Spec) && len(p.Spec.Networks) == 0 && !p.StatefulSource
+	return p.ID != "" && p.Kind == "" && p.Spec.Kind != model.WorkflowKind && !model.HasWorkflowCron(p.Spec) && len(p.Workflow) == 0 && len(p.Dependencies) == 0 && !model.HasVolumes(p.Spec) && len(p.Spec.Networks) == 0 && !p.StatefulSource
 }
 
 // planAllowedForActionGrant permits volumes or cron workloads only when the grant explicitly includes those permissions.
@@ -364,7 +375,7 @@ func (c *Controller) planAllowedForActionGrant(g *Authorization, p Plan) bool {
 	if p.ID == "" || p.Kind != "" || len(p.Workflow) != 0 || len(p.Dependencies) != 0 || len(p.Spec.Networks) != 0 {
 		return false
 	}
-	if p.Spec.Kind == model.WorkflowKind && !containsName(g.Actions, model.WorkflowsRun) {
+	if (p.Spec.Kind == model.WorkflowKind || model.HasWorkflowCron(p.Spec)) && !containsName(g.Actions, model.WorkflowsRun) {
 		return false
 	}
 	if model.HasVolumes(p.Spec) && !containsName(g.Actions, model.AppsVolumes) {

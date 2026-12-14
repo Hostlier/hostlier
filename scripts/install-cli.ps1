@@ -38,9 +38,15 @@ function Fail([string]$Message) {
   throw "install-cli: $Message"
 }
 
-# Validate inputs the same way install-cli.sh does.
+# Validate inputs the same way install-cli.sh does, rejecting '.' and '..' path segments.
 if ($Repo -notmatch '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$') { Fail "invalid repository: $Repo" }
-if ($Version -ne 'latest' -and $Version -notmatch '^v[0-9][A-Za-z0-9._-]*$') { Fail "release version must be 'latest' or a tag like v0.1.11" }
+$repoParts = $Repo -split '/'
+if ($repoParts.Count -ne 2 -or $repoParts[0] -in @('.', '..') -or $repoParts[1] -in @('.', '..') -or $Repo.Contains('..')) {
+  Fail "invalid repository: $Repo"
+}
+if ($Version -ne 'latest' -and ($Version -notmatch '^v[0-9][A-Za-z0-9._-]*$' -or $Version.Contains('..'))) {
+  Fail "release version must be 'latest' or a tag like v0.1.11"
+}
 if ([string]::IsNullOrWhiteSpace($InstallDir) -or -not [System.IO.Path]::IsPathRooted($InstallDir)) { Fail "invalid install directory: $InstallDir" }
 $InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
 if ($InstallDir -eq [System.IO.Path]::GetPathRoot($InstallDir)) { Fail "invalid install directory: $InstallDir" }
@@ -54,16 +60,55 @@ switch ($machine) {
   default { Fail "unsupported architecture: $machine (supported: amd64, arm64)" }
 }
 
-# Windows PowerShell 5.1 may default to TLS 1.0, which GitHub refuses.
-[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+# Enforce TLS 1.2+ exclusively (never OR with legacy defaults that may include SSL3/TLS1.0/TLS1.1).
+$tlsProtocols = [Net.SecurityProtocolType]::Tls12
+if ([Enum]::GetNames([Net.SecurityProtocolType]) -contains 'Tls13') {
+  $tlsProtocols = $tlsProtocols -bor [Net.SecurityProtocolType]::Tls13
+}
+[Net.ServicePointManager]::SecurityProtocol = $tlsProtocols
 
 $archive = "hostlier-cli-windows-$arch.zip"
 if ($env:HOSTLIER_RELEASE_BASE_URL) {
   $baseUrl = $env:HOSTLIER_RELEASE_BASE_URL.TrimEnd('/')
+  $parsedBase = $null
+  if (-not [Uri]::TryCreate($baseUrl, [UriKind]::Absolute, [ref]$parsedBase)) {
+    Fail "invalid release base URL: $baseUrl"
+  }
+  $isLocalTest = ($parsedBase.Scheme -eq 'http') -and ($parsedBase.Host -in @('127.0.0.1', 'localhost')) -and ($env:HOSTLIER_ALLOW_INSECURE_TEST_URL -eq '1')
+  if ($parsedBase.Scheme -ne 'https' -and -not $isLocalTest) {
+    Fail "release base URL must use https://: $baseUrl"
+  }
 } elseif ($Version -eq 'latest') {
   $baseUrl = "https://github.com/$Repo/releases/latest/download"
 } else {
   $baseUrl = "https://github.com/$Repo/releases/download/$Version"
+}
+
+function Expand-VerifiedZip([string]$ZipPath, [string]$DestinationDir) {
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  New-Item -ItemType Directory -Force -Path $DestinationDir | Out-Null
+  $rootFull = [System.IO.Path]::GetFullPath($DestinationDir).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+  $zip = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
+  try {
+    foreach ($entry in $zip.Entries) {
+      $relative = $entry.FullName -replace '/', [System.IO.Path]::DirectorySeparatorChar
+      if ([string]::IsNullOrEmpty($relative)) { continue }
+      if ([System.IO.Path]::IsPathRooted($relative)) { Fail "unsafe archive entry: $($entry.FullName)" }
+      $destPath = [System.IO.Path]::GetFullPath((Join-Path $rootFull $relative))
+      if (-not $destPath.StartsWith($rootFull, [StringComparison]::OrdinalIgnoreCase)) {
+        Fail "archive entry escapes destination: $($entry.FullName)"
+      }
+      if ($entry.FullName.EndsWith('/') -or $entry.FullName.EndsWith('\')) {
+        New-Item -ItemType Directory -Force -Path $destPath | Out-Null
+        continue
+      }
+      $parent = [System.IO.Path]::GetDirectoryName($destPath)
+      if ($parent) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+      [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $destPath, $false)
+    }
+  } finally {
+    $zip.Dispose()
+  }
 }
 
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("hostlier-install-" + [guid]::NewGuid().ToString('N'))
@@ -85,7 +130,7 @@ try {
   if ($actual -ne $fields[0].ToUpperInvariant()) { Fail "checksum mismatch for $archive" }
 
   $extract = Join-Path $tmp 'extract'
-  Expand-Archive -LiteralPath $archivePath -DestinationPath $extract
+  Expand-VerifiedZip -ZipPath $archivePath -DestinationDir $extract
   if (-not (Test-Path -LiteralPath (Join-Path $extract 'hostlier.exe') -PathType Leaf)) { Fail 'archive is missing hostlier.exe' }
 
   New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null

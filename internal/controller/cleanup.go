@@ -55,6 +55,9 @@ func (c *Controller) cleanupOnce(cleaner artifactCleaner) {
 	defer cancel()
 	store := artifact.Store{Root: filepath.Join(c.opts.StateDir, "artifacts")}
 	c.mu.Lock()
+	if c.prunePlansLocked() {
+		_ = c.store.Save(c.state)
+	}
 	keep := c.protectedArtifacts()
 	result, err := store.Sweep(c.opts.Now(), keep)
 	// An active download may have an old directory mtime while streaming one large layer.

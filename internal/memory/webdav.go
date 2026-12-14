@@ -218,6 +218,9 @@ func serveNativeDAV(w http.ResponseWriter, r *http.Request, root *Root, locks we
 		}
 	}
 	h := webdav.Handler{Prefix: prefix, FileSystem: fs, LockSystem: locks}
+	if r.Method == "PROPFIND" || r.Method == "PROPPATCH" {
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	}
 	if r.Method != "LOCK" {
 		h.ServeHTTP(w, r)
 		return

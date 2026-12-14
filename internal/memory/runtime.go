@@ -225,10 +225,16 @@ func (r *Runtime) Close() error {
 // Serve is entered only after the controller verifies a live export-specific grant.
 // The grant cannot select a host path or a different export via request headers.
 func (r *Runtime) Serve(w http.ResponseWriter, req *http.Request, app, name, protocol string, readOnly bool, revision string) {
-	// Serialize requests across exports, including overlapping exports. A remote
-	// rename must not move a directory while another request holds its descriptor.
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	// Allow concurrent read-only transfers across exports while still serializing
+	// mutations (including renames) against concurrent readers and overlapping exports.
+	isReadMethod := slices.Contains([]string{"GET", "HEAD", "OPTIONS", "PROPFIND"}, req.Method)
+	if isReadMethod {
+		r.mu.RLock()
+		defer r.mu.RUnlock()
+	} else {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+	}
 	if err := req.Context().Err(); err != nil {
 		http.Error(w, "Request expired", http.StatusRequestTimeout)
 		return
@@ -247,7 +253,7 @@ func (r *Runtime) Serve(w http.ResponseWriter, req *http.Request, app, name, pro
 		http.Error(w, "Export identity changed", http.StatusServiceUnavailable)
 		return
 	}
-	if (readOnly || e.spec.ReadOnly) && !slices.Contains([]string{"GET", "HEAD", "OPTIONS", "PROPFIND"}, req.Method) {
+	if (readOnly || e.spec.ReadOnly) && !isReadMethod {
 		http.Error(w, "Read-only export", http.StatusForbidden)
 		return
 	}

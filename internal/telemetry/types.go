@@ -90,6 +90,11 @@ const (
 
 // Ingest validates an entire request and resolves ownership before any storage writes.
 func (s *Store) Ingest(ctx context.Context, signal string, body []byte, scope Scope, resolve Resolver) (Result, error) {
+	return s.IngestRedacted(ctx, signal, body, scope, resolve, nil)
+}
+
+// IngestRedacted validates, resolves ownership, and applies redact to log/attribute strings before persistence.
+func (s *Store) IngestRedacted(ctx context.Context, signal string, body []byte, scope Scope, resolve Resolver, redact func(string) string) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -100,6 +105,9 @@ func (s *Store) Ingest(ctx context.Context, signal string, body []byte, scope Sc
 	// Invalid requests must not partially write accepted observations.
 	if err != nil {
 		return Result{}, err
+	}
+	if redact != nil {
+		RedactRecords(records, redact)
 	}
 	// Persist accepted observations under independent bounded retention.
 	if err = s.append(ctx, records); err != nil {

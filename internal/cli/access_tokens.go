@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"hostlier/internal/fsguard"
 	"hostlier/internal/model"
 )
 
@@ -184,6 +185,10 @@ func (s *session) writeTokenOutputFile(output string, result map[string]any) err
 		return err
 	}
 	if err = file.Close(); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	if err = fsguard.RestrictToOwner(path, false); err != nil {
 		_ = os.Remove(path)
 		return err
 	}

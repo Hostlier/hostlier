@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 )
 
 // Installation identifies installed executable bytes without exposing package configuration.
@@ -40,15 +41,10 @@ func (r Runner) Install(name, source string) (Installation, error) {
 
 // sourceBinary reads a bounded regular executable without following a source symlink.
 func sourceBinary(path string) ([]byte, error) {
-	info, err := os.Lstat(path)
-	// Administrator-selected input cannot redirect through a symlink or shared writable file.
-	if err != nil || !info.Mode().IsRegular() || !protected(path, info, fsguard.Contents) || !fsguard.Executable(info) {
-		return nil, errors.New("missing or unsafe package binary")
-	}
-	file, err := os.Open(path)
+	file, err := openVerifiedRegular(path)
 	// Keep path and executable contents out of installation error messages.
 	if err != nil {
-		return nil, errors.New("cannot open package binary")
+		return nil, errors.New("missing or unsafe package binary")
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, 128*1024*1024+1))
@@ -92,6 +88,13 @@ func checkAncestry(path string, private bool) error {
 		scope = fsguard.Contents
 	}
 	// Sticky ancestors permit private temporary test installations without replaceable parent entries.
+	if err == nil && goruntime.GOOS == "darwin" && !private && info.Mode()&os.ModeSymlink != 0 && (path == "/var" || path == "/tmp") {
+		resolved, resErr := filepath.EvalSymlinks(path)
+		if resErr != nil {
+			return errors.New("unsafe package installation path")
+		}
+		return checkAncestry(resolved, false)
+	}
 	if err != nil || !info.IsDir() || !protected(path, info, scope) {
 		return errors.New("unsafe package installation path")
 	}

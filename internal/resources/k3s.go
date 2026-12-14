@@ -327,9 +327,10 @@ func (m *K3sManager) manifests(spec model.ResourceSpec, c model.ResourceCredenti
 		volumes = append(volumes, map[string]any{"name": "redis-config", "secret": map[string]any{"secretName": "credentials", "defaultMode": 0440, "items": []any{map[string]string{"key": "redis.conf", "path": "redis.conf"}}}})
 	}
 	container["volumeMounts"] = mounts
+	container["securityContext"] = map[string]any{"allowPrivilegeEscalation": false, "seccompProfile": map[string]string{"type": "RuntimeDefault"}}
 	container["readinessProbe"] = map[string]any{"tcpSocket": map[string]any{"port": port}, "periodSeconds": 2, "failureThreshold": 90}
 	engineLabels := m.engineLabels(spec.Name)
-	deployment := map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": m.meta(spec.Name, "engine"), "spec": map[string]any{"replicas": 1, "strategy": map[string]string{"type": "Recreate"}, "selector": map[string]any{"matchLabels": engineLabels}, "template": map[string]any{"metadata": map[string]any{"labels": engineLabels}, "spec": map[string]any{"automountServiceAccountToken": false, "securityContext": map[string]any{"fsGroup": 999}, "containers": []any{container}, "volumes": volumes}}}}
+	deployment := map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": m.meta(spec.Name, "engine"), "spec": map[string]any{"replicas": 1, "strategy": map[string]string{"type": "Recreate"}, "selector": map[string]any{"matchLabels": engineLabels}, "template": map[string]any{"metadata": map[string]any{"labels": engineLabels}, "spec": map[string]any{"automountServiceAccountToken": false, "securityContext": map[string]any{"fsGroup": 999, "seccompProfile": map[string]string{"type": "RuntimeDefault"}}, "containers": []any{container}, "volumes": volumes}}}}
 	policy := m.isolationPolicy(spec, false)
 	secret := map[string]any{"apiVersion": "v1", "kind": "Secret", "metadata": m.meta(spec.Name, "credentials"), "type": "Opaque", "stringData": data}
 	claim := map[string]any{"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": m.meta(spec.Name, "data"), "spec": map[string]any{"storageClassName": "local-path", "accessModes": []string{"ReadWriteOnce"}, "resources": map[string]any{"requests": map[string]string{"storage": spec.Storage}}}}

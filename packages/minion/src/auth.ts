@@ -276,7 +276,11 @@ export function cookieSessionAuth(options: CookieSessionOptions): CookieSessionM
   function signingKey(): Buffer | null {
     const secret = resolveSecret(options.secret, options.secretEnv);
     if (!secret) return null;
-    return createHash('sha256').update(`minion-cookie-session-v1:${cookieName}:${secret}`, 'utf8').digest();
+    const originScope = process.env.MINION_ORIGIN ?? '';
+    const pathScope = resolvePath();
+    return createHash('sha256')
+      .update(`minion-cookie-session-v1\0${originScope}\0${pathScope}\0${cookieName}\0${secret}`, 'utf8')
+      .digest();
   }
 
   function signPayload(key: Buffer, encodedPayload: string): string {

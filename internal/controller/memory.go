@@ -50,7 +50,9 @@ func (c *Controller) makeMemoryPlan(r *http.Request, actor string) (any, error) 
 		Changes: map[string]any{"runtime": "memory", "exports": spec.Exports, "identities": ids, "retention": "Removing this deployment retains all host files", "isolation": "No symlinks, hard-linked files, special files or nested mounts"},
 	}
 	plan.Fingerprint = config.Fingerprint(plan)
-	c.state.Plans[plan.ID] = plan
+	if err := c.storePlanLocked(plan); err != nil {
+		return nil, err
+	}
 	copy := *plan
 	copy.Actor = ""
 	return &copy, nil

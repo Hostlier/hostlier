@@ -48,9 +48,10 @@ type Service struct {
 	Controller, Realm string
 	Now               func() time.Time
 	key               []byte
-	challenges        map[string]*challenge
-	recipients        map[string]budget
-	sends, guesses    budget
+	challenges                map[string]*challenge
+	recipients                map[string]budget
+	sendBuckets, guessBuckets map[string]budget
+	sends, guesses            budget
 }
 
 // New requires explicit owner-approved mailbox addresses and a configured delivery backend.
@@ -58,7 +59,18 @@ func New(emails []string, sender Sender, controller string) (*Service, error) {
 	if sender == nil || len(emails) == 0 || len(emails) > 100 {
 		return nil, fmt.Errorf("email enrollment requires a sender and 1–100 allowed addresses")
 	}
-	service := &Service{Sender: sender, Allowed: map[string]bool{}, Controller: controller, Realm: randomID(), Now: time.Now, key: make([]byte, 32), challenges: map[string]*challenge{}, recipients: map[string]budget{}}
+	service := &Service{
+		Sender:       sender,
+		Allowed:      map[string]bool{},
+		Controller:   controller,
+		Realm:        randomID(),
+		Now:          time.Now,
+		key:          make([]byte, 32),
+		challenges:   map[string]*challenge{},
+		recipients:   map[string]budget{},
+		sendBuckets:  map[string]budget{},
+		guessBuckets: map[string]budget{},
+	}
 	if _, err := rand.Read(service.key); err != nil {
 		return nil, err
 	}
@@ -110,17 +122,45 @@ func (s *Service) takeBudget(value *budget, window time.Duration, limit int) boo
 	return value.Count <= limit
 }
 
+// takePartitioned enforces per-key rate limits while bounding map size.
+func (s *Service) takePartitioned(buckets *map[string]budget, key string, window time.Duration, limit int) bool {
+	if *buckets == nil {
+		*buckets = map[string]budget{}
+	}
+	now := s.Now()
+	if len(*buckets) > 4096 {
+		for k, b := range *buckets {
+			if now.Sub(b.Start) >= window {
+				delete(*buckets, k)
+			}
+		}
+		if len(*buckets) > 4096 {
+			for k := range *buckets {
+				delete(*buckets, k)
+				break
+			}
+		}
+	}
+	b := (*buckets)[key]
+	ok := s.takeBudget(&b, window, limit)
+	(*buckets)[key] = b
+	return ok
+}
+
 // Begin reserves a bounded challenge before releasing the lock for provider delivery.
 func (s *Service) Begin(ctx context.Context, request Request) (Receipt, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	receipt := Receipt{ID: randomID(), Realm: s.Realm, ExpiresAt: s.Now().Add(5 * time.Minute).UnixMilli()}
-	if !s.takeBudget(&s.sends, time.Minute, 20) {
-		return receipt, fmt.Errorf("enrollment throttled")
-	}
 	address, err := Address(request.Email)
 	if err != nil {
+		if !s.takeBudget(&s.sends, time.Minute, 600) {
+			return receipt, fmt.Errorf("enrollment throttled")
+		}
 		return receipt, fmt.Errorf("invalid enrollment request")
+	}
+	if !s.takePartitioned(&s.sendBuckets, address, time.Minute, 20) || !s.takeBudget(&s.sends, time.Minute, 600) {
+		return receipt, fmt.Errorf("enrollment throttled")
 	}
 	request.Email = address
 	key, err := PublicKey(request.PublicKey)
@@ -180,7 +220,7 @@ func (s *Service) Verify(proof Proof) (Request, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	invalid := fmt.Errorf("invalid or expired enrollment code")
-	if !s.takeBudget(&s.guesses, time.Minute, 20) {
+	if !s.takePartitioned(&s.guessBuckets, proof.ID, time.Minute, 20) || !s.takeBudget(&s.guesses, time.Minute, 600) {
 		return Request{}, invalid
 	}
 	entry := s.challenges[proof.ID]

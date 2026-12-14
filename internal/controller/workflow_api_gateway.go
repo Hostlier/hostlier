@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -132,7 +133,7 @@ func (g *workflowAPIGateway) publish(routes []*workflowAPIRoute) error {
 		}
 		g.listener = listener
 		g.addr = listener.Addr().String()
-		g.server = &http.Server{Handler: g, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
+		g.server = &http.Server{Handler: g, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute}
 		go g.server.Serve(listener)
 	}
 	g.routes = routes
@@ -190,13 +191,14 @@ func (g *workflowAPIGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeWorkflowAPIError(w, http.StatusUnauthorized, "ACCESS_REQUIRED", "A valid Hostlier access token is required")
 		return
 	}
-	// Read bounded body once so HMAC verification and JSON parsing share the exact raw bytes.
+	// Read bounded body once so HMAC and Ed25519 device signature verification and JSON parsing share the exact raw bytes.
 	body, err := readBoundedBody(r, workflowAPIMaxBodyBytes)
 	// Reject oversized request bodies before verifying signatures or allocating JSON buffers.
 	if err != nil {
 		writeWorkflowAPIError(w, http.StatusRequestEntityTooLarge, "BODY_TOO_LARGE", "Request body exceeds 64 KiB")
 		return
 	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
 	// Verify workflow API authentication before touching durable workflow state.
 	if status, code, msg := g.authorize(r, route, body); status != 0 {
 		writeWorkflowAPIError(w, status, code, msg)
@@ -228,7 +230,7 @@ func (g *workflowAPIGateway) authorize(r *http.Request, route *workflowAPIRoute,
 	auth := route.spec.API.Auth
 	// Default to standard Hostlier controller authentication when mode is omitted or controller.
 	if auth == nil || auth.Mode == "controller" {
-		return g.authorizeControllerGrant(r)
+		return g.authorizeControllerGrant(r, route)
 	}
 	// Public routes explicitly opt out of gateway authentication.
 	if auth.Mode == "public" {
@@ -254,19 +256,20 @@ func (g *workflowAPIGateway) authorize(r *http.Request, route *workflowAPIRoute,
 	return 0, "", ""
 }
 
-// authorizeControllerGrant validates standard Hostlier credentials with admin or workflows.run scope.
-func (g *workflowAPIGateway) authorizeControllerGrant(r *http.Request) (int, string, string) {
-	actor, err := g.controller.authenticateWorkflowAPICaller(r)
+// authorizeControllerGrant validates standard Hostlier credentials with admin or scoped workflows.run permission under c.mu.
+func (g *workflowAPIGateway) authorizeControllerGrant(r *http.Request, route *workflowAPIRoute) (int, string, string) {
+	g.controller.mu.Lock()
+	defer g.controller.mu.Unlock()
+	actor, err := g.controller.authenticateWorkflowAPICallerLocked(r)
 	// Reject unauthenticated requests before inspecting controller grants.
 	if err != nil {
 		return http.StatusUnauthorized, "UNAUTHORIZED", "Valid Hostlier controller credentials required"
 	}
-	g.controller.mu.Lock()
-	adminErr := g.controller.maintenanceAdministrator(actor)
-	hasGrant := g.controller.hasWorkflowRunGrant(actor)
-	g.controller.mu.Unlock()
-	// Require either administrator role or an explicit workflows.run grant.
-	if adminErr != nil && !hasGrant {
+	if g.controller.maintenanceAdministrator(actor) == nil {
+		return 0, "", ""
+	}
+	requireUse := r.Method != http.MethodGet
+	if !g.controller.hasWorkflowRunGrantForApp(actor, route.name, requireUse) {
 		return http.StatusForbidden, "FORBIDDEN", "Credential lacks workflows.run permission"
 	}
 	return 0, "", ""

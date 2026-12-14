@@ -41,22 +41,30 @@ func (c *Controller) fusedRuntimeToken(r *http.Request, name, actor string) (any
 		ID    string `json:"id"`
 	}
 	endpoint := v.EngineURL + "/workspace/app-tokens?app_family_id=" + url.QueryEscape(input.FamilyID)
-	if err = engineoauth.Request(r.Context(), "POST", endpoint, private.Tokens.AccessToken, "application/json", strings.NewReader(string(body)), &response); err != nil {
+	accessToken := private.Tokens.AccessToken
+	engineURL := v.EngineURL
+	if err = c.unlockedEngineCall(func() error {
+		return engineoauth.Request(r.Context(), "POST", endpoint, accessToken, "application/json", strings.NewReader(string(body)), &response)
+	}); err != nil {
 		return nil, model.Err("FUSED_OAUTH", err.Error()+"; inspect Engine token list before retrying")
 	}
 	// Reject invalid protocol state before advancing the connection.
 	if response.Token == "" {
 		return nil, model.Err("FUSED_OAUTH", "Engine did not return a runtime token")
 	}
+	// Re-check collision after releasing c.mu during the outbound Engine request.
+	if c.state.Secrets[input.SecretName] != nil {
+		return nil, model.Err("CONFLICT", "Secret already exists; choose a new runtime-token secret")
+	}
 	ciphertext, err := c.store.Encrypt(response.Token)
 	if err != nil {
 		return nil, err
 	}
 	revision := random()
-	c.state.Secrets[input.SecretName] = &Secret{Current: revision, Revisions: map[string]string{revision: ciphertext}}
+	c.state.Secrets[input.SecretName] = &Secret{Current: revision, Revisions: map[string]string{revision: ciphertext}, FusedRuntimeToken: true}
 	c.state.Generation++
 	c.log("Fused runtime-token secret provisioned", "", "info")
-	return map[string]any{"name": input.SecretName, "revision": revision, "familyId": input.FamilyID, "tokenId": response.ID, "tokenName": input.TokenName, "engineUrl": v.EngineURL}, nil
+	return map[string]any{"name": input.SecretName, "revision": revision, "familyId": input.FamilyID, "tokenId": response.ID, "tokenName": input.TokenName, "engineUrl": engineURL}, nil
 }
 
 // fusedRuntimeTokenInput requires an explicit family, secret and operation policy.
@@ -85,7 +93,10 @@ func (c *Controller) usableFused(r *http.Request, name string) (*FusedOAuthConne
 	}
 	// Never provision with an expired or nearly expired access token.
 	if !v.ExpiresAt.After(c.opts.Now().Add(time.Minute)) {
-		err = c.rotateFused(r, v, &private)
+		err = c.rotateFused(r, name, v, &private)
+		if err == nil {
+			v = c.state.FusedConnections[name]
+		}
 	}
 	return v, private, err
 }

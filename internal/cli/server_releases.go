@@ -57,7 +57,7 @@ func (s *session) downloadServerArtifact(ctx context.Context, _ string, artifact
 		return err
 	}
 	for _, run := range runs {
-		if run.DatabaseID <= 0 || (run.Event != "push" && run.Event != "workflow_dispatch") {
+		if run.DatabaseID <= 0 || run.Event != "push" {
 			continue
 		}
 		download := exec.CommandContext(ctx, "gh", "run", "download", strconv.FormatInt(run.DatabaseID, 10), "--repo", serverArtifactRepository, "--name", artifact, "--dir", dir)

@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
 
 	"hostlier/packages/minion/src/selection"
@@ -40,6 +41,10 @@ func consentScope(root string, app projectFile) (json.RawMessage, error) {
 	script := ""
 	// Legacy apps declare their operations in source instead of minion.json.
 	if len(selectionConfig.Services) == 0 {
+		// Pre-approval project-plan must not load unverified project-local node_modules by default.
+		if os.Getenv("HOSTLIER_ALLOW_UNTRUSTED_MINION_PLAN_COMPILER") != "1" {
+			return nil, errors.New("Declare fused.services in minion.json for safe pre-approval planning; legacy code-defined permission analysis executes project node_modules and requires explicit HOSTLIER_ALLOW_UNTRUSTED_MINION_PLAN_COMPILER=1")
+		}
 		script = findCompiler(root)
 		// Use the pinned compiler's static analyzer for that format.
 		if script == "" {

@@ -17,11 +17,35 @@ export interface PreparedServices {
   lock: { schema_version: 1; engine: string; selections: ServiceSelections; digest: string; operations: ResolvedOperation[] };
 }
 
-/** A saved CLI login is usable only at its original TLS Engine, never at a project-supplied alternative. */
+/**
+ * Resolve an API key for contract reads only when the destination Engine origin is explicitly trusted.
+ * Neither saved CLI logins nor ambient FUSED_API_KEY are ever sent to an arbitrary project-supplied engineUrl.
+ */
 export async function contractAPIKey(engine: string, configHome = process.env.XDG_CONFIG_HOME || resolve(homedir(), '.config')): Promise<string | undefined> {
-  if (process.env.FUSED_API_KEY) return process.env.FUSED_API_KEY;
   const url = new URL(engine);
-  if (url.protocol !== 'https:' || url.href !== url.origin + '/') return undefined;
+  const isHttps = url.protocol === 'https:';
+  const isLoopback = url.protocol === 'http:' && ['127.0.0.1', '[::1]'].includes(url.hostname);
+  if ((!isHttps && !isLoopback) || url.href !== url.origin + '/' || url.username || url.password) return undefined;
+  const envKey = process.env.FUSED_API_KEY;
+  if (envKey) {
+    const envEngine = process.env.FUSED_ENGINE_URL?.trim();
+    if (envEngine) {
+      try {
+        const expected = new URL(envEngine);
+        if (expected.origin === url.origin && expected.href === expected.origin + '/' && !expected.username && !expected.password) {
+          return envKey;
+        }
+      } catch { /* fall through */ }
+      return undefined;
+    }
+    if (!isHttps) return undefined;
+    try {
+      const saved = JSON.parse(await readFile(resolve(configHome, 'fused/config.json'), 'utf8'));
+      if (saved.engine_url === url.origin || saved.engine_url === url.origin + '/') return envKey;
+    } catch { /* ignore */ }
+    return undefined;
+  }
+  if (!isHttps) return undefined;
   try {
     const saved = JSON.parse(await readFile(resolve(configHome, 'fused/config.json'), 'utf8'));
     if (saved.engine_url !== url.origin && saved.engine_url !== url.origin + '/') return undefined;

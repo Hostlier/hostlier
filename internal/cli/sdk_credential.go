@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"hostlier/internal/fsguard"
 	"hostlier/internal/model"
 )
 
@@ -76,6 +77,10 @@ func (s *session) exportSDKCredential() error {
 		return err
 	}
 	if err = file.Close(); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	if err = fsguard.RestrictToOwner(path, false); err != nil {
 		_ = os.Remove(path)
 		return err
 	}

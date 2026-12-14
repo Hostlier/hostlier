@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util';
 import { readFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { buildMinionArtifact, prepareServices, writePreparedServices, type BuildOptions } from './build.js';
-import { resolveBuildConfig } from './build-config.js';
+import { confineProjectPath, resolveBuildConfig } from './build-config.js';
 import { startMinionDev } from './dev.js';
 
 /** Run the app locally until the terminal or parent Hostlier process requests shutdown. */
@@ -42,7 +42,7 @@ async function main(): Promise<void> {
   if (command !== 'build' && extra.length) throw new Error('Usage: minion <prepare|build> minion.json');
   const config = JSON.parse(await readFile(path, 'utf8')) as Omit<BuildOptions, 'outdir'> & { outdir?: string };
   const root = dirname(path);
-  const typesDirectory = resolve(root, config.typesDirectory ?? '.minion');
+  const typesDirectory = await confineProjectPath(root, config.typesDirectory ?? '.minion', 'typesDirectory');
   if (command === 'prepare') {
     // Legacy hand-authored bindings have no generated contract to prepare.
     if (!config.fused || !('services' in config.fused) || !config.fused.services) throw new Error('Configure fused.services before preparing native bindings');
@@ -54,12 +54,16 @@ async function main(): Promise<void> {
   // Build protocol v1: callers supply deployment inputs without rewriting the application's config.
   const { values } = parseArgs({ args: extra, options: { outdir: { type: 'string' }, architecture: { type: 'string' }, route: { type: 'string' } } });
   if (values.architecture !== undefined && values.architecture !== 'arm64' && values.architecture !== 'amd64') throw new Error('Use amd64 or arm64 for the target architecture');
-  const buildConfig = await resolveBuildConfig(root, {
-    ...config,
-    architecture: values.architecture ?? config.architecture,
-    route: values.route ?? config.route,
-    outdir: values.outdir ?? config.outdir,
-  });
+  const buildConfig = await resolveBuildConfig(
+    root,
+    {
+      ...config,
+      architecture: values.architecture ?? config.architecture,
+      route: values.route ?? config.route,
+      outdir: values.outdir ?? config.outdir,
+    },
+    { allowExternalOutdir: values.outdir !== undefined },
+  );
   const result = await buildMinionArtifact(buildConfig);
   process.stdout.write(JSON.stringify(result, null, 2) + '\n');
 }

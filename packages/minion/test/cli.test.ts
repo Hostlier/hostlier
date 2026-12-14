@@ -40,3 +40,16 @@ for (const [label, selection, expected] of [
     assert.deepEqual(await readFile(resolve(artifact, 'server.mjs')), server);
   });
 }
+
+test('build CLI rejects minion.json outdir/typesDirectory/entry escaping project root', async t => {
+  const directory = await mkdtemp(resolve(tmpdir(), 'minion-cli-confine-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const root = resolve(directory, 'app');
+  await mkdir(root);
+  await writeFile(resolve(root, 'app.ts'), `import { buildMinion } from '@fused/minion'; export default buildMinion({ actions: {} });`);
+  for (const override of [{ outdir: '../escaped' }, { typesDirectory: '../escaped-types' }, { entry: '../outside.ts' }]) {
+    const config = resolve(root, 'minion.json');
+    await writeFile(config, JSON.stringify({ name: 'bad', entry: 'app.ts', ...override }));
+    await assert.rejects(execute(process.execPath, [cli, 'build', config], { cwd: directory }), /must stay inside the project directory/);
+  }
+});

@@ -29,7 +29,7 @@ func grantSwarmMatches(g *Authorization, id string) bool {
 
 // grantSwarmApp requires exact app selection unless a whole swarm was explicitly granted.
 func grantSwarmApp(g *Authorization, id, name string) bool {
-	return grantSwarmMatches(g, id) && (grantCoversApp(g, name) || g.Scope == "actions" && (g.SwarmID != "" || containsName(g.Actions, model.SwarmsView)) && len(g.Apps) == 0)
+	return grantSwarmMatches(g, id) && (grantCoversApp(g, name) || g.Scope == "actions" && (g.SwarmID != "" || containsName(g.Actions, model.SwarmsView)) && len(g.Apps) == 0 && !sandboxGrant(g))
 }
 
 // grantManagesSwarm keeps global administration explicit and a bound grant inside its immutable group.

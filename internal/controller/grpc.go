@@ -32,7 +32,7 @@ type rpcTransportKey struct{}
 func (c *Controller) managementHandler(local bool) http.Handler {
 	path, handler := controlrpcconnect.NewControllerHandler(controlService{c, local}, connect.WithReadMaxBytes(maxRequestBytes+16384))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, path) || (!local && c.tunnelHost(r.Host)) {
+		if !strings.HasPrefix(r.URL.Path, path) || (!local && (c.tunnelHost(r.Host) || c.isRelayHost(r.Host))) {
 			c.handle(w, r, local)
 			return
 		}

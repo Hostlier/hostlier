@@ -41,6 +41,17 @@ func NewHTTPTransport(origin, socket, caFile string) (*http.Transport, string, e
 			return nil, "", model.Err("CA_FILE", "Trusted CA file contains no certificates")
 		}
 	}
-	t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}
+	t.TLSClientConfig = &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		CurvePreferences: []tls.CurveID{
+			tls.SecP384r1MLKEM1024,
+			tls.X25519MLKEM768,
+			tls.SecP256r1MLKEM768,
+			tls.X25519,
+			tls.CurveP256,
+			tls.CurveP384,
+		},
+		RootCAs: roots,
+	}
 	return t, base, nil
 }

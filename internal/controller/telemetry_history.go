@@ -2,10 +2,13 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -86,7 +89,8 @@ func (c *Controller) ingestTelemetry(r *http.Request, credential TelemetryCollec
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	resolve := c.telemetryResolver(ctx)
-	result, err := store.Ingest(ctx, signal, body, telemetry.Scope{Collector: credential.ID, Runtime: credential.Runtime}, resolve)
+	redact := c.buildTelemetryRedactor()
+	result, err := store.IngestRedacted(ctx, signal, body, telemetry.Scope{Collector: credential.ID, Runtime: credential.Runtime}, resolve, redact)
 	if err != nil {
 		// Permanent parse errors must not trigger exporter retries.
 		if errors.Is(err, telemetry.ErrInvalid) {
@@ -184,7 +188,76 @@ func (c *Controller) queryTelemetry(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, model.Err("TELEMETRY_UNAVAILABLE", "Telemetry history is unavailable")
 	}
+	if query.Signal == "logs" {
+		if redact := c.buildTelemetryRedactor(); redact != nil {
+			telemetry.RedactRecords(result.Records, redact)
+		}
+	}
 	return result, nil
+}
+
+// buildTelemetryRedactor snapshots secret/resource/workflow ciphertexts under c.mu and builds a reusable scrubber outside the lock.
+func (c *Controller) buildTelemetryRedactor() func(string) string {
+	c.mu.Lock()
+	secretBlobs, workflowResults := c.snapshotRedactionSources()
+	resourceBlobs := make([]string, 0, len(c.state.ResourceCredentials))
+	for _, encrypted := range c.state.ResourceCredentials {
+		if encrypted != "" {
+			resourceBlobs = append(resourceBlobs, encrypted)
+		}
+	}
+	c.mu.Unlock()
+
+	pairs := make([]string, 0, len(secretBlobs)*2+len(resourceBlobs)*4)
+	for _, encrypted := range secretBlobs {
+		if plain, err := c.store.Decrypt(encrypted); err == nil && plain != "" {
+			pairs = append(pairs, plain, "[REDACTED]")
+		}
+	}
+	for _, encrypted := range resourceBlobs {
+		plain, err := c.store.Decrypt(encrypted)
+		if err != nil {
+			continue
+		}
+		var creds model.ResourceCredentials
+		if json.Unmarshal([]byte(plain), &creds) == nil && creds.Password != "" {
+			pairs = append(pairs, creds.Password, "[REDACTED]")
+			if escaped := url.QueryEscape(creds.Password); escaped != "" && escaped != creds.Password {
+				pairs = append(pairs, escaped, "[REDACTED]")
+			}
+		}
+	}
+	var wfOutputs []string
+	for _, encrypted := range workflowResults {
+		res, err := c.workflowResult(&WorkflowRecord{Result: encrypted})
+		if err != nil {
+			continue
+		}
+		for _, val := range res.StepOutputs() {
+			if val != "" {
+				wfOutputs = append(wfOutputs, val)
+			}
+		}
+	}
+	if len(pairs) == 0 && len(wfOutputs) == 0 {
+		return nil
+	}
+	var replacer *strings.Replacer
+	if len(pairs) > 0 {
+		replacer = strings.NewReplacer(pairs...)
+	}
+	return func(v string) string {
+		if v == "" {
+			return v
+		}
+		if replacer != nil {
+			v = replacer.Replace(v)
+		}
+		for _, priv := range wfOutputs {
+			v = redactConnection(v, priv)
+		}
+		return v
+	}
 }
 
 // telemetryHealth exposes only delivery counters; freshness is independent from application readiness.

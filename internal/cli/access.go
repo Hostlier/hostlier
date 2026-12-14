@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"hostlier/internal/client"
 	"hostlier/internal/model"
+	"net/url"
+	"strings"
 )
 
 // enrollBrowserCLI keeps the private device key local while the owner reviews its scope in the browser.
@@ -40,6 +42,9 @@ func (s *session) enrollBrowserCLI(remote Requester, name string) (enrollmentCre
 	pending.URL, err = s.prepareOwnerSetup(pending.ID, pending.URL, pending.PollSupported, pending.OwnerSetupRequired)
 	// Cancelled or failed bootstrap leaves all existing profiles unchanged.
 	if err != nil {
+		return credential, err
+	}
+	if err = validatePairingURL(pending.URL, s.serverTarget); err != nil {
 		return credential, err
 	}
 	fmt.Fprintf(s.errOut, "Open the controller to complete owner setup or review this CLI and choose all access or deployment limits:\n%s\n", pending.URL)
@@ -99,4 +104,20 @@ func (s *session) bootstrapPairingURL(id string, pollSupported bool) (string, er
 		return "", model.Err("CONTROLLER_UPGRADE", "Update the controller to support SSH owner setup and automatic pairing")
 	}
 	return s.setupOwnerSSH(id)
+}
+
+// validatePairingURL ensures the controller's review URL stays on the exact HTTPS controller origin.
+func validatePairingURL(rawURL, expectedOrigin string) error {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+		return model.Err("CONTROLLER_MISMATCH", "Controller returned an invalid HTTPS pairing URL")
+	}
+	if expectedOrigin == "" {
+		return nil
+	}
+	expected, err := url.Parse(expectedOrigin)
+	if err != nil || expected.Scheme != "https" || expected.Host == "" || !strings.EqualFold(parsed.Host, expected.Host) {
+		return model.Err("CONTROLLER_MISMATCH", "Controller pairing URL does not match the requested HTTPS controller")
+	}
+	return nil
 }

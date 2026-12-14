@@ -206,12 +206,12 @@ type firewalldRule struct {
 	Alternate  []string
 }
 
-// firewalldRules are the web ports and K3s networks firewalld must allow.
+// firewalldRules are the web ports and K3s pod bridge interface firewalld must allow.
+// Scoping trust to the cni0 bridge prevents external interfaces from spoofing pod/service CIDRs.
 var firewalldRules = []firewalldRule{
 	{Query: []string{"--query-port=80/tcp"}, Alternate: []string{"--query-service=http"}, Fix: []string{"--permanent", "--add-port=80/tcp"}},
 	{Query: []string{"--query-port=443/tcp"}, Alternate: []string{"--query-service=https"}, Fix: []string{"--permanent", "--add-port=443/tcp"}},
-	{Query: []string{"--zone=trusted", "--query-source=10.42.0.0/16"}, Fix: []string{"--permanent", "--zone=trusted", "--add-source=10.42.0.0/16"}},
-	{Query: []string{"--zone=trusted", "--query-source=10.43.0.0/16"}, Fix: []string{"--permanent", "--zone=trusted", "--add-source=10.43.0.0/16"}},
+	{Query: []string{"--zone=trusted", "--query-interface=cni0"}, Fix: []string{"--permanent", "--zone=trusted", "--add-interface=cni0"}},
 }
 
 // firewalldActive reports whether firewalld manages the host firewall.

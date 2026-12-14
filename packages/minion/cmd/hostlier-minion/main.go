@@ -29,7 +29,7 @@ func main() {
 	// Advertise the environment and operations this binary understands.
 	case "describe":
 		// A truncated capability document cannot be used to discover hooks.
-		if json.NewEncoder(os.Stdout).Encode(workflow.Capability{Version: 1, Name: "minion", Hooks: []string{"init", "project-plan", "project-package"}, ProjectOriginEnv: "MINION_ORIGIN", ProjectPackageEnv: []string{"FUSED_API_KEY", "XDG_CONFIG_HOME", "HOSTLIER_MINION_PACKAGE"}, ConfigSchema: buildInputSchema(), OutputSchema: map[string]any{}}) != nil {
+		if json.NewEncoder(os.Stdout).Encode(workflow.Capability{Version: 1, Name: "minion", Hooks: []string{"init", "project-plan", "project-package"}, ProjectOriginEnv: "MINION_ORIGIN", ProjectPackageEnv: []string{"FUSED_API_KEY", "FUSED_ENGINE_URL", "XDG_CONFIG_HOME", "HOSTLIER_MINION_PACKAGE"}, ConfigSchema: buildInputSchema(), OutputSchema: map[string]any{}}) != nil {
 			os.Exit(1)
 		}
 	// Let init propose files for Hostlier to write after review.

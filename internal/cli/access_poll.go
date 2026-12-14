@@ -25,7 +25,9 @@ func (s *session) finishBrowserPairing(remote Requester, address string, polling
 		err = remote.Request(s.ctx, "POST", "/v1/access/pair/redeem", proof, &credential)
 		return credential, err
 	}
-	s.openPairingBrowser(address)
+	if err := validatePairingURL(address, s.serverTarget); err == nil {
+		s.openPairingBrowser(address)
+	}
 	fmt.Fprintln(s.errOut, "Waiting for approval in your browser. Press Ctrl+C to cancel; your saved profile will remain unchanged.")
 	return s.pollBrowserPairing(remote, proof)
 }

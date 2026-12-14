@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 )
@@ -127,11 +128,16 @@ func validFusedRelay(r *http.Request, host, state string) bool {
 
 // openDeployConsent limits browser launches to the Engine explicitly configured by this interactive command.
 func (s *session) openDeployConsent(u *url.URL, engine any) bool {
-	if !s.interactive || (s.command != "deploy" && s.command != "fused") {
+	if !s.interactive || (s.command != "deploy" && s.command != "fused") || u == nil || u.User != nil {
 		return false
 	}
-	if engineStr, ok := engine.(string); ok && engineStr != "" {
-		return u.Scheme+"://"+u.Host == engineStr
+	engineStr, ok := engine.(string)
+	if !ok || strings.TrimSpace(engineStr) == "" {
+		return false
 	}
-	return u.Scheme == "https"
+	eng, err := url.Parse(strings.TrimSpace(engineStr))
+	if err != nil || eng.Scheme != "https" || eng.Host == "" || eng.User != nil {
+		return false
+	}
+	return u.Scheme == "https" && strings.EqualFold(u.Host, eng.Host)
 }

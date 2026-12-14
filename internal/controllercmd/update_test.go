@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -224,11 +226,65 @@ func TestUpdateKeepsInstalledConfiguration(t *testing.T) {
 	}
 }
 
-// TestUpdateDoesNotForwardGitHubTokens keeps private release access out of init.
+// TestUpdateDoesNotForwardGitHubTokens keeps private release and cloud access out of init.
 func TestUpdateDoesNotForwardGitHubTokens(t *testing.T) {
-	actual := withoutGitHubTokens([]string{"PATH=/usr/bin", "GH_TOKEN=secret", "GITHUB_TOKEN=secret", "HOME=/root"})
+	actual := withoutGitHubTokens([]string{"PATH=/usr/bin", "GH_TOKEN=secret", "GITHUB_TOKEN=secret", "AWS_SECRET_ACCESS_KEY=secret", "FUSED_API_KEY=secret", "HOSTLIER_API_KEY=secret", "HOME=/root"})
 	if strings.Join(actual, ",") != "PATH=/usr/bin,HOME=/root" {
-		t.Fatal("GitHub release credentials reached the installer", actual)
+		t.Fatal("sensitive credentials reached the installer", actual)
+	}
+}
+
+// TestUpdateEnforcesEd25519ReleaseSignature verifies detached checksum signatures fail closed when configured.
+func TestUpdateEnforcesEd25519ReleaseSignature(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOSTLIER_RELEASE_SIGNING_PUBKEY", hex.EncodeToString(pub))
+
+	archive := []byte("signed-controller-bundle")
+	release, checksum := updateFixtureRelease(archive)
+	name := controllerArchiveName("amd64")
+	sig := ed25519.Sign(priv, checksum)
+	sigAsset := updateFixtureAsset(name+".sha256.sig", 12, sig)
+
+	// Missing signature asset must fail closed when a signing key is configured.
+	client := &http.Client{Transport: updateTransport(func(request *http.Request) (*http.Response, error) {
+		switch {
+		case strings.HasSuffix(request.URL.Path, "/11"):
+			return updateResponse(checksum), nil
+		case strings.HasSuffix(request.URL.Path, "/12"):
+			return updateResponse(sig), nil
+		default:
+			return updateResponse(archive), nil
+		}
+	})}
+	if _, err := downloadControllerBundle(context.Background(), client, release, "amd64", t.TempDir()); err == nil {
+		t.Fatal("missing .sha256.sig accepted while signing key was configured")
+	}
+
+	// Valid signature must succeed.
+	release.Assets = append(release.Assets, sigAsset)
+	if _, err := downloadControllerBundle(context.Background(), client, release, "amd64", t.TempDir()); err != nil {
+		t.Fatalf("valid Ed25519 signature rejected: %v", err)
+	}
+
+	// Tampered signature must fail closed.
+	badSig := append([]byte(nil), sig...)
+	badSig[0] ^= 0xff
+	release.Assets[2] = updateFixtureAsset(name+".sha256.sig", 12, badSig)
+	badClient := &http.Client{Transport: updateTransport(func(request *http.Request) (*http.Response, error) {
+		switch {
+		case strings.HasSuffix(request.URL.Path, "/11"):
+			return updateResponse(checksum), nil
+		case strings.HasSuffix(request.URL.Path, "/12"):
+			return updateResponse(badSig), nil
+		default:
+			return updateResponse(archive), nil
+		}
+	})}
+	if _, err := downloadControllerBundle(context.Background(), badClient, release, "amd64", t.TempDir()); err == nil {
+		t.Fatal("invalid Ed25519 signature accepted")
 	}
 }
 

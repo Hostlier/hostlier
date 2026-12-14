@@ -1,9 +1,11 @@
 package runtime
 
 import (
+	"hostlier/internal/config"
 	"hostlier/internal/model"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -55,10 +57,17 @@ func resolveK3sServerBinds(manifests []map[string]any) error {
 	return nil
 }
 
-// resolveK3sBindType chooses an existing-path check rather than a DirectoryOrCreate or FileOrCreate request.
+// resolveK3sBindType resolves symlinks, enforces sensitive-path denylists, and chooses an existing-path check.
 func resolveK3sBindType(host map[string]any) error {
 	source, _ := host["path"].(string)
-	info, err := os.Stat(source)
+	resolved, err := filepath.EvalSymlinks(source)
+	if err != nil {
+		return model.Err("BIND_SOURCE", "Server bind source must be an existing file or directory")
+	}
+	if !config.AllowedServerBindPath(resolved) {
+		return model.Err("BIND_SOURCE", "Server bind source targets a restricted host system or controller directory")
+	}
+	info, err := os.Lstat(resolved)
 	// Device files and missing paths cannot become ordinary application binds.
 	if err != nil || (!info.Mode().IsRegular() && !info.IsDir()) {
 		return model.Err("BIND_SOURCE", "Server bind source must be an existing file or directory")
@@ -68,6 +77,7 @@ func resolveK3sBindType(host map[string]any) error {
 	if info.IsDir() {
 		kind = "Directory"
 	}
+	host["path"] = resolved
 	host["type"] = kind
 	return nil
 }

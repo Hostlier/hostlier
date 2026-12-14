@@ -46,6 +46,9 @@ func (k *K3s) idleCapacity(ctx context.Context, app appRecord, awake bool) (stri
 // The Service may lag rollout readiness. Probe its private endpoint before
 // forwarding a customer request, which could be a non-idempotent POST.
 func (k *K3s) waitIdleService(ctx context.Context, app appRecord) error {
+	// Never follow redirects from an untrusted sleeping container into host loopback or cloud metadata.
+	client := *k.base.web
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	// Retry only health probes, never the original public request.
 	for {
 		probe, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -55,7 +58,7 @@ func (k *K3s) waitIdleService(ctx context.Context, app appRecord) error {
 			cancel()
 			return err
 		}
-		res, err := k.base.web.Do(req)
+		res, err := client.Do(req)
 		// A completed probe always releases its response body.
 		if res != nil {
 			res.Body.Close()

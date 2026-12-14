@@ -3,17 +3,73 @@ package runtime
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"hostlier/internal/model"
 )
 
+// safeRegistryTransport wraps the default transport with dial-time public-IP filtering so untrusted
+// registry hosts or anonymous WWW-Authenticate realms cannot SSRF loopback, RFC1918, CGNAT, or metadata IPs.
+// Custom transports injected by tests are preserved verbatim.
+func safeRegistryTransport(base http.RoundTripper) http.RoundTripper {
+	if base != nil {
+		return base
+	}
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	return &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          32,
+		IdleConnTimeout:       60 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: time.Second,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, errors.New("invalid registry address")
+			}
+			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil || len(ips) == 0 {
+				return nil, errors.New("registry host resolution failed")
+			}
+			for _, ipAddr := range ips {
+				if !publicRoutableRegistryIP(ipAddr.IP) {
+					return nil, errors.New("registry address is not publicly routable")
+				}
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+		},
+	}
+}
+
+func publicRoutableRegistryIP(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	if v4 := ip.To4(); v4 != nil {
+		ip = v4
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsInterfaceLocalMulticast() || ip.IsUnspecified() {
+		return false
+	}
+	if v4 := ip.To4(); v4 != nil {
+		if v4[0] == 0 || (v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127) || (v4[0] == 198 && (v4[1] == 18 || v4[1] == 19)) || v4[0] >= 240 {
+			return false
+		}
+	}
+	return true
+}
+
 // registryClient prevents redirect-based delivery of credentials to an unreviewed origin.
 func registryClient(base *http.Client) *http.Client {
 	copy := *base
+	copy.Transport = safeRegistryTransport(base.Transport)
 	// Never forward authorization headers or refresh-token bodies through redirects.
 	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &copy
@@ -62,6 +118,7 @@ func registryAuthorization(c RegistryCredential, hasAuth bool) string {
 // anonymousManifestClient follows bounded HTTPS GET redirects while stripping all credential headers and cookies.
 func anonymousManifestClient(base *http.Client) *http.Client {
 	copy := *base
+	copy.Transport = safeRegistryTransport(base.Transport)
 	copy.Jar = nil
 	// Public registries commonly redirect manifest metadata to an authenticated-TLS mirror.
 	copy.CheckRedirect = func(request *http.Request, via []*http.Request) error {

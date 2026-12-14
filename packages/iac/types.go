@@ -24,6 +24,7 @@ type Execution struct {
 	Installed                            Installed
 	Workspace, Backend, Owner, Operation string
 	Variables, Environment               map[string]string
+	SecretVariables                      map[string]bool
 }
 
 // Engine implements only saved planning, approved execution and recorded state reads.

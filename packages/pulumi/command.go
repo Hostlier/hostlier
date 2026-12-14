@@ -31,7 +31,7 @@ func (c command) Run(ctx context.Context, workdir string, stdin io.Reader, stdou
 			env[key] = value
 		}
 	}
-	raw, err := c.execution.Installed.Bundle.Run(ctx, "pulumi", args, workdir, env)
+	raw, err := c.execution.Installed.Bundle.RunWithStdin(ctx, "pulumi", args, workdir, env, stdin)
 	if err != nil {
 		return "", "", 1, errors.New("pinned pulumi operation failed")
 	}

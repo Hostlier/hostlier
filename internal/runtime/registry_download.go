@@ -38,11 +38,7 @@ func (r *Runtime) PrepareRegistryImage(ctx context.Context, image, dir string) (
 	if dockerlogin.Canonical(registry) == "docker.io" {
 		registry = "registry-1.docker.io"
 	}
-	base := r.web.Transport
-	// Runtime transports may use the standard verified TLS transport.
-	if base == nil {
-		base = http.DefaultTransport
-	}
+	base := safeRegistryTransport(r.web.Transport)
 	transport := registryDownloadTransport{base: base, registry: registry, credential: credential, authenticated: authenticated}
 	auth := authn.FromConfig(authn.AuthConfig{Username: credential.Username, Password: credential.Password, IdentityToken: credential.IdentityToken, RegistryToken: credential.RegistryToken})
 	source := artifact.RegistryImage{Image: info.Digest, Architecture: goruntime.GOARCH}

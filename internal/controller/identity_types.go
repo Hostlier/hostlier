@@ -21,6 +21,7 @@ type Enrollment struct {
 	ID, Name, Verifier, CodeHash, Status string
 	ExpiresAt                            int64
 	Consumed, Cancelled                  bool
+	SourceIP                             string `json:"-"`
 }
 
 // rate tracks a bounded enrollment request window.

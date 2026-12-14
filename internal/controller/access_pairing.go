@@ -2,6 +2,7 @@ package controller
 
 import (
 	"crypto/ed25519"
+	"crypto/subtle"
 	"encoding/base64"
 	"hostlier/internal/emailauth"
 	"hostlier/internal/model"
@@ -30,10 +31,10 @@ type deploymentScope struct {
 
 // cliPairing retains a short-lived device-bound request and only a verifier of its one-time code.
 type cliPairing struct {
-	ID, Name, PublicKey, SecretHash, Challenge, CodeHash, Issuer string
-	Scope                                                        deploymentScope
-	Attempts                                                     int
-	ExpiresAt                                                    time.Time
+	ID, Name, PublicKey, SecretHash, Challenge, CodeHash, Issuer, SourceIP string
+	Scope                                                                  deploymentScope
+	Attempts                                                               int
+	ExpiresAt                                                              time.Time
 }
 
 // scopedPairingRequest captures the scope an owner reviews before generating a code.
@@ -59,12 +60,19 @@ func (c *Controller) startCLIPairing(r *http.Request) (any, error) {
 		return nil, model.Err("INVALID_REQUEST", "A device signing public key is required")
 	}
 	c.pruneAccess()
+	sourceIP := clientSourceIP(r)
+	perIP := 0
+	for _, existing := range c.access.Pairings {
+		if sourceIP != "" && existing.SourceIP == sourceIP {
+			perIP++
+		}
+	}
 	// Reject the request: Too many pending CLI connections.
-	if len(c.access.Pairings) >= 100 {
+	if len(c.access.Pairings) >= 100 || perIP >= maxPendingPerIP {
 		return nil, model.Err("RATE_LIMITED", "Too many pending CLI connections")
 	}
 	id, secret := random(), random()
-	p := &cliPairing{ID: id, Name: b.Name, PublicKey: b.PublicKey, SecretHash: verifier(secret), Challenge: random(), ExpiresAt: c.opts.Now().Add(10 * time.Minute)}
+	p := &cliPairing{ID: id, Name: b.Name, PublicKey: b.PublicKey, SecretHash: verifier(secret), Challenge: random(), SourceIP: sourceIP, ExpiresAt: c.opts.Now().Add(10 * time.Minute)}
 	c.access.Pairings[id] = p
 	return map[string]any{"id": id, "requestSecret": secret, "pollSupported": true, "ownerSetupRequired": !c.humanEnrolled(), "message": "hostlier-cli-pair-v1|" + c.state.HumanRealm + "|" + id + "|" + p.Challenge, "url": c.publicOrigin() + "/connect?request=" + id, "expiresAt": p.ExpiresAt.UnixMilli()}, nil
 }
@@ -207,7 +215,7 @@ func (c *Controller) redeemCLIPairing(r *http.Request) (any, error) {
 		return nil, err
 	}
 	// Reject the request: CLI connection proof is invalid.
-	if verifier(b.Secret) != p.SecretHash {
+	if subtle.ConstantTimeCompare([]byte(verifier(b.Secret)), []byte(p.SecretHash)) != 1 {
 		return nil, model.Err("INVALID_ENROLLMENT", "CLI connection proof is invalid")
 	}
 	p.Attempts++
@@ -221,7 +229,7 @@ func (c *Controller) redeemCLIPairing(r *http.Request) (any, error) {
 	signature, _ := base64.RawStdEncoding.DecodeString(b.Signature)
 	message := "hostlier-cli-pair-v1|" + c.state.HumanRealm + "|" + p.ID + "|" + p.Challenge
 	// Reject the request: CLI connection proof is invalid.
-	if p.CodeHash == "" || verifier(code) != p.CodeHash || !ed25519.Verify(key, []byte(message), signature) {
+	if p.CodeHash == "" || subtle.ConstantTimeCompare([]byte(verifier(code)), []byte(p.CodeHash)) != 1 || !ed25519.Verify(key, []byte(message), signature) {
 		return nil, model.Err("INVALID_ENROLLMENT", "CLI connection proof is invalid")
 	}
 	return c.completeCLIPairing(p)

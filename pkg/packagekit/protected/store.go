@@ -5,8 +5,11 @@ import (
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,6 +18,8 @@ import (
 	"path/filepath"
 	"time"
 )
+
+const planPQ1Magic = "HOSTLIER-PLAN-PQ1\x00"
 
 // Binding binds an immutable artifact to its full approved operation identity.
 type Binding struct{ Owner, Operation, Config, Executable, Bundle, Source, Backend, State string }
@@ -28,8 +33,10 @@ type Handle struct {
 
 // Store keeps artifacts durable and workspaces disposable below a protected root.
 type Store struct {
-	root string
-	aead cipher.AEAD
+	root   string
+	aead   cipher.AEAD // legacy fallback for reading pre-PQ plan artifacts
+	pqKey  *mlkem.DecapsulationKey1024
+	encKey []byte
 }
 
 // record is the authenticated private artifact envelope.
@@ -60,10 +67,25 @@ func Open(root string) (*Store, error) {
 		return nil, err
 	}
 	aead, err := cipher.NewGCM(block)
-	return &Store{root: root, aead: aead}, err
+	if err != nil {
+		return nil, err
+	}
+	seed, err := hkdf.Key(sha512.New, key, nil, "hostlier-protected-mlkem1024-seed-v1", mlkem.SeedSize)
+	if err != nil {
+		return nil, err
+	}
+	pqKey, err := mlkem.NewDecapsulationKey1024(seed)
+	if err != nil {
+		return nil, err
+	}
+	encKey, err := hkdf.Key(sha512.New, key, nil, "hostlier-protected-hybrid-enc-v1", 32)
+	if err != nil {
+		return nil, err
+	}
+	return &Store{root: root, aead: aead, pqKey: pqKey, encKey: encKey}, nil
 }
 
-// Save atomically creates a bounded immutable encrypted artifact.
+// Save atomically creates a bounded immutable post-quantum (ML-KEM-1024 + HKDF-SHA512 + AES-256-GCM) encrypted artifact.
 func (s *Store) Save(b Binding, data []byte, ttl time.Duration) (Handle, error) {
 	// Require ownership, bounded content and a finite approved artifact lifetime.
 	if b.Owner == "" || b.Operation == "" || ttl <= 0 || ttl > 7*24*time.Hour || len(data) > 32*1024*1024 {
@@ -79,16 +101,37 @@ func (s *Store) Save(b Binding, data []byte, ttl time.Duration) (Handle, error) 
 	if err != nil {
 		return Handle{}, err
 	}
-	nonce := make([]byte, s.aead.NonceSize())
+	ss, kemCT := s.pqKey.EncapsulationKey().Encapsulate()
+	ikm := append(append([]byte{}, ss...), s.encKey...)
+	dek, err := hkdf.Key(sha512.New, ikm, kemCT[:32], "hostlier-plan-pq1", 32)
+	if err != nil {
+		return Handle{}, err
+	}
+	block, err := aes.NewCipher(dek)
+	if err != nil {
+		return Handle{}, err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return Handle{}, err
+	}
+	nonce := make([]byte, aead.NonceSize())
 	if _, err = rand.Read(nonce); err != nil {
 		return Handle{}, err
 	}
-	sealed := s.aead.Seal(nonce, nonce, plain, []byte(h.ID))
+	kemHash := sha256.Sum256(kemCT)
+	aad := append(append([]byte("hostlier-plan-pq1\x00"), kemHash[:]...), h.ID...)
+	sealed := make([]byte, 0, len(planPQ1Magic)+len(kemCT)+len(nonce)+len(plain)+aead.Overhead())
+	sealed = append(sealed, planPQ1Magic...)
+	sealed = append(sealed, kemCT...)
+	sealed = append(sealed, nonce...)
+	sealed = aead.Seal(sealed, nonce, plain, aad)
 	err = exclusiveWrite(filepath.Join(s.root, h.ID+".plan"), sealed)
 	return h, err
 }
 
-// Load authenticates ownership, expiry and content before returning private bytes.
+// Load authenticates ownership, expiry and content before returning private bytes
+// (supporting both hybrid PQ1 and legacy AES-256-GCM plan envelopes).
 func (s *Store) Load(h Handle, b Binding) ([]byte, error) {
 	// Validate the opaque handle before constructing a storage filename.
 	if len(h.ID) != 48 {
@@ -102,8 +145,37 @@ func (s *Store) Load(h Handle, b Binding) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := s.aead.NonceSize()
-	plain, err := s.aead.Open(nil, sealed[:n], sealed[n:], []byte(h.ID))
+	var plain []byte
+	if len(sealed) >= len(planPQ1Magic)+mlkem.CiphertextSize1024+28 && string(sealed[:len(planPQ1Magic)]) == planPQ1Magic {
+		off := len(planPQ1Magic)
+		kemCT := sealed[off : off+mlkem.CiphertextSize1024]
+		off += mlkem.CiphertextSize1024
+		nonce := sealed[off : off+12]
+		ct := sealed[off+12:]
+		ss, decErr := s.pqKey.Decapsulate(kemCT)
+		if decErr != nil {
+			return nil, errors.New("invalid artifact")
+		}
+		ikm := append(append([]byte{}, ss...), s.encKey...)
+		dek, kErr := hkdf.Key(sha512.New, ikm, kemCT[:32], "hostlier-plan-pq1", 32)
+		if kErr != nil {
+			return nil, errors.New("invalid artifact")
+		}
+		block, cErr := aes.NewCipher(dek)
+		if cErr != nil {
+			return nil, errors.New("invalid artifact")
+		}
+		aead, gErr := cipher.NewGCM(block)
+		if gErr != nil {
+			return nil, errors.New("invalid artifact")
+		}
+		kemHash := sha256.Sum256(kemCT)
+		aad := append(append([]byte("hostlier-plan-pq1\x00"), kemHash[:]...), h.ID...)
+		plain, err = aead.Open(nil, nonce, ct, aad)
+	} else {
+		n := s.aead.NonceSize()
+		plain, err = s.aead.Open(nil, sealed[:n], sealed[n:], []byte(h.ID))
+	}
 	if err != nil {
 		return nil, errors.New("invalid artifact")
 	}
@@ -150,8 +222,8 @@ func safeDirectory(path string) error {
 		return errors.New("redirected state directory")
 	}
 	info, err := os.Lstat(path)
-	// Reject redirected, publicly accessible or oversized private storage entries.
-	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+	// Reject redirected, publicly accessible, untrusted-owner or oversized private storage entries.
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 || !ownedByTrustedUser(info) {
 		return errors.New("unsafe state directory")
 	}
 	return nil

@@ -174,3 +174,31 @@ func TestCompletedReceiptSurvivesRestart(t *testing.T) {
 		t.Fatal("native replay")
 	}
 }
+
+// TestVariableInjectionRejected blocks provider-namespace and flag-like variable keys.
+func TestVariableInjectionRejected(t *testing.T) {
+	engine := &fakeEngine{}
+	handler, req, _ := fakePackage(t, engine)
+	for _, bad := range []string{"aws:region", "pulumi:disable-default-providers", "--secret", "a.b", "1bad", ""} {
+		badReq := req
+		badReq.Step.Config = map[string]any{"bundle": "fixture", "variables": map[string]string{bad: "x"}}
+		if _, err := handler.Handle(context.Background(), badReq); err == nil {
+			t.Fatalf("accepted unsafe config variable name %q", bad)
+		}
+		badInputReq := req
+		badInputReq.Inputs = map[string]string{bad: "x"}
+		if _, err := handler.Handle(context.Background(), badInputReq); err == nil {
+			t.Fatalf("accepted unsafe input variable name %q", bad)
+		}
+	}
+	e := Execution{Variables: map[string]string{}, SecretVariables: map[string]bool{}, Environment: map[string]string{}}
+	if err := configureExecution(&e, packagekit.Call[Config, State]{
+		Config:  Config{Variables: map[string]string{"region_name": "us-east-1"}},
+		Request: workflow.Request{Inputs: map[string]string{"db_password": "secret"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if e.SecretVariables["region_name"] || !e.SecretVariables["db_password"] {
+		t.Fatalf("unexpected SecretVariables classification: %+v", e.SecretVariables)
+	}
+}

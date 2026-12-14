@@ -16,7 +16,8 @@ function validName(value: string): boolean {
 function method(alias: string, endpoint: string): Method {
   return async (input, options = {}) => {
     const current = currentScope();
-    const ref = current.user?.serviceUserRefs?.[alias] ?? current.user?.userRef;
+    const refs = current.user?.serviceUserRefs;
+    const ref = (refs && Object.hasOwn(refs, alias) ? refs[alias] : undefined) ?? current.user?.userRef;
     // A service-specific authenticated binding takes precedence over caller-supplied routing.
     if (ref && options.selector?.endUserRef && options.selector.endUserRef !== ref) throw new Error('Connected-user reference conflicts with authenticated user');
     return current.transport.execute({ ...options, endpoint, input,

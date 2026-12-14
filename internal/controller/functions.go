@@ -213,8 +213,8 @@ func functionInvokeTimeout(spec model.Project) time.Duration {
 	return time.Duration(model.DefaultFunctionTimeoutSeconds) * time.Second
 }
 
-// snapshotRedactionSources copies encrypted secret revisions and workflow records under c.mu.
-func (c *Controller) snapshotRedactionSources() ([]string, []*WorkflowRecord) {
+// snapshotRedactionSources copies encrypted secret revisions and workflow result ciphertexts under c.mu.
+func (c *Controller) snapshotRedactionSources() ([]string, []string) {
 	blobs := make([]string, 0, len(c.state.Secrets))
 	// Copy every retained secret ciphertext so rollback revisions remain protected during redaction.
 	for _, secret := range c.state.Secrets {
@@ -223,16 +223,18 @@ func (c *Controller) snapshotRedactionSources() ([]string, []*WorkflowRecord) {
 			blobs = append(blobs, encrypted)
 		}
 	}
-	records := make([]*WorkflowRecord, 0, len(c.state.WorkflowRecords))
-	// Copy workflow record pointers whose encrypted outputs must also be scrubbed.
+	results := make([]string, 0, len(c.state.WorkflowRecords))
+	// Copy encrypted workflow result strings by value so concurrent mutations cannot race reads.
 	for _, record := range c.state.WorkflowRecords {
-		records = append(records, record)
+		if record != nil && record.Result != "" {
+			results = append(results, record.Result)
+		}
 	}
-	return blobs, records
+	return blobs, results
 }
 
 // redactFunctionResponseUnlocked decrypts each secret once outside c.mu and scrubs body and headers.
-func (c *Controller) redactFunctionResponseUnlocked(resp model.FunctionInvokeResponse, blobs []string, records []*WorkflowRecord) model.FunctionInvokeResponse {
+func (c *Controller) redactFunctionResponseUnlocked(resp model.FunctionInvokeResponse, blobs []string, workflowResults []string) model.FunctionInvokeResponse {
 	resp.Headers = maps.Clone(resp.Headers)
 	replacer := c.buildFunctionRedactor(blobs)
 	// Scrub direct secret matches from body and headers in one pass when secrets exist.
@@ -243,7 +245,7 @@ func (c *Controller) redactFunctionResponseUnlocked(resp model.FunctionInvokeRes
 			resp.Headers[k] = replacer.Replace(v)
 		}
 	}
-	return c.redactFunctionWorkflowOutputs(resp, records)
+	return c.redactFunctionWorkflowOutputs(resp, workflowResults)
 }
 
 // buildFunctionRedactor decrypts each secret ciphertext once into a reusable strings.Replacer.
@@ -265,10 +267,10 @@ func (c *Controller) buildFunctionRedactor(blobs []string) *strings.Replacer {
 }
 
 // redactFunctionWorkflowOutputs scrubs private workflow step outputs from function responses outside c.mu.
-func (c *Controller) redactFunctionWorkflowOutputs(resp model.FunctionInvokeResponse, records []*WorkflowRecord) model.FunctionInvokeResponse {
+func (c *Controller) redactFunctionWorkflowOutputs(resp model.FunctionInvokeResponse, workflowResults []string) model.FunctionInvokeResponse {
 	// Decrypt each retained workflow record once and scrub all output values across body and headers.
-	for _, record := range records {
-		result, err := c.workflowResult(record)
+	for _, encrypted := range workflowResults {
+		result, err := c.workflowResult(&WorkflowRecord{Result: encrypted})
 		// Skip unreadable workflow records without altering response fields.
 		if err != nil {
 			continue
@@ -387,10 +389,10 @@ func (c *Controller) allowFunctionActionRoute(r *http.Request, g *Authorization,
 	if r.Method == http.MethodGet && len(p) == 2 && p[1] == "functions" {
 		return containsName(g.Actions, model.AppsRead)
 	}
-	// Invoking a function requires apps.deploy or apps.start on the targeted app or swarm.
+	// Invoking a function requires apps.deploy or apps.start on the targeted app or swarm and remaining grant uses.
 	if r.Method == http.MethodPost && len(p) == 4 && p[1] == "functions" && p[3] == "invoke" {
 		allowed := containsName(g.Actions, model.AppsDeploy) || containsName(g.Actions, model.AppsStart)
-		return allowed && grantSwarmApp(g, c.appSwarmID(p[2]), p[2])
+		return allowed && g.hasRemainingUse() && grantSwarmApp(g, c.appSwarmID(p[2]), p[2])
 	}
 	return false
 }

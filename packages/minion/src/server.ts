@@ -7,7 +7,7 @@ import type { Actions, AnyAction, Minion, StreamAction, WebhookConfig } from './
 import { scope, type Transport, type Principal, type WebhookSubscription } from './context.js';
 import { normalizeBasePath } from './route.js';
 
-const pageCsp = "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+const pageCsp = "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 class DispatchError extends ActionError {}
 
 export interface ServerOptions {
@@ -71,6 +71,7 @@ function json(response: ServerResponse, status: number, body: unknown, cookies?:
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
   };
   if (cookies && cookies.length > 0) headers['Set-Cookie'] = cookies;
   response.writeHead(status, headers);
@@ -119,14 +120,14 @@ async function serveUI(path: string, directory: string, basePath: string, reques
     const root = await realpath(directory);
     const file = await realpath(resolve(root, '.' + (decoded === '/' ? '/index.html' : decoded)));
     if (!file.startsWith(root + sep)) throw new Error('Outside UI');
-    const mime: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
+    const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
     const ext = extname(file);
-    if (!mime[ext]) throw new Error('Unsupported public asset');
+    if (!Object.hasOwn(mime, ext)) throw new Error('Unsupported public asset');
     let data: Buffer | string = await readFile(file);
     if (ext === '.html' && basePath) {
       data = applyBasePathHtml(data.toString('utf8'), basePath);
     }
-    response.writeHead(200, { 'Content-Type': mime[ext]!, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': pageCsp, 'Cache-Control': 'no-cache' });
+    response.writeHead(200, { 'Content-Type': mime[ext]!, 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': pageCsp, 'Cache-Control': 'no-cache' });
     response.end(request.method === 'HEAD' ? undefined : data);
   } catch { json(response, 404, { error: { code: 'NOT_FOUND' } }); }
 }
@@ -376,7 +377,7 @@ export function createMinionServer(app: Minion, options: ServerOptions): Server 
         const rendered = request.method === 'HEAD' ? undefined : await options.renderPage!(actions);
         const html = rendered !== undefined ? applyBasePathHtml(rendered, basePath) : undefined;
         if (abort.signal.aborted) return;
-        response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store', 'Content-Security-Policy': pageCsp, 'X-Content-Type-Options': 'nosniff' });
+        response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store', 'Content-Security-Policy': pageCsp, 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' });
         response.end(html);
       } else {
         const cookies: string[] = [];

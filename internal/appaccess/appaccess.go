@@ -67,11 +67,13 @@ type Service struct {
 	sessionKey []byte
 	codeKey    []byte
 
-	mu         sync.Mutex
-	challenges map[string]*challenge
-	recipients map[string]budget
-	sends      budget
-	guesses    budget
+	mu           sync.Mutex
+	challenges   map[string]*challenge
+	recipients   map[string]budget
+	sendBuckets  map[string]budget
+	guessBuckets map[string]budget
+	sends        budget
+	guesses      budget
 }
 
 // New builds a service. sessionKey must persist across restarts so sessions survive them.
@@ -81,7 +83,18 @@ func New(st Store, sender emailauth.Sender, sessionKey []byte) *Service {
 	if _, err := rand.Read(codeKey); err != nil {
 		panic(err)
 	}
-	return &Service{Store: st, Sender: sender, Settings: DefaultSettings(), Now: time.Now, sessionKey: append([]byte(nil), sessionKey...), codeKey: codeKey, challenges: map[string]*challenge{}, recipients: map[string]budget{}}
+	return &Service{
+		Store:        st,
+		Sender:       sender,
+		Settings:     DefaultSettings(),
+		Now:          time.Now,
+		sessionKey:   append([]byte(nil), sessionKey...),
+		codeKey:      codeKey,
+		challenges:   map[string]*challenge{},
+		recipients:   map[string]budget{},
+		sendBuckets:  map[string]budget{},
+		guessBuckets: map[string]budget{},
+	}
 }
 
 // CookieName is per app so sessions for one invite-only app never unlock another on the same host.
@@ -246,16 +259,48 @@ func randomID() string {
 	return hex.EncodeToString(raw)
 }
 
+func (s *Service) takePartitioned(buckets *map[string]budget, key string, window time.Duration, limit int) bool {
+	if *buckets == nil {
+		*buckets = map[string]budget{}
+	}
+	now := s.Now()
+	if len(*buckets) > 4096 {
+		for k, b := range *buckets {
+			if now.Sub(b.start) >= window {
+				delete(*buckets, k)
+			}
+		}
+		if len(*buckets) > 4096 {
+			for k := range *buckets {
+				delete(*buckets, k)
+				break
+			}
+		}
+	}
+	b := (*buckets)[key]
+	ok := s.take(&b, window, limit)
+	(*buckets)[key] = b
+	return ok
+}
+
 // Begin sends a code to an invited address. Uninvited addresses get an identical-looking
 // challenge ID and no email, so the page cannot be used to enumerate the invite list.
 func (s *Service) Begin(ctx context.Context, app, email, site, linkHash string) (string, error) {
+	return s.beginWithKey(ctx, app, email, site, linkHash, "")
+}
+
+func (s *Service) beginWithKey(ctx context.Context, app, email, site, linkHash, clientKey string) (string, error) {
 	address, err := emailauth.Address(email)
 	if err != nil {
 		return "", errors.New("enter a valid email address")
 	}
 	id := randomID()
+	bucketKey := app + "\x00" + address
+	if clientKey != "" {
+		bucketKey = app + "\x00ip:" + clientKey
+	}
 	s.mu.Lock()
-	if !s.take(&s.sends, time.Minute, 30) {
+	if !s.takePartitioned(&s.sendBuckets, bucketKey, time.Minute, 30) || !s.take(&s.sends, time.Minute, 600) {
 		s.mu.Unlock()
 		return "", errThrottled
 	}
@@ -309,9 +354,17 @@ func (s *Service) reserveRecipient(key string) bool {
 
 // Verify consumes a code. A link-started challenge also consumes its link, so the link is single-use.
 func (s *Service) Verify(app, id, code string) (string, error) {
+	return s.verifyWithKey(app, id, code, "")
+}
+
+func (s *Service) verifyWithKey(app, id, code, clientKey string) (string, error) {
 	invalid := errors.New("invalid or expired code")
+	bucketKey := app + "\x00id:" + id
+	if clientKey != "" {
+		bucketKey = app + "\x00ip:" + clientKey
+	}
 	s.mu.Lock()
-	if !s.take(&s.guesses, time.Minute, 60) {
+	if !s.takePartitioned(&s.guessBuckets, bucketKey, time.Minute, 60) || !s.take(&s.guesses, time.Minute, 1200) {
 		s.mu.Unlock()
 		return "", errThrottled
 	}
