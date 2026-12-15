@@ -33,28 +33,28 @@ need_cmd() {
 }
 
 verify_sha256() {
-  file=$1
-  checksum=$2
-  expected_name=$(awk 'NR == 1 { print $2 }' "$checksum")
-  [ "$expected_name" = "$file" ] || die "checksum file does not match $file"
+  _h_file=$1
+  _h_checksum=$2
+  _h_expected_name=$(awk 'NR == 1 { print $2 }' "$_h_checksum")
+  [ "$_h_expected_name" = "$_h_file" ] || die "checksum file does not match $_h_file"
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum -c "$checksum"
+    sha256sum -c "$_h_checksum"
   elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 -c "$checksum"
+    shasum -a 256 -c "$_h_checksum"
   else
     die "required command not found: sha256sum or shasum"
   fi
 }
 
 verify_tar_archive() {
-  archive=$1
-  tar -tzf "$archive" | while IFS= read -r entry; do
-    case "$entry" in
-      /*|..|../*|*/..|*/../*|*\\*) die "unsafe archive path: $entry" ;;
+  _h_tar=$1
+  tar -tzf "$_h_tar" | while IFS= read -r _h_entry; do
+    case "$_h_entry" in
+      /*|..|../*|*/..|*/../*|*\\*) die "unsafe archive path: $_h_entry" ;;
     esac
   done
-  tar -tvzf "$archive" | while IFS= read -r line; do
-    case "$line" in
+  tar -tvzf "$_h_tar" | while IFS= read -r _h_line; do
+    case "$_h_line" in
       -*|d*) ;;
       *) die "unsupported archive entry type (links and special files are rejected)" ;;
     esac
@@ -62,28 +62,28 @@ verify_tar_archive() {
 }
 
 validate_repo() {
-  r=$1
-  case "$r" in
+  _h_repo=$1
+  case "$_h_repo" in
     */*)
-      case "$r" in
-        */*/*|*[!A-Za-z0-9._/-]*) die "invalid repository: $r" ;;
+      case "$_h_repo" in
+        */*/*|*[!A-Za-z0-9._/-]*) die "invalid repository: $_h_repo" ;;
       esac
-      owner=${r%/*}
-      name=${r#*/}
-      case "$owner" in
-        ""|.|..|*..*) die "invalid repository owner: $r" ;;
+      _h_owner=${_h_repo%/*}
+      _h_name=${_h_repo#*/}
+      case "$_h_owner" in
+        ""|.|..|*..*) die "invalid repository owner: $_h_repo" ;;
       esac
-      case "$name" in
-        ""|.|..|*..*) die "invalid repository name: $r" ;;
+      case "$_h_name" in
+        ""|.|..|*..*) die "invalid repository name: $_h_repo" ;;
       esac
       ;;
-    *) die "invalid repository: $r" ;;
+    *) die "invalid repository: $_h_repo" ;;
   esac
 }
 
 validate_base_url() {
-  u=$1
-  case "$u" in
+  _h_url=$1
+  case "$_h_url" in
     https://*)
       return 0
       ;;
@@ -92,20 +92,20 @@ validate_base_url() {
       return 0
       ;;
     *)
-      die "release base URL must use https://: $u"
+      die "release base URL must use https://: $_h_url"
       ;;
   esac
 }
 
 download_file() {
-  url=$1
-  dest=$2
-  case "$url" in
+  _h_dl_url=$1
+  _h_dl_dest=$2
+  case "$_h_dl_url" in
     https://*)
-      curl --proto '=https' --tlsv1.2 -fsSL "$url" -o "$dest" || die "failed to download $url"
+      curl --proto '=https' --tlsv1.2 -fsSL "$_h_dl_url" -o "$_h_dl_dest" || die "failed to download $_h_dl_url"
       ;;
     *)
-      curl --proto '=http,https' -fsSL "$url" -o "$dest" || die "failed to download $url"
+      curl --proto '=http,https' -fsSL "$_h_dl_url" -o "$_h_dl_dest" || die "failed to download $_h_dl_url"
       ;;
   esac
 }
