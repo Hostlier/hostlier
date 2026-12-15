@@ -25,7 +25,17 @@ if [ "$target_os" = windows ]; then
 fi
 staging=$(mktemp -d dist/releases/.hostlier-cli-XXXXXX)
 trap 'rm -rf "$staging"' EXIT HUP INT TERM
-cli_ldflags='-s -w'
+build_version=${HOSTLIER_BUILD_VERSION:-}
+if [ -z "$build_version" ]; then
+  if [ "${GITHUB_REF_TYPE:-}" = "tag" ] && [ -n "${GITHUB_REF_NAME:-}" ]; then
+    build_version=$GITHUB_REF_NAME
+  else
+    build_version=$(git describe --tags --exact-match 2>/dev/null || git rev-parse --short=12 HEAD 2>/dev/null || echo dev)
+  fi
+fi
+build_commit=${GITHUB_SHA:-$(git rev-parse HEAD 2>/dev/null || true)}
+build_date=${HOSTLIER_BUILD_DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
+cli_ldflags="-s -w -X hostlier/internal/buildinfo.Version=$build_version -X hostlier/internal/buildinfo.Commit=$build_commit -X hostlier/internal/buildinfo.Date=$build_date"
 # Packaged clients can locate same-commit Linux bundles without copying credentials to a box.
 if [ "${GITHUB_ACTIONS:-}" = true ] && [ -n "${GITHUB_REPOSITORY:-}" ] && [ -n "${GITHUB_SHA:-}" ]; then
   cli_ldflags="$cli_ldflags -X hostlier/internal/cli.serverArtifactRepository=$GITHUB_REPOSITORY -X hostlier/internal/cli.serverArtifactCommit=$GITHUB_SHA"

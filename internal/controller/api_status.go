@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"hostlier/internal/buildinfo"
 	"hostlier/internal/store"
 	"net/http"
 )
@@ -16,7 +17,19 @@ func (c *Controller) apiStatus(r *http.Request, p []string, actor string) (any, 
 			return nil, err
 		}
 		operations, err := collectionValues[*Operation](r.Context(), c.store, "operations", store.CollectionQuery{})
-		return map[string]any{"generation": c.state.Generation, "runtime": c.state.Runtime, "hostname": c.state.Hostname, "applications": apps, "operations": operations}, err
+		bi := buildinfo.Current()
+		status := map[string]any{
+			"version":      bi.Version,
+			"generation":   c.state.Generation,
+			"runtime":      c.state.Runtime,
+			"hostname":     c.state.Hostname,
+			"applications": apps,
+			"operations":   operations,
+		}
+		if bi.Commit != "" {
+			status["commit"] = bi.Commit
+		}
+		return status, err
 	}
 
 	return endpointNotFound()

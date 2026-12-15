@@ -188,10 +188,16 @@ jobs:
           done
       - name: Build macOS controllers
         run: |
+          build_version="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_REF_TYPE:-}" != "tag" ]; then
+            build_version="$(git rev-parse --short=12 HEAD)"
+          fi
+          build_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          ctrl_ldflags="-s -w -X hostlier/internal/buildinfo.Version=${build_version} -X hostlier/internal/buildinfo.Commit=${GITHUB_SHA} -X hostlier/internal/buildinfo.Date=${build_date}"
           for arch in amd64 arm64; do
             binary="hostlier-controller-darwin-${arch}"
             CGO_ENABLED=0 GOWORK=off GOOS=darwin GOARCH="$arch" \
-              go build -mod=readonly -trimpath -ldflags='-s -w' -o "dist/releases/$binary" ./cmd/hostlier-controller
+              go build -mod=readonly -trimpath -ldflags="$ctrl_ldflags" -o "dist/releases/$binary" ./cmd/hostlier-controller
             (cd dist/releases && sha256sum "$binary" > "$binary.sha256")
           done
       - name: Upload AMD64 controller installation bundle

@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 
+	"hostlier/internal/buildinfo"
 	"hostlier/internal/model"
 )
 
@@ -20,6 +21,10 @@ func RunWithOptions(ctx context.Context, args []string, in io.Reader, out, errOu
 		return err
 	}
 	s := newSession(ctx, parsed, in, out, errOut, options)
+	// Print CLI version without opening profiles or contacting a controller.
+	if s.flags["help"] == "" && (s.command == "version" || s.flags["cli-version"] != "") {
+		return s.showVersion()
+	}
 	// Answer help before opening profiles or contacting a controller.
 	if s.showHelp() {
 		return nil
@@ -218,4 +223,17 @@ func supportsLocalFlag(args []string) bool {
 // supportsPackageFlag restricts --package to local project lifecycle commands.
 func supportsPackageFlag(args []string) bool {
 	return len(args) > 0 && (args[0] == "init" || projectHookCommand(args[0]))
+}
+
+// showVersion prints the Hostlier CLI build version in text or structured output.
+func (s *session) showVersion() error {
+	if len(s.parsed.args) > 1 {
+		return model.Err("ARGUMENTS", "Usage: hostlier version [--json]")
+	}
+	info := buildinfo.Current()
+	if s.flags["json"] != "" || s.flags["toon"] != "" {
+		return s.print(info)
+	}
+	s.message(info.String("hostlier"))
+	return nil
 }

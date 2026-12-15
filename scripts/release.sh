@@ -3,6 +3,17 @@
 set -eu
 cd "$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 export GOTOOLCHAIN=go1.27.3
+build_version=${HOSTLIER_BUILD_VERSION:-}
+if [ -z "$build_version" ]; then
+  if [ "${GITHUB_REF_TYPE:-}" = "tag" ] && [ -n "${GITHUB_REF_NAME:-}" ]; then
+    build_version=$GITHUB_REF_NAME
+  else
+    build_version=$(git describe --tags --exact-match 2>/dev/null || git rev-parse --short=12 HEAD 2>/dev/null || echo dev)
+  fi
+fi
+build_commit=${GITHUB_SHA:-$(git rev-parse HEAD 2>/dev/null || true)}
+build_date=${HOSTLIER_BUILD_DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
+ctrl_ldflags="-s -w -X hostlier/internal/buildinfo.Version=$build_version -X hostlier/internal/buildinfo.Commit=$build_commit -X hostlier/internal/buildinfo.Date=$build_date"
 mkdir -p dist/releases
 for architecture in arm64 amd64; do
   ./collector/package-image.sh "$architecture"
@@ -10,7 +21,7 @@ for architecture in arm64 amd64; do
   # A fresh directory prevents accidentally packaging files from an older release.
   staging=$(mktemp -d "dist/releases/.hostlier-$architecture-XXXXXX")
   trap 'rm -rf "$staging"' EXIT HUP INT TERM
-  CGO_ENABLED=0 GOOS=linux GOARCH="$architecture" go build -mod=readonly -trimpath -ldflags='-s -w' -o "$staging/hostlier-controller" ./cmd/hostlier-controller
+  CGO_ENABLED=0 GOOS=linux GOARCH="$architecture" go build -mod=readonly -trimpath -ldflags="$ctrl_ldflags" -o "$staging/hostlier-controller" ./cmd/hostlier-controller
   cp -R "collector/dist/collector-image-linux-$architecture" "$staging/collector-image"
   # The archive's two top-level entries work with automatic sibling-image discovery.
   COPYFILE_DISABLE=1 tar -czf "$release.tar.gz.tmp" -C "$staging" hostlier-controller collector-image

@@ -34,6 +34,7 @@ var rootCommands = []helpEntry{
 	{"sdk", "Install the package SDK"},
 	{"schema", "Print the .hostlier JSON Schema"},
 	{"skills", "Read or install offline guides"},
+	{"version", "Print the Hostlier CLI version"},
 }
 
 // commandGroups route new grouped spellings to the existing command handlers.

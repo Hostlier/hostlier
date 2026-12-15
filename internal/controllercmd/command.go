@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"hostlier/internal/buildinfo"
 	"hostlier/internal/fleetjoin"
 	"io"
 	"runtime"
@@ -39,6 +40,7 @@ Usage: hostlier-controller run [options]
        hostlier-controller backup --output FILE [--state-dir DIR --config FILE --socket PATH --sqlite-only]
        hostlier-controller restore (--input FILE | --from-s3 OBJECT_ID --data-config FILE --destination ID) --source-stopped --state-dir DIR
        hostlier-controller recover (--input FILE | --from-s3 OBJECT_ID|latest --data-config FILE --destination ID) --state-dir DIR [--source-stopped --install-config --dry-run]
+       hostlier-controller version [--json]
 Options: --state-dir --config --runtime --mode --memory-root --proxy --hostname --controller-hostname
          --host --port --socket --log-path --auth-config --data-config
          --controller-fingerprint --tunnel-domain --tunnel-url
@@ -48,9 +50,13 @@ Options: --state-dir --config --runtime --mode --memory-root --proxy --hostname 
 func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) error {
 	args = controllerArguments(args)
 	// Help never opens server configuration or persistent state.
-	if len(args) == 0 || args[0] == "help" || args[0] == "--help" {
+	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		_, err := fmt.Fprint(out, helpText)
 		return err
+	}
+	// Version never opens server configuration or persistent state.
+	if args[0] == "version" || args[0] == "--version" || args[0] == "-v" {
+		return printControllerVersion(args[1:], out)
 	}
 	// Setup commands have their own flags and never enter daemon parsing.
 	if handled, err := runLocalSetup(ctx, args, in, out, errOut); handled {
@@ -186,4 +192,22 @@ func controllerArguments(args []string) []string {
 		return args[1:]
 	}
 	return args
+}
+
+// printControllerVersion prints the controller build version as text or JSON without touching state.
+func printControllerVersion(args []string, out io.Writer) error {
+	asJSON := false
+	for _, arg := range args {
+		if arg == "--json" && !asJSON {
+			asJSON = true
+			continue
+		}
+		return errors.New("Usage: hostlier-controller version [--json]")
+	}
+	info := buildinfo.Current()
+	if asJSON {
+		return json.NewEncoder(out).Encode(info)
+	}
+	_, err := fmt.Fprintln(out, info.String("hostlier-controller"))
+	return err
 }
