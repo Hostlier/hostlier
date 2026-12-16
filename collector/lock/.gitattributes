@@ -1,0 +1,2 @@
+# Preserve the exact upstream bytes covered by the release checksum.
+ca-certificates.crt -text whitespace=-blank-at-eof

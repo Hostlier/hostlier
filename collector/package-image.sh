@@ -2,6 +2,20 @@
 # Build one or both Linux collector architectures, then atomically publish controller-served OCI assets.
 set -eu
 cd "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+# The released collector must trust exactly the reviewed roots on every build host.
+expected_ca='5961c0a3c65459931c023e0075c09733f09aea4ca439cb85bc4a08bb4f3f568b'
+# Support both Linux release runners and macOS developers without Docker Hub access.
+if command -v sha256sum >/dev/null 2>&1; then
+  actual_ca=$(sha256sum lock/ca-certificates.crt)
+else
+  # macOS includes shasum for the same SHA-256 calculation.
+  actual_ca=$(shasum -a 256 lock/ca-certificates.crt)
+fi
+# Reject an altered bundle before building either architecture or replacing any output.
+if [ "${actual_ca%% *}" != "$expected_ca" ]; then
+  printf '%s\n' 'Pinned collector certificate bundle checksum mismatch' >&2
+  exit 1
+fi
 arch=${1:-all}
 case "$arch" in
   amd64)
@@ -22,28 +36,6 @@ case "$arch" in
     exit 2
     ;;
 esac
-trust_image='otel/opentelemetry-collector-contrib:0.164.0@sha256:340c9ca6a36617084c6661bdc4f0fe92b7cda5a805d61673ec8db375fddc522b'
-expected_ca='5961c0a3c65459931c023e0075c09733f09aea4ca439cb85bc4a08bb4f3f568b'
-ca_digest() {
-  if [ ! -f dist/ca-certificates.crt ]; then return; fi
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum dist/ca-certificates.crt | awk '{print $1}'
-  else
-    shasum -a 256 dist/ca-certificates.crt | awk '{print $1}'
-  fi
-}
-# Reuse only a byte-identical cached trust bundle from the pinned distribution.
-if [ "$(ca_digest)" != "$expected_ca" ]; then
-  trust_container=$(docker create "$trust_image")
-  trap 'docker rm "$trust_container" >/dev/null' EXIT HUP INT TERM
-  docker cp "$trust_container:/etc/ssl/certs/ca-certificates.crt" dist/ca-certificates.crt
-  docker rm "$trust_container" >/dev/null
-  trap - EXIT HUP INT TERM
-fi
-if [ "$(ca_digest)" != "$expected_ca" ]; then
-  printf '%s\n' 'Pinned collector certificate bundle checksum mismatch' >&2
-  exit 1
-fi
 cd ..
 unset GOOS GOARCH GOARM GOARM64 GOAMD64 CGO_ENABLED GOFLAGS
 export GOWORK=off
@@ -57,7 +49,7 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 GOTOOLCHAIN=go1.27.3 go run ./collector/package-image.go \
-  --arch "$arch" --ca collector/dist/ca-certificates.crt --output "$staging/image"
+  --arch "$arch" --ca collector/lock/ca-certificates.crt --output "$staging/image"
 if [ -L "$target_dir" ]; then
   printf '%s\n' 'Refusing to replace a symlinked release image directory' >&2
   exit 1

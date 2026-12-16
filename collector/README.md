@@ -70,7 +70,9 @@ Binary size does not predict RAM or startup savings. Both distributions already 
 
 ## Controller-served release assets
 
-`./package-image.sh` builds both Linux architectures and writes `dist/collector-image/`, a deterministic OCI image layout containing a multi-platform index, per-platform manifests/configurations, and compressed scratch filesystems. Its public CA bundle is extracted from the digest-pinned baseline image. Packaging requires Docker only for that certificate extraction; all Go compilation runs on the laptop.
+`./package-image.sh` builds both Linux architectures and writes `dist/collector-image/`, a deterministic OCI image layout containing a multi-platform index, per-platform manifests/configurations, and compressed scratch filesystems. The release script verifies the SHA-256 of `lock/ca-certificates.crt` before building. Packaging works without Docker or a Docker Hub login.
+
+The locked public roots come from `/etc/ssl/certs/ca-certificates.crt` in `otel/opentelemetry-collector-contrib:0.164.0@sha256:340c9ca6a36617084c6661bdc4f0fe92b7cda5a805d61673ec8db375fddc522b`. To update the roots, extract that file from the reviewed upstream image, inspect the certificate changes, and update the locked file, source digest and `expected_ca` in `package-image.sh` together.
 
 Extract the controller bundle with `collector-image/` beside `hostlier-controller`. The installer copies the referenced immutable blobs into its state directory and publishes `index.json` last. The controller then serves authenticated, read-only Registry API endpoints under its existing HTTPS origin. Nodes pull `CONTROLLER/hostlier/collector@sha256:INDEX_DIGEST`, selecting their Linux architecture automatically; there is no public registry publication or per-node manual image import.
 
