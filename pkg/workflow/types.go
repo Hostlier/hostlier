@@ -69,6 +69,7 @@ type Result struct {
 
 // Response is exactly one JSON document written to stdout by a package process.
 type Response struct {
+	Purged     bool        `json:"purged,omitempty"`
 	Version    int         `json:"version"`
 	Inspection *Inspection `json:"inspection,omitempty"`
 	Prepared   *Prepared   `json:"prepared,omitempty"`

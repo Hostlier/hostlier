@@ -94,6 +94,8 @@ func (c *Client) SubmitStop(ctx context.Context, name, requestID string) (Job, e
 func (c *Client) SubmitDelete(ctx context.Context, name, requestID string) (Job, error) {
 	return c.submitJob(ctx, name, "delete", requestID, nil)
 }
+
+// SubmitPurge asks the controller to finish opted-in package cleanup before retiring this instance.
 func (c *Client) SubmitPurge(ctx context.Context, name, requestID string) (Job, error) {
 	return c.submitJob(ctx, name, "purge", requestID, nil)
 }
@@ -331,8 +333,10 @@ func (c *Client) WaitJob(ctx context.Context, id string) (Job, error) {
 		return latest, errors.New("job stream ended before a terminal receipt")
 	}
 	if latest.Status != "succeeded" {
-		// A definitive rejection before operation acceptance has no runtime effects.
-		if latest.Status == "failed" && latest.OperationID == "" {
+		// A pre-operation rejection has no effects. A confirmed package cleanup failure is
+		// also retryable with a fresh purge ID because the controller retains the original object IDs.
+		retryPurge := latest.Action == "purge" && latest.Error != nil && latest.Error.Code == "PACKAGE_PURGE_FAILED"
+		if latest.Status == "failed" && (latest.OperationID == "" || retryPurge) {
 			if err := c.clearRejectedJob(latest); err != nil {
 				return latest, err
 			}
@@ -403,6 +407,7 @@ func (c *Client) finalizeJob(ctx context.Context, job Job) error {
 	return err
 }
 
+// clearRejectedJob releases only the matching receipt, preserving the saved instance for an explicit retry.
 func (c *Client) clearRejectedJob(job Job) error {
 	directory, err := c.directory(job.Name)
 	if err != nil {

@@ -46,6 +46,10 @@ func postgresApply(ctx context.Context, req workflow.Request, c Config, p payloa
 		return workflow.Result{}, errors.New("postgres scoped connection or verification failed")
 	}
 	defer app.Close(ctx)
+	// Pin object identities from the authenticated tenant session before issuing a purgeable receipt.
+	if c.DropOnPurge && capturePostgresOwnership(ctx, app, &p) != nil {
+		return workflow.Result{}, errors.New("postgres ownership receipt unavailable")
+	}
 	p.Credentials.Database = c.Database
 	state, _ := json.Marshal(p)
 	outputs := map[string]string{"url": appURL.String()}

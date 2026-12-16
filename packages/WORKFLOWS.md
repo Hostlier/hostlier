@@ -111,7 +111,15 @@ The existing `packages/usefused` code and [legacy contract draft](usefused/UNIFI
 
 Every deployment still requires CLI approval, including workflows. The review contains step configuration, secret revision references, executable digests, and package summaries. Graph validation rejects cycles, missing producers, conflicting bindings and duplicate identities. Steps run in dependency order, then ordinary dependencies and app deployment run.
 
-Local and remote credentials, prepared execution payloads and results are encrypted before reuse. A controller namespace, application name and step ID establish ownership. Successful unchanged steps reuse retained outputs across redeploys and controller restarts. Changed step definitions require a deliberate new identity; application failure/deletion retains databases.
+Local and remote credentials, prepared execution payloads and results are encrypted before reuse. A controller namespace, application name and step ID establish ownership. Successful unchanged steps reuse retained outputs across redeploys and controller restarts. Changed step definitions require a deliberate new identity. Failed deployments and ordinary application deletion retain databases.
+
+### Optional PostgreSQL cleanup
+
+Set `config.dropOnPurge: true` on a retained `postgres` step with `mode: new-database` and a verified TLS admin URL in `secrets.connection`. Omitted and false both retain the database. Upgrade the controller and package together before enabling this option. Existing receipts without object IDs stay protected.
+
+A permanent app purge, including SDK `SubmitPurge`, removes the runtime first. The controller then invokes the originally approved package digest with its pinned secret revision and encrypted ownership receipt. The package checks the generated role, object IDs, database ownership and role scope. It drops only the owned database and dedicated role. Customer URLs, other databases on the shared server, and the server itself stay outside this operation.
+
+Keep the approved package binary and admin secret revision available. For `PACKAGE_PURGE_FAILED`, check the package digest, original secret, active database sessions and ownership. Resolve the problem and submit a fresh purge request. The controller retains the receipt and can resume after either drop without repeating runtime teardown.
 
 Before invoking a mutating package, Hostlier persists an `uncertain` marker. Lost responses, cancellation, invalid results and failed terminal persistence block automatic retries. There is no automatic reconciliation or workflow resource purge command yet. Inspect the actual resource and retained ownership before recovery; a new step ID is not a safe way to bypass an unknown outcome. No distributed exactly-once guarantee is claimed.
 

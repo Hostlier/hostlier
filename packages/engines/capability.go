@@ -13,6 +13,7 @@ func (p Package) Capability() workflow.Capability {
 	// Existing Redis namespaces return a key prefix. PostgreSQL returns the database name.
 	if p.Engine == "postgres" {
 		modes = []string{"new-instance", "new-database"}
+		fields["dropOnPurge"] = map[string]any{"type": "boolean", "description": "Drop this new database and its dedicated role on permanent app purge only. Defaults to false."}
 		fields["database"] = map[string]any{"type": "string", "description": "Optional database name for new-database mode; omitted names are derived from the stable workflow key. New instances use app."}
 		names = append(names, "database")
 	} else {

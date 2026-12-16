@@ -23,7 +23,13 @@ func decode(data []byte) (workflow.Request, error) {
 	}
 	// Only these lifecycle actions belong to protocol version one.
 	switch req.Action {
-	// Version one negotiates these explicit lifecycle actions.
+	// Only the opted-in PostgreSQL package can consume a retained ownership receipt.
+	case "purge":
+		// Reject unrelated handlers before dispatching this destructive action.
+		if req.Step.Package == "postgres" && req.Step.Config["dropOnPurge"] == true && len(req.Previous) > 0 {
+			return req, nil
+		}
+	// Other packages keep their existing lifecycle contract.
 	case "plan", "apply", "inspect", "reconcile":
 		return req, nil
 	}
@@ -35,6 +41,10 @@ func validResponse(action string, response workflow.Response) bool {
 	// Every protocol response belongs to the negotiated schema.
 	if response.Version != 1 {
 		return false
+	}
+	// A purge acknowledges absence without publishing credentials or a new result.
+	if action == "purge" || response.Purged {
+		return action == "purge" && response.Purged && response.Prepared == nil && response.Result == nil && response.Inspection == nil
 	}
 	// Actions have mutually exclusive success shapes.
 	switch action {

@@ -4,11 +4,13 @@ import "hostlier/internal/model"
 
 // operationInput is the immutable execution snapshot captured under the state lock.
 type operationInput struct {
-	operation    *Operation
-	previous     *model.Deployment
-	serviceCrons bool
-	secrets      map[string]string
-	err          error
+	postgresPurges []postgresPurge
+	resumePurge    bool
+	operation      *Operation
+	previous       *model.Deployment
+	serviceCrons   bool
+	secrets        map[string]string
+	err            error
 }
 
 // operationResult carries engine output back to the durable-state update phase.

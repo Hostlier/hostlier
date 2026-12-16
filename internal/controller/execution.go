@@ -20,7 +20,7 @@ func (c *Controller) enqueue(id string) {
 	go c.runOperation(id)
 }
 
-// runOperation serializes runtime changes while releasing the state lock during engine work.
+// runOperation serializes runtime changes and package cleanup without holding the state lock during external work.
 func (c *Controller) runOperation(id string) {
 	defer c.wg.Done()
 	c.execMu.Lock()
@@ -35,7 +35,18 @@ func (c *Controller) runOperation(id string) {
 	input := c.operationInput(op)
 	c.mu.Unlock()
 	result := c.executeOperation(input)
+	// Release tenant connections first. A failed runtime purge never authorizes a database drop.
+	if result.err == nil && len(input.postgresPurges) != 0 {
+		result.err = c.purgePostgresSteps(op.Name, input.postgresPurges)
+	}
 	c.mu.Lock()
+	// Retire the receipts in the same terminal save as the app, only after every drop succeeded.
+	if result.err == nil {
+		// Leave unrelated workflow ownership and provider secrets intact.
+		for _, task := range input.postgresPurges {
+			delete(c.state.WorkflowRecords, task.request.Key)
+		}
+	}
 	defer c.mu.Unlock()
 	c.finishOperation(op, result)
 }
@@ -67,6 +78,15 @@ func (c *Controller) operationInput(op *Operation) operationInput {
 	if app := c.state.Applications[op.Name]; app != nil {
 		previous := app.Deployment
 		input.previous = &previous
+		// A previous purge may already have removed compute and some database objects.
+		input.resumePurge = c.postgresPurgePending(app)
+		// SDK SubmitPurge and approved permanent app deletes share this path. Retain and stop never resolve admin credentials.
+		if input.err == nil && op.Kind == "action" && op.Action == "delete" && op.Purge {
+			input.postgresPurges, input.err = c.postgresPurges(app)
+			// Never redeploy or restart with partially deleted credentials.
+		} else if input.resumePurge && (op.Kind == "deploy" || op.Kind == "action") {
+			input.err = model.Err("WORKFLOW_CONFLICT", "Finish the pending PostgreSQL purge first")
+		}
 	}
 	return input
 }
@@ -94,8 +114,8 @@ func (c *Controller) operationSecrets(refs map[string]SecretRef) (map[string]str
 // executeOperation chooses one engine workflow without holding the controller state lock.
 func (c *Controller) executeOperation(input operationInput) operationResult {
 	result := operationResult{err: input.err, resourceRefs: map[string]string{}}
-	// Avoid runtime side effects when approved secrets could not be loaded.
-	if input.err != nil {
+	// A durable cleanup marker proves runtime teardown already succeeded. Repeating it can return APP_NOT_FOUND.
+	if input.err != nil || (input.resumePurge && len(input.postgresPurges) != 0) {
 		return result
 	}
 	op := input.operation

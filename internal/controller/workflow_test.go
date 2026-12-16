@@ -51,6 +51,10 @@ func workflowFixture() int {
 	if req.Host == nil || req.Host.Runtime != "docker" || req.Host.StateDir == "" {
 		return 6
 	}
+	// Teardown uses the retained receipt and cannot fall through to the apply fixture.
+	if req.Action == "purge" {
+		return workflowFixturePurge(req)
+	}
 	// Recovery inspects external evidence without executing another provisioning mutation.
 	if req.Action == "inspect" {
 		return workflowFixtureInspect(req, response)

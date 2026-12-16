@@ -54,6 +54,10 @@ func verifyPostgresResult(ctx context.Context, req workflow.Request, c Config, p
 	if verifyPostgresIsolation(ctx, app) != nil {
 		return uncertain(), nil
 	}
+	// Pin object identities from the authenticated tenant session before issuing a purgeable receipt.
+	if c.DropOnPurge && capturePostgresOwnership(ctx, app, &p) != nil {
+		return uncertain(), nil
+	}
 	p.Credentials.Database = c.Database
 	state, _ := json.Marshal(p)
 	outputs := map[string]string{"url": appURL.String()}

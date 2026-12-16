@@ -31,7 +31,7 @@ func Serve(ctx context.Context, engine string, in io.Reader, out io.Writer) erro
 	return packagekit.Serve(ctx, Package{Engine: engine}, in, out)
 }
 
-// Handle implements plan and apply for native and existing instances.
+// Handle keeps destructive cleanup separate from provisioning and read-only inspection.
 func (p Package) Handle(ctx context.Context, req workflow.Request) (workflow.Response, error) {
 	response := workflow.Response{Version: 1}
 	c, err := p.validate(req)
@@ -49,6 +49,12 @@ func (p Package) Handle(ctx context.Context, req workflow.Request) (workflow.Res
 		return response, errors.New("engine approval does not match request")
 	}
 	if err := validatePrepared(req, c, prepared); err != nil { // Require successful completion before using the returned engine state.
+		return response, err
+	}
+	// Only a reviewed plan and its completed result together authorize cleanup.
+	if req.Action == "purge" {
+		err := purgePostgres(ctx, req, c, prepared)
+		response.Purged = err == nil
 		return response, err
 	}
 	// Recovery observes approved effects without repeating mutations.
@@ -76,6 +82,14 @@ func (p Package) validate(req workflow.Request) (Config, error) {
 	}
 	if p.Engine != "postgres" && p.Engine != "redis" { // Reject the operation: engine workflow unsupported.
 		return c, errors.New("engine workflow unsupported")
+	}
+	// Destructive access requires a retained, controller-owned database with pinned secret inputs.
+	if c.DropOnPurge && (p.Engine != "postgres" || req.Step.Package != "postgres" || c.Mode != "new-database" || req.Step.Phase != "" || req.Step.Hook != "" || req.Step.Lifecycle == "managed" || req.Step.Secrets["connection"] == "" || len(req.Step.Inputs) != 0) {
+		return c, errors.New("dropOnPurge requires a retained postgres new-database step with an admin secret")
+	}
+	// An explicit action cannot upgrade the original retention policy.
+	if req.Action == "purge" && !c.DropOnPurge {
+		return c, errors.New("database cleanup was not approved")
 	}
 	if c.Mode == "new-instance" { // Route local instance creation through the owned runtime manager.
 		return c, validateLocal(req, c)
@@ -117,6 +131,10 @@ func (p Package) validateExisting(req workflow.Request, c Config) error {
 	u, err := connection(p.Engine, req)
 	if err != nil {
 		return err
+	}
+	// Reject an unusable cleanup policy at plan time, before any tenant objects are provisioned.
+	if c.DropOnPurge && u.Query().Get("sslmode") != "verify-full" {
+		return errors.New("dropOnPurge requires verified TLS")
 	}
 	// Validate TLS/CA and driver options at plan time rather than failing mid-apply.
 	switch p.Engine {
@@ -234,6 +252,10 @@ func (p Package) plan(ctx context.Context, req workflow.Request, c Config) (work
 	summary := []string{"Provision owned " + p.Engine + " access; retain data on app deletion"}
 	if p.Engine == "postgres" && c.Mode == "new-database" {
 		summary[0] = "Provision PostgreSQL database " + c.Database + " with an owned role; retain data on app deletion"
+	}
+	// Surface the irreversible part of this policy in the operator review.
+	if c.DropOnPurge {
+		summary[0] = "Drop PostgreSQL database " + c.Database + " and its dedicated role on permanent app purge only"
 	}
 	if p.Engine == "postgres" && c.Mode != "new-instance" {
 		if u, uErr := connection("postgres", req); uErr == nil && u.Query().Get("sslmode") == "require" {
@@ -489,7 +511,7 @@ func validAction(action string) bool {
 	// Every accepted action has a bounded schema and explicit mutation or observation semantics.
 	switch action {
 	// These explicit lifecycle operations are supported by protocol version one.
-	case "plan", "apply", "inspect", "reconcile":
+	case "plan", "apply", "inspect", "reconcile", "purge":
 		return true
 	}
 	return false
